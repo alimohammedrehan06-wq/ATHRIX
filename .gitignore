@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env.*
+!.env.example
+*.zip
+.DS_Store
+# Local SQLite database (+ WAL sidecars): real user data, never committed
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3

@@ -1,0 +1,936 @@
+"""Structured data store: persistent local SQLite (stdlib ``sqlite3``).
+
+This is the ONLY structured store. No account, no network service and no
+extra dependency: the database is one file on the machine running the app
+(``PROJECT_K_DB_PATH``, default ``project-k.db`` in the repo root), so the
+primary way to run PROJECT-K is simply on a laptop. Structured records
+survive a backend restart. A serverless host with an ephemeral filesystem
+would NOT give that file persistence, and this code claims nothing else.
+
+SQLite holds the structured records only -- organisations, users, sessions,
+incidents, incident memories (the confirmed-outcome records), notes,
+actions, timeline and audit. It is NOT a substitute for Hindsight: semantic
+memory (Retain / Recall / Reflect) lives in ``recallops/memory.py``, and in
+mock memory mode TF-IDF merely recomputes over these stored records.
+
+Design notes:
+
+- Real tables and real columns, foreign keys on, indexes on organisation,
+  ids, email and the session-token hash. The one JSON column is
+  ``incidents.logs_json``: an ordered list of free-text log lines is
+  genuinely flexible and is never queried by line.
+- One short-lived connection per operation (thread-safe under FastAPI's
+  threadpool), WAL journal, busy timeout, and ``BEGIN IMMEDIATE`` for
+  writes so an idempotency check and its insert cannot race another writer.
+  Partial unique indexes back the idempotency keys at the database level.
+- Auth: PBKDF2-HMAC-SHA256 password hashes with a per-user salt; random
+  session tokens of which only the SHA-256 hash is stored, with expiry.
+  Tenant isolation is enforced here, server-side: every query is scoped to
+  the session user's organisation, and another organisation's record is a
+  404, never a 403.
+- A corrupt or unavailable database is an honest 503 ``StoreError``;
+  nothing is invented in its place.
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .outcomes import label_for, state_for_raw
+
+MEMORY_FIELDS = ["arc", "service", "title", "symptoms", "recent_change",
+                 "fix_attempted", "outcome", "recurrence", "root_cause",
+                 "recommended_fix", "first_check", "severity", "occurred_at",
+                 "simulated", "source",
+                 # PROJECT-K additions (null on seed rows, derived on read)
+                 "outcome_state", "environment", "evidence",
+                 "confirmed_by_name", "confirmed_by_email", "confirmed_at",
+                 "source_incident_id", "client_request_id"]
+
+INCIDENT_DEFAULTS = {"description": "", "environment": "unspecified",
+                     "severity": "unspecified", "occurred_at": None,
+                     "created_by_name": None, "created_by_email": None,
+                     "client_request_id": None,
+                     "recent_change": "", "logs": [], "status": "open"}
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = _REPO_ROOT / "project-k.db"
+PBKDF2_ITERATIONS = 200_000
+SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # one week
+SCHEMA_VERSION = 2
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS organisations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at_text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,          -- stored lower-cased
+    role TEXT NOT NULL DEFAULT 'owner',
+    password_salt TEXT NOT NULL,         -- hex; never the password itself
+    password_hash TEXT NOT NULL,         -- PBKDF2-HMAC-SHA256, hex
+    password_iterations INTEGER NOT NULL,
+    created_at_text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_users_org ON users(organisation_id);
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,     -- SHA-256 of the token, never the token
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_by_name TEXT,
+    created_by_email TEXT,
+    scenario_id TEXT,
+    arc TEXT,
+    service TEXT NOT NULL,
+    title TEXT NOT NULL,
+    symptoms TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    environment TEXT NOT NULL DEFAULT 'unspecified',
+    severity TEXT NOT NULL DEFAULT 'unspecified',
+    occurred_at TEXT,
+    client_request_id TEXT,
+    recent_change TEXT NOT NULL DEFAULT '',
+    logs_json TEXT NOT NULL DEFAULT '[]',  -- ordered free-text lines; see module docstring
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    created_at_text TEXT NOT NULL,
+    updated_at_text TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_org ON incidents(organisation_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_idempotency
+    ON incidents(organisation_id, client_request_id)
+    WHERE client_request_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS incident_memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    memory_key TEXT NOT NULL,            -- stable domain id, e.g. INC-1001
+    arc TEXT, service TEXT, title TEXT, symptoms TEXT, recent_change TEXT,
+    fix_attempted TEXT, outcome TEXT, recurrence TEXT, root_cause TEXT,
+    recommended_fix TEXT, first_check TEXT, severity TEXT, occurred_at TEXT,
+    simulated INTEGER NOT NULL DEFAULT 1,
+    source TEXT,
+    outcome_state TEXT CHECK (outcome_state IS NULL OR outcome_state IN
+        ('verified_successful', 'failed', 'inconclusive')),
+    environment TEXT, evidence TEXT,
+    confirmed_by_name TEXT, confirmed_by_email TEXT, confirmed_at TEXT,
+    source_incident_id INTEGER REFERENCES incidents(id),
+    client_request_id TEXT,
+    UNIQUE (organisation_id, memory_key)
+);
+CREATE INDEX IF NOT EXISTS idx_memories_org ON incident_memories(organisation_id);
+CREATE INDEX IF NOT EXISTS idx_memories_source_incident
+    ON incident_memories(source_incident_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_idempotency
+    ON incident_memories(organisation_id, source_incident_id, client_request_id)
+    WHERE client_request_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_by_name TEXT,
+    created_by_email TEXT,
+    note TEXT NOT NULL,
+    created_at_text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_org_incident ON notes(organisation_id, incident_id);
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_by_name TEXT,
+    created_by_email TEXT,
+    action_text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('suggested', 'attempted',
+        'verified_successful', 'failed', 'inconclusive')),
+    source TEXT,
+    dangerous INTEGER NOT NULL DEFAULT 0,
+    attempted_by_name TEXT, attempted_by_email TEXT, attempted_at TEXT,
+    confirmed_by_name TEXT, confirmed_by_email TEXT, confirmed_at TEXT,
+    evidence TEXT NOT NULL DEFAULT '',
+    memory_key TEXT,
+    created_at_text TEXT NOT NULL,
+    updated_at_text TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_actions_org_incident ON actions(organisation_id, incident_id);
+CREATE TABLE IF NOT EXISTS timeline (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    user_id INTEGER REFERENCES users(id),
+    actor_name TEXT,
+    actor_email TEXT,
+    kind TEXT NOT NULL,
+    incident_id INTEGER REFERENCES incidents(id),
+    title TEXT NOT NULL,
+    detail TEXT,
+    event_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_timeline_org ON timeline(organisation_id, id);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    user_id INTEGER REFERENCES users(id),
+    actor_name TEXT,
+    actor_email TEXT,
+    action TEXT NOT NULL,
+    detail TEXT,
+    event_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_org ON audit(organisation_id, id);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ml_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_key TEXT NOT NULL UNIQUE,
+    version TEXT NOT NULL,
+    algorithm TEXT NOT NULL,
+    trained_at TEXT NOT NULL,
+    training_examples INTEGER NOT NULL CHECK (training_examples >= 0),
+    vocabulary_size INTEGER NOT NULL CHECK (vocabulary_size >= 0),
+    categories_json TEXT NOT NULL DEFAULT '[]',
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    artifact_json TEXT NOT NULL,
+    data_note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS ml_evaluations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id INTEGER NOT NULL REFERENCES ml_models(id),
+    evaluated_at TEXT NOT NULL,
+    evaluation_examples INTEGER NOT NULL CHECK (evaluation_examples >= 0),
+    accuracy REAL CHECK (accuracy IS NULL OR (accuracy >= 0 AND accuracy <= 1)),
+    top3_accuracy REAL CHECK (top3_accuracy IS NULL OR (top3_accuracy >= 0 AND top3_accuracy <= 1)),
+    ood_rejection_rate REAL CHECK (ood_rejection_rate IS NULL OR (ood_rejection_rate >= 0 AND ood_rejection_rate <= 1)),
+    max_train_eval_similarity REAL,
+    max_train_seed_similarity REAL,
+    metrics_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_ml_eval_model ON ml_evaluations(model_id, id DESC);
+CREATE TABLE IF NOT EXISTS ml_predictions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER REFERENCES incidents(id),
+    model_id INTEGER REFERENCES ml_models(id),
+    predicted_pattern TEXT,
+    confidence REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+    ood INTEGER NOT NULL DEFAULT 0 CHECK (ood IN (0,1)),
+    temporary_fix_risk TEXT,
+    top3_json TEXT NOT NULL DEFAULT '[]',
+    supporting_signals_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ml_pred_org_incident
+    ON ml_predictions(organisation_id, incident_id, id DESC);
+"""
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class StoreError(RuntimeError):
+    def __init__(self, message, status=502, retryable=False):
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+
+
+def _db_error(exc):
+    """SQLite failure -> honest StoreError (no file contents, no payload)."""
+    text = str(exc).lower()
+    if "locked" in text or "busy" in text:
+        return StoreError("The local SQLite database is busy (another write "
+                          "is in progress). Wait a moment and retry once; "
+                          "nothing was invented.", status=503, retryable=True)
+    if ("not a database" in text or "malformed" in text
+            or "corrupt" in text or "disk image" in text):
+        return StoreError("The local SQLite database file is corrupt or is "
+                          "not a database. Restore a backup or point "
+                          "PROJECT_K_DB_PATH at a new file; nothing was "
+                          "invented in its place.", status=503)
+    return StoreError(f"The local SQLite database is unavailable "
+                      f"({type(exc).__name__}). Check PROJECT_K_DB_PATH and "
+                      "file permissions; nothing was invented.", status=503)
+
+
+def _memory_from_row(row):
+    row = dict(row or {})
+    out = {k: row.get(k) for k in MEMORY_FIELDS}
+    out["id"] = row.get("memory_key")
+    out["simulated"] = bool(row.get("simulated", True))
+    # Raw outcome preserved; mapped state derived for seed rows only.
+    out["outcome_state"] = out.get("outcome_state") or state_for_raw(out.get("outcome"))
+    out["outcome_label"] = label_for(out["outcome_state"])
+    return out
+
+
+def normalise_incident(row):
+    out = {**INCIDENT_DEFAULTS, **dict(row or {})}
+    if "logs_json" in out:
+        try:
+            out["logs"] = json.loads(out.pop("logs_json") or "[]")
+        except ValueError:
+            out["logs"] = []
+    out["description"] = out.get("description") or out.get("symptoms") or ""
+    out["updated_at_text"] = out.get("updated_at_text") or out.get("created_at_text")
+    out["logs"] = out.get("logs") if isinstance(out.get("logs"), list) else []
+    return out
+
+
+def _normalise_action(row):
+    out = dict(row or {})
+    out["dangerous"] = bool(out.get("dangerous"))
+    out["state_label"] = label_for(out.get("state"))
+    return out
+
+
+def _hash_password(password, salt=None, iterations=PBKDF2_ITERATIONS):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(),
+                                 bytes.fromhex(salt), iterations).hex()
+    return salt, digest
+
+
+def _token_hash(token):
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def resolve_db_path(path=None):
+    """Explicit arg, else $PROJECT_K_DB_PATH, else repo-root project-k.db.
+    A relative path is resolved against the repo root, not the cwd, so the
+    app opens the same file however it was launched."""
+    raw = path or os.getenv("PROJECT_K_DB_PATH") or DEFAULT_DB_PATH
+    p = Path(raw).expanduser()
+    return p if p.is_absolute() else _REPO_ROOT / p
+
+
+class SQLiteStore:
+    """Persistent structured store. Same method shapes the API always used;
+    every method is one transaction against the local database file."""
+    mode = "sqlite"
+    is_mock = False  # real persistent data, never a mock
+
+    def __init__(self, path=None, session_ttl_seconds=SESSION_TTL_SECONDS):
+        self.path = resolve_db_path(path)
+        self.session_ttl_seconds = session_ttl_seconds
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._connect() as conn:
+                conn.executescript(_SCHEMA)
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations "
+                    "(version, name, applied_at) VALUES (1, 'base-schema', ?), "
+                    "(2, 'ml-pattern-tables', ?)", (now_iso(), now_iso()))
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        except StoreError:
+            raise
+        except (sqlite3.Error, OSError) as e:
+            raise _db_error(e) from e
+        # No hard-coded account of any kind: users sign up fresh
+        # (seed_demo on signup still loads the simulated stories).
+
+    @contextmanager
+    def _connect(self, write=False):
+        try:
+            conn = sqlite3.connect(self.path, timeout=5.0,
+                                   isolation_level=None)  # explicit BEGIN below
+        except sqlite3.Error as e:
+            raise _db_error(e) from e
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield conn
+            if conn.in_transaction:  # executescript (schema) commits itself
+                conn.execute("COMMIT")
+        except StoreError:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        except sqlite3.Error as e:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise _db_error(e) from e
+        finally:
+            conn.close()
+
+    def ping(self):
+        """Real local check for /api/health: the file opens and the schema
+        is readable. Raises an honest 503 otherwise."""
+        with self._connect() as conn:
+            conn.execute("SELECT count(*) FROM sqlite_master "
+                         "WHERE type = 'table'").fetchone()
+        return True
+
+    # ---------------- auth ----------------
+
+    @staticmethod
+    def _public_user(u):
+        return {k: u[k] for k in ("id", "name", "email", "role", "organisation_id")}
+
+    @staticmethod
+    def _org(conn, org_id):
+        return dict(conn.execute("SELECT * FROM organisations WHERE id = ?",
+                                 (org_id,)).fetchone())
+
+    def _new_session(self, conn, user_id):
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        conn.execute(
+            "INSERT INTO sessions (user_id, token_hash, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?)",
+            (user_id, _token_hash(token),
+             now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             (now + timedelta(seconds=self.session_ttl_seconds)
+              ).strftime("%Y-%m-%dT%H:%M:%SZ")))
+        return token  # only its SHA-256 hash is stored
+
+    def signup(self, name, email, password, org_name):
+        email = email.strip().lower()
+        with self._connect(write=True) as conn:
+            if conn.execute("SELECT 1 FROM users WHERE email = ?",
+                            (email,)).fetchone():
+                raise StoreError("An account with that email already exists.",
+                                 status=400)
+            now = now_iso()
+            org_id = conn.execute(
+                "INSERT INTO organisations (name, created_at_text) VALUES (?, ?)",
+                (org_name, now)).lastrowid
+            salt, digest = _hash_password(password)
+            user_id = conn.execute(
+                "INSERT INTO users (organisation_id, name, email, role, "
+                "password_salt, password_hash, password_iterations, "
+                "created_at_text) VALUES (?, ?, ?, 'owner', ?, ?, ?, ?)",
+                (org_id, name, email, salt, digest, PBKDF2_ITERATIONS,
+                 now)).lastrowid
+            user = dict(conn.execute("SELECT * FROM users WHERE id = ?",
+                                     (user_id,)).fetchone())
+            return {"token": self._new_session(conn, user_id),
+                    "user": self._public_user(user),
+                    "organisation": self._org(conn, org_id)}
+
+    def login(self, email, password):
+        with self._connect(write=True) as conn:
+            row = conn.execute("SELECT * FROM users WHERE email = ?",
+                               (email.strip().lower(),)).fetchone()
+            if row is None:
+                _hash_password(password)  # same work as a real check
+                raise StoreError("Email or password is incorrect.", status=401)
+            user = dict(row)
+            if not hmac.compare_digest(
+                    _hash_password(password, user["password_salt"],
+                                   user["password_iterations"])[1],
+                    user["password_hash"]):
+                raise StoreError("Email or password is incorrect.", status=401)
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?",
+                         (now_iso(),))
+            return {"token": self._new_session(conn, user["id"]),
+                    "user": self._public_user(user),
+                    "organisation": self._org(conn, user["organisation_id"])}
+
+    @staticmethod
+    def _user(conn, token):
+        row = conn.execute(
+            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = ? AND s.expires_at > ?",
+            (_token_hash(token), now_iso())).fetchone()
+        if row is None:  # unknown or expired: same answer either way
+            raise StoreError("Not signed in. Sign in again.", status=401)
+        return dict(row)
+
+    def me(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            return {"user": self._public_user(u),
+                    "organisation": self._org(conn, u["organisation_id"])}
+
+    # ---------------- reads ----------------
+
+    @staticmethod
+    def _memories(conn, org_id):
+        return [_memory_from_row(r) for r in conn.execute(
+            "SELECT * FROM incident_memories WHERE organisation_id = ? "
+            "ORDER BY id", (org_id,))]
+
+    def bootstrap(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+
+            def rows(table, order="id"):
+                return [dict(r) for r in conn.execute(
+                    f"SELECT * FROM {table} WHERE organisation_id = ? "
+                    f"ORDER BY {order}", (oid,))]
+
+            return {"user": self._public_user(u),
+                    "organisation": self._org(conn, oid),
+                    "memories": self._memories(conn, oid),
+                    "incidents": [normalise_incident(i) for i in rows("incidents")],
+                    "notes": rows("notes"),
+                    "actions": [_normalise_action(a) for a in rows("actions")],
+                    "timeline": rows("timeline", "id DESC")}
+
+    # ---------------- writes ----------------
+
+    @staticmethod
+    def _incident(conn, org_id, incident_id):
+        try:
+            iid = int(incident_id)
+        except (TypeError, ValueError):
+            iid = -1
+        row = conn.execute(
+            "SELECT * FROM incidents WHERE id = ? AND organisation_id = ?",
+            (iid, org_id)).fetchone()
+        if row is None:  # 404, not 403: never leak another org's record exists
+            raise StoreError("Incident not found in your organisation.", status=404)
+        return dict(row)
+
+    @staticmethod
+    def _add_timeline(conn, user, event):
+        """Timeline + audit row in the caller's transaction."""
+        oid = user["organisation_id"]
+        row_id = conn.execute(
+            "INSERT INTO timeline (organisation_id, user_id, actor_name, "
+            "actor_email, kind, incident_id, title, detail, event_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (oid, user["id"], user["name"], user["email"], event["kind"],
+             event.get("incident_id"), event["title"], event.get("detail"),
+             event.get("event_at") or now_iso())).lastrowid
+        conn.execute(
+            "INSERT INTO audit (organisation_id, user_id, actor_name, "
+            "actor_email, action, detail, event_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (oid, user["id"], user["name"], user["email"], event.get("kind", ""),
+             event.get("title", ""), event.get("event_at") or now_iso()))
+        return dict(conn.execute("SELECT * FROM timeline WHERE id = ?",
+                                 (row_id,)).fetchone())
+
+    @staticmethod
+    def _touch_incident(conn, incident_id, when):
+        conn.execute("UPDATE incidents SET updated_at_text = ? WHERE id = ?",
+                     (when, incident_id))
+        return dict(conn.execute("SELECT * FROM incidents WHERE id = ?",
+                                 (incident_id,)).fetchone())
+
+    def create_incident(self, token, incident, timeline):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            memories = self._memories(conn, oid)
+            crid = incident.get("client_request_id")
+            if crid:  # idempotency, scoped to the organisation
+                existing = conn.execute(
+                    "SELECT * FROM incidents WHERE organisation_id = ? "
+                    "AND client_request_id = ?", (oid, crid)).fetchone()
+                if existing:
+                    return {"incident": normalise_incident(existing),
+                            "timeline_event": None, "organisation_id": oid,
+                            "memories": memories, "duplicate": True}
+            now = incident.get("created_at_text") or now_iso()
+            iid = conn.execute(
+                "INSERT INTO incidents (organisation_id, created_by, "
+                "created_by_name, created_by_email, scenario_id, arc, service, "
+                "title, symptoms, description, environment, severity, "
+                "occurred_at, client_request_id, recent_change, logs_json, "
+                "status, created_at_text, updated_at_text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, u["id"], u["name"], u["email"],
+                 incident.get("scenario_id"), incident.get("arc"),
+                 incident["service"], incident["title"],
+                 incident.get("symptoms", ""), incident.get("description", ""),
+                 incident.get("environment", "unspecified"),
+                 incident.get("severity", "unspecified"),
+                 incident.get("occurred_at"), crid,
+                 incident.get("recent_change", ""),
+                 json.dumps(incident.get("logs") or []),
+                 incident.get("status", "open"), now,
+                 incident.get("updated_at_text") or now)).lastrowid
+            event = self._add_timeline(conn, u, {**timeline, "incident_id": iid})
+            row = dict(conn.execute("SELECT * FROM incidents WHERE id = ?",
+                                    (iid,)).fetchone())
+            return {"incident": normalise_incident(row), "timeline_event": event,
+                    "organisation_id": oid, "memories": memories,
+                    "duplicate": False}
+
+    def add_note(self, token, incident_id, note):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            inc = self._incident(conn, u["organisation_id"], incident_id)
+            now = note.get("created_at_text") or now_iso()
+            nid = conn.execute(
+                "INSERT INTO notes (organisation_id, incident_id, created_by, "
+                "created_by_name, created_by_email, note, created_at_text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (u["organisation_id"], inc["id"], u["id"], u["name"],
+                 u["email"], note["note"], now)).lastrowid
+            inc = self._touch_incident(conn, inc["id"], now)
+            event = self._add_timeline(conn, u, {
+                "kind": "note", "incident_id": inc["id"],
+                "title": f"Investigation note on {inc['title']}",
+                "detail": note["note"][:300], "event_at": now})
+            return {"note": dict(conn.execute("SELECT * FROM notes WHERE id = ?",
+                                              (nid,)).fetchone()),
+                    "incident": normalise_incident(inc),
+                    "timeline_event": event,
+                    "organisation_id": u["organisation_id"]}
+
+    def add_action(self, token, incident_id, action):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            inc = self._incident(conn, u["organisation_id"], incident_id)
+            now = action.get("created_at_text") or now_iso()
+            attempted = action["state"] == "attempted"
+            aid = conn.execute(
+                "INSERT INTO actions (organisation_id, incident_id, created_by, "
+                "created_by_name, created_by_email, action_text, state, source, "
+                "dangerous, attempted_by_name, attempted_by_email, attempted_at, "
+                "created_at_text, updated_at_text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (u["organisation_id"], inc["id"], u["id"], u["name"], u["email"],
+                 action["action_text"], action["state"], action.get("source"),
+                 int(bool(action.get("dangerous"))),
+                 u["name"] if attempted else None,
+                 u["email"] if attempted else None,
+                 now if attempted else None, now, now)).lastrowid
+            inc = self._touch_incident(conn, inc["id"], now)
+            event = self._add_timeline(conn, u, {
+                "kind": f"action_{action['state']}", "incident_id": inc["id"],
+                "title": f"{label_for(action['state'])}: {inc['title']}",
+                "detail": action["action_text"][:300], "event_at": now})
+            return {"action": _normalise_action(conn.execute(
+                        "SELECT * FROM actions WHERE id = ?", (aid,)).fetchone()),
+                    "incident": normalise_incident(inc),
+                    "timeline_event": event,
+                    "organisation_id": u["organisation_id"]}
+
+    @staticmethod
+    def _action(conn, org_id, incident_id, action_id):
+        try:
+            aid = int(action_id)
+        except (TypeError, ValueError):
+            aid = -1
+        row = conn.execute(
+            "SELECT * FROM actions WHERE id = ? AND incident_id = ? "
+            "AND organisation_id = ?", (aid, incident_id, org_id)).fetchone()
+        if row is None:
+            raise StoreError("Action not found on this incident.", status=404)
+        return dict(row)
+
+    def attempt_action(self, token, incident_id, action_id, body):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            inc = self._incident(conn, u["organisation_id"], incident_id)
+            action = self._action(conn, u["organisation_id"], inc["id"], action_id)
+            if action["state"] != "suggested":
+                raise StoreError(f"Only a Suggested action can be marked Attempted "
+                                 f"(this one is {label_for(action['state'])}).",
+                                 status=409)
+            if action.get("dangerous") and not body.get("human_approved"):
+                raise StoreError("This action was flagged dangerous; explicit "
+                                 "human approval is required to record an attempt.",
+                                 status=400)
+            now = body.get("attempted_at") or now_iso()
+            conn.execute(
+                "UPDATE actions SET state = 'attempted', attempted_by_name = ?, "
+                "attempted_by_email = ?, attempted_at = ?, updated_at_text = ? "
+                "WHERE id = ?", (u["name"], u["email"], now, now, action["id"]))
+            inc = self._touch_incident(conn, inc["id"], now)
+            event = self._add_timeline(conn, u, {
+                "kind": "action_attempted", "incident_id": inc["id"],
+                "title": f"Attempted: {inc['title']}",
+                "detail": action["action_text"][:300], "event_at": now})
+            return {"action": _normalise_action(conn.execute(
+                        "SELECT * FROM actions WHERE id = ?",
+                        (action["id"],)).fetchone()),
+                    "incident": normalise_incident(inc),
+                    "timeline_event": event,
+                    "organisation_id": u["organisation_id"]}
+
+    @staticmethod
+    def _insert_memory(conn, org_id, memory_key, fields):
+        cols = ["organisation_id", "memory_key", *MEMORY_FIELDS]
+        values = [org_id, memory_key] + [
+            int(bool(fields.get(k))) if k == "simulated" else fields.get(k)
+            for k in MEMORY_FIELDS]
+        conn.execute(
+            f"INSERT INTO incident_memories ({', '.join(cols)}) "
+            f"VALUES ({', '.join('?' * len(cols))})", values)
+
+    def record_outcome(self, token, incident_id, o):
+        """One transaction: ownership check, optional action transition
+        (attempted only), memory built from the STORED incident (never
+        client-supplied incident fields), incident status + timeline +
+        audit. Confirmation itself (engineer_confirmed, evidence for
+        verified) is enforced in main.py before this runs."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            inc = self._incident(conn, oid, incident_id)
+            crid = o.get("client_request_id")
+            if crid:  # idempotency, scoped to organisation + incident
+                existing = conn.execute(
+                    "SELECT * FROM incident_memories WHERE organisation_id = ? "
+                    "AND source_incident_id = ? AND client_request_id = ?",
+                    (oid, inc["id"], crid)).fetchone()
+                if existing:
+                    action = conn.execute(
+                        "SELECT * FROM actions WHERE memory_key = ? "
+                        "AND organisation_id = ?",
+                        (existing["memory_key"], oid)).fetchone()
+                    return {"memory": _memory_from_row(existing),
+                            "incident": normalise_incident(inc),
+                            "action": _normalise_action(action) if action else None,
+                            "timeline_event": None, "organisation_id": oid,
+                            "duplicate": True}
+            state = o.get("outcome_state") or state_for_raw(o["outcome"])
+            action = None
+            if o.get("action_id") is not None:
+                action = self._action(conn, oid, inc["id"], o["action_id"])
+                if action["state"] != "attempted":
+                    raise StoreError(
+                        f"A confirmed outcome can only be recorded for an Attempted "
+                        f"action (this one is {label_for(action['state'])}). Record "
+                        "the attempt first; nothing is auto-converted.", status=409)
+            now = o.get("confirmed_at") or o["occurred_at"]
+            self._insert_memory(conn, oid, o["memory_key"], {
+                "arc": inc.get("arc") or f"custom-{inc['id']}",
+                "service": inc["service"], "title": inc["title"],
+                "symptoms": inc["symptoms"],
+                "recent_change": inc.get("recent_change", ""),
+                "fix_attempted": o["fix_attempted"], "outcome": o["outcome"],
+                "outcome_state": state,
+                "environment": inc.get("environment", "unspecified"),
+                "evidence": o.get("evidence", ""),
+                "confirmed_by_name": u["name"], "confirmed_by_email": u["email"],
+                "confirmed_at": now, "client_request_id": crid,
+                "source_incident_id": inc["id"],
+                "recurrence": o.get("recurrence", ""),
+                "root_cause": o.get("root_cause", ""),
+                "recommended_fix": (o["fix_attempted"]
+                                    if state == "verified_successful" else ""),
+                "first_check": "Verify against the remembered evidence first",
+                "severity": inc.get("severity") or "unspecified",
+                "occurred_at": o["occurred_at"],
+                "simulated": (inc.get("scenario_id") != "custom"
+                              or inc.get("environment") == "simulated"),
+                "source": "live-outcome"})
+            if action is None:  # direct confirmed form: engineer attests attempt+result
+                aid = conn.execute(
+                    "INSERT INTO actions (organisation_id, incident_id, "
+                    "created_by, created_by_name, created_by_email, action_text, "
+                    "state, source, dangerous, attempted_by_name, "
+                    "attempted_by_email, attempted_at, created_at_text) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'attempted', 'engineer', ?, ?, ?, ?, ?)",
+                    (oid, inc["id"], u["id"], u["name"], u["email"],
+                     o["fix_attempted"], int(bool(o.get("dangerous"))),
+                     u["name"], u["email"], now, now)).lastrowid
+                action = {"id": aid}
+            conn.execute(
+                "UPDATE actions SET state = ?, confirmed_by_name = ?, "
+                "confirmed_by_email = ?, confirmed_at = ?, evidence = ?, "
+                "memory_key = ?, updated_at_text = ? WHERE id = ?",
+                (state, u["name"], u["email"], now, o.get("evidence", ""),
+                 o["memory_key"], now, action["id"]))
+            conn.execute(
+                "UPDATE incidents SET status = ?, updated_at_text = ? WHERE id = ?",
+                ("resolved" if state == "verified_successful" else "open",
+                 now, inc["id"]))
+            inc = dict(conn.execute("SELECT * FROM incidents WHERE id = ?",
+                                    (inc["id"],)).fetchone())
+            event = self._add_timeline(conn, u, {
+                "kind": o["timeline_kind"], "incident_id": inc["id"],
+                "title": f"Outcome retained for {inc['title']}",
+                "detail": o["timeline_detail"], "event_at": o["occurred_at"]})
+            memory = conn.execute(
+                "SELECT * FROM incident_memories WHERE organisation_id = ? "
+                "AND memory_key = ?", (oid, o["memory_key"])).fetchone()
+            return {"memory": _memory_from_row(memory),
+                    "incident": normalise_incident(inc),
+                    "action": _normalise_action(conn.execute(
+                        "SELECT * FROM actions WHERE id = ?",
+                        (action["id"],)).fetchone()),
+                    "timeline_event": event, "organisation_id": oid,
+                    "duplicate": False}
+
+    # ---------------- schema / backup / ML metadata ----------------
+
+    def schema_info(self):
+        with self._connect() as conn:
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+            return {"schema_version": version, "tables": tables,
+                    "table_count": len(tables), "integrity": integrity,
+                    "foreign_key_violations": len(fk),
+                    "journal_mode": conn.execute(
+                        "PRAGMA journal_mode").fetchone()[0]}
+
+    def backup_to(self, destination):
+        """Consistent online backup via SQLite backup API. Refuses to
+        overwrite the live file itself."""
+        dest = Path(destination).expanduser()
+        if not dest.is_absolute():
+            dest = _REPO_ROOT / dest
+        if dest.resolve() == self.path.resolve():
+            raise StoreError("Backup destination must differ from the live "
+                             "database file.", status=400)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            src = sqlite3.connect(self.path, timeout=5.0)
+            try:
+                dst = sqlite3.connect(dest)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+            finally:
+                src.close()
+        except (sqlite3.Error, OSError) as e:
+            raise _db_error(e) from e
+        return {"backup_path": str(dest), "bytes": dest.stat().st_size}
+
+    def save_ml_model(self, model_key, version, algorithm, artifact,
+                      metrics, training_examples, vocabulary_size,
+                      categories, data_note=""):
+        with self._connect(write=True) as conn:
+            conn.execute(
+                "INSERT INTO ml_models (model_key, version, algorithm, "
+                "trained_at, training_examples, vocabulary_size, "
+                "categories_json, metrics_json, artifact_json, data_note) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(model_key) DO UPDATE SET version=excluded.version, "
+                "algorithm=excluded.algorithm, trained_at=excluded.trained_at, "
+                "training_examples=excluded.training_examples, "
+                "vocabulary_size=excluded.vocabulary_size, "
+                "categories_json=excluded.categories_json, "
+                "metrics_json=excluded.metrics_json, "
+                "artifact_json=excluded.artifact_json, "
+                "data_note=excluded.data_note",
+                (model_key, version, algorithm, now_iso(), training_examples,
+                 vocabulary_size, json.dumps(categories), json.dumps(metrics),
+                 json.dumps(artifact), data_note))
+            row = conn.execute("SELECT * FROM ml_models WHERE model_key=?",
+                               (model_key,)).fetchone()
+            return self._ml_model_row(row, include_artifact=False)
+
+    @staticmethod
+    def _ml_model_row(row, include_artifact=True):
+        out = dict(row)
+        out["categories"] = json.loads(out.pop("categories_json") or "[]")
+        out["metrics"] = json.loads(out.pop("metrics_json") or "{}")
+        artifact = json.loads(out.pop("artifact_json") or "{}")
+        if include_artifact:
+            out["artifact"] = artifact
+        return out
+
+    def latest_ml_model(self, include_artifact=True):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM ml_models ORDER BY id DESC LIMIT 1").fetchone()
+            return self._ml_model_row(row, include_artifact) if row else None
+
+    def record_ml_evaluation(self, model_id, metrics):
+        with self._connect(write=True) as conn:
+            eid = conn.execute(
+                "INSERT INTO ml_evaluations (model_id, evaluated_at, "
+                "evaluation_examples, accuracy, top3_accuracy, "
+                "ood_rejection_rate, max_train_eval_similarity, "
+                "max_train_seed_similarity, metrics_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (model_id, now_iso(), metrics.get("evaluation_examples", 0),
+                 metrics.get("accuracy"), metrics.get("top3_accuracy"),
+                 metrics.get("ood_rejection_rate"),
+                 metrics.get("max_train_eval_similarity"),
+                 metrics.get("max_train_seed_similarity"),
+                 json.dumps(metrics))).lastrowid
+            return {"id": eid, "model_id": model_id, "metrics": metrics}
+
+    def record_ml_prediction(self, token, incident_id, model_id, prediction):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            inc = self._incident(conn, u["organisation_id"], incident_id)
+            pid = conn.execute(
+                "INSERT INTO ml_predictions (organisation_id, incident_id, "
+                "model_id, predicted_pattern, confidence, ood, "
+                "temporary_fix_risk, top3_json, supporting_signals_json, "
+                "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (u["organisation_id"], inc["id"], model_id,
+                 prediction.get("pattern"), prediction.get("confidence"),
+                 int(bool(prediction.get("ood"))),
+                 prediction.get("temporary_fix_risk"),
+                 json.dumps(prediction.get("top3") or []),
+                 json.dumps(prediction.get("supporting_signals") or []),
+                 now_iso())).lastrowid
+            return {"id": pid, "incident_id": inc["id"]}
+
+    def list_incidents_page(self, token, limit=50, offset=0, status=None):
+        limit = max(1, min(int(limit), 200)); offset = max(0, int(offset))
+        with self._connect() as conn:
+            u = self._user(conn, token); oid = u["organisation_id"]
+            where = "organisation_id = ?"; args = [oid]
+            if status in ("open", "resolved"):
+                where += " AND status = ?"; args.append(status)
+            total = conn.execute(
+                f"SELECT count(*) FROM incidents WHERE {where}", args).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT * FROM incidents WHERE {where} ORDER BY id DESC "
+                "LIMIT ? OFFSET ?", (*args, limit, offset))
+            return {"items": [normalise_incident(r) for r in rows],
+                    "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + limit < total}
+
+    def list_memories_page(self, token, limit=50, offset=0):
+        limit = max(1, min(int(limit), 200)); offset = max(0, int(offset))
+        with self._connect() as conn:
+            u = self._user(conn, token); oid = u["organisation_id"]
+            total = conn.execute(
+                "SELECT count(*) FROM incident_memories WHERE organisation_id=?",
+                (oid,)).fetchone()[0]
+            rows = conn.execute(
+                "SELECT * FROM incident_memories WHERE organisation_id=? "
+                "ORDER BY id LIMIT ? OFFSET ?", (oid, limit, offset))
+            return {"items": [_memory_from_row(r) for r in rows],
+                    "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + limit < total}
+
+
+    def bulk_seed(self, token, memories):
+        """Idempotent: an existing memory_key in this organisation is skipped."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            existing = {r[0] for r in conn.execute(
+                "SELECT memory_key FROM incident_memories "
+                "WHERE organisation_id = ?", (oid,))}
+            created = 0
+            for m in memories:
+                if m["id"] in existing:
+                    continue
+                self._insert_memory(conn, oid, m["id"], m)
+                existing.add(m["id"])
+                created += 1
+            return {"created": created, "skipped": len(memories) - created}
