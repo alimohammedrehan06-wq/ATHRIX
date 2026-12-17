@@ -27,3 +27,13 @@ double-click `PROJECT-K\PROJECT-K.exe`.
 GitHub: Actions tab -> "Build PROJECT-K desktop (Windows)" -> Run workflow,
 then download the artifact / release. Locally on Windows:
 `powershell -ExecutionPolicy Bypass -File desktop\build_windows.ps1`
+
+## One-time: enable the automatic Windows build
+The Muse GitHub App cannot create workflow files (403, no workflows
+permission), so add it once yourself (2 minutes):
+1. Open https://github.com/alimohammedrehan06-wq/ATHRIX -> Add file ->
+   Create new file -> name it `.github/workflows/build-desktop.yml`
+2. Paste the contents of `desktop/build-desktop-workflow.yml` from this repo
+   (also included in the zips) and commit.
+3. Actions tab -> "Build PROJECT-K desktop (Windows)" -> Run workflow.
+4. When green, download PROJECT-K-Setup.exe from Releases.
