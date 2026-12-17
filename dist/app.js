@@ -738,9 +738,7 @@ function authPage(mode) {
       ${!signup && c.sso && c.sso.enabled ? `<p class="btn-row">
         <a class="btn" href="/api/auth/sso/login">Sign in with ${esc(c.sso.provider_name || "SSO")}</a></p>` : ""}
       ${state.authQuery && state.authQuery.get("sso_error") ? `<div class="alert alert-warning">SSO sign-in did not complete. Try again, or sign in with your password.</div>` : ""}
-      </section>
-    <p class="hint">Team PROJECT-K — ${(c.team || []).map((t) => `${esc(t.name)} (${esc(t.role)})`).join(", ")}.
-    No password reset exists in this backend, so none is offered here.</p></main>`;
+      </section></main>`;
   $("#authForm").onsubmit = async (ev) => {
     ev.preventDefault();
     const form = ev.target, btn = $("button[type=submit]", form), out = $("#authOut");
