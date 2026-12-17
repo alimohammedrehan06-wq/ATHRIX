@@ -68,7 +68,7 @@ Hindsight, and our simulated seed data stays labelled simulated.
 
 We tested held-out simulated incidents that are not in the memory bank, with memory on and off, including novel cases. [INSERT TABLE/NUMBERS ONLY FROM the saved benchmark response (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON), WITH MODE, DATE, BANK SIZE, AND BASELINE LABEL.]
 
-Limitations, plainly: simulated stories, a small bank, cases written by the same team with wording discipline, a generic-runbook baseline, a single local SQLite file (schema v4, 16 tables; one instance, manual backups), and no production validation. Our pattern ML model is advisory only, at 98.19% accuracy on a separate synthetic held-out set with caveats in the repo — that is a synthetic number, not real-world accuracy, and it does not replace Hindsight memory. We have 284 tests. We are not claiming faster real-world recovery. The narrow claim is: [MEASURED CLAIM ONLY — delete if results do not support it].
+Limitations, plainly: simulated stories, a small bank, cases written by the same team with wording discipline, a generic-runbook baseline, a single local SQLite file (schema v4, 16 tables; one instance, manual backups), and no production validation. Our pattern ML model is advisory only, at 98.19% accuracy on a separate synthetic held-out set with caveats in the repo — that is a synthetic number, not real-world accuracy, and it does not replace Hindsight memory. We have 289 tests. We are not claiming faster real-world recovery. The narrow claim is: [MEASURED CLAIM ONLY — delete if results do not support it].
 
 [OPTIONAL TRUE STORY: what broke during the build, what the threshold/latency/extraction problem was, and how you fixed it. Specific beats grand.]
 

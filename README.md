@@ -148,7 +148,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 284 tests
+.venv/bin/python -m pytest -q     # 289 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 

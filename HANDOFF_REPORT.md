@@ -26,7 +26,7 @@ as history and must not be quoted as current status. Still pending:
 re-running the demo flow on the final build/demo bank and recording it,
 genuine Band AI use, browser screenshot QA in this workspace, demo
 video, per-member content, organiser answers and submission. Tests:
-**284 tests**. Security hardening 2026-12-17: HttpOnly cookie sessions
+**289 tests**. Security hardening 2026-12-17: HttpOnly cookie sessions
 + CSRF, strict CSP/headers, body cap, rate limits, 12+ password policy,
 change-password/revoke-sessions, expanded secret redaction, provider
 URL https guard, owner-only DB files, TOTP MFA with recovery codes,
