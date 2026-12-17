@@ -207,3 +207,7 @@ explain the code.
 `docs/benchmark-report.md` · `docs/article-draft.md` · `docs/social-posts.md` ·
 `docs/content-checklist.md` · `docs/submission-checklist.md` ·
 `docs/organiser-questions.md` · `docs/band-ai-note.md`
+
+## Desktop app (Windows)
+
+Double-click desktop build: see [desktop/README-DESKTOP.md](desktop/README-DESKTOP.md). Download `PROJECT-K-Setup.exe` from GitHub Releases (built by `.github/workflows/build-desktop.yml` on windows-latest), or use the one-click `Install-PROJECT-K.bat` package. Data/settings in `%LOCALAPPDATA%\PROJECT-K`; no keys embedded.
