@@ -3,8 +3,8 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v3,
-> 13 tables including ML model/evaluation/prediction records; see
+> glow or gradients. The database is complete local SQLite (schema v4,
+> 16 tables including ML model/evaluation/prediction records; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78

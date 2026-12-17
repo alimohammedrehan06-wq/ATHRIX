@@ -140,7 +140,7 @@ been made; that status is superseded by the 2026-12-17 update above.
   `source_incident_ids`. Mock does not synthesise interpretation.
 - Tests: fake Hindsight client retain/recall/reflect/errors, refusal
   guards for `scripts/verify_hindsight.py`, and a local mock lifecycle
-  (267 tests). Fake tests alone did not prove
+  (284 tests). Fake tests alone did not prove
   live behaviour — the reported 2026-12-17 live run above is the live
   evidence, within its synthetic/throwaway-bank limits. Consolidation,
   tags and mission/disposition behaviour remain to check on the demo bank.

@@ -35,7 +35,7 @@ from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 try:  # local .env convenience
@@ -56,6 +56,7 @@ from .pattern_ml import (MODEL_VERSION as ML_MODEL_VERSION, PatternModel,
                          generate_training_corpus, leakage_report, train_model)
 from .outcomes import (CONFIRMED_STATES, OUTCOME_STATES, STATE_TO_RAW,  # noqa: E402
                        label_for, state_for_raw)
+from . import sso as _sso  # noqa: E402
 from .safety import redact, redact_all  # noqa: E402
 from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
@@ -714,7 +715,7 @@ def _service_status():
     database = _schema_info_cached()
     db_ok = (database.get("integrity") == "ok"
              and database.get("foreign_key_violations") == 0
-             and database.get("table_count") == 13)
+             and database.get("table_count") == 16)
     return {
         "ok": bool(db_ok and not mode_error),
         "product": "PROJECT-K", "codename": "RecallOps",
@@ -795,6 +796,8 @@ def config():
             "deploy_examples": DEPLOY_EXAMPLES,
             "ml_pattern_model": _ml_summary(),
             "design": "formal-classic",
+            "sso": {"enabled": _sso.sso_config()["enabled"],
+                    "provider_name": _sso.sso_config()["provider_name"]},
             "baseline_label": "Memory-off = generic runbook (not a same-LLM ablation)"}
 
 
@@ -861,7 +864,8 @@ def login(body: Login, request: Request, response: Response):
     with _LOGIN_LOCK:
         for key, _ in buckets:
             _LOGIN_FAILURES.pop(key, None)
-    _set_session_cookies(response, result["token"])
+    if result.get("token"):  # absent when MFA challenge is required
+        _set_session_cookies(response, result["token"])
     return result
 
 
@@ -878,6 +882,7 @@ def logout(response: Response,
 class ChangePassword(Body):
     current_password: str = Field(min_length=1, max_length=200)
     new_password: str = Field(min_length=12, max_length=200)
+    mfa_code: str = Field(default="", max_length=64)
 
     @field_validator("new_password")
     @classmethod
@@ -895,7 +900,8 @@ def change_password(body: ChangePassword, response: Response,
     _check_rate(request, "change-password", 10, 3600)
     result = store.change_password(_token(authorization, request),
                                    body.current_password,
-                                   body.new_password)
+                                   body.new_password,
+                                   mfa_code=body.mfa_code)
     _set_session_cookies(response, result["token"])  # rotated session
     return result
 
@@ -907,6 +913,142 @@ def revoke_sessions(response: Response,
     result = store.revoke_all_sessions(_token(authorization, request))
     _clear_session_cookies(response)
     return result
+
+
+class MfaVerify(Body):
+    # Empty when the challenge arrived via the HttpOnly SSO cookie.
+    challenge_token: str = Field(default="", max_length=200)
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaPassword(Body):
+    password: str = Field(default="", max_length=200)
+
+
+class MfaCode(Body):
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaPasswordCode(Body):
+    password: str = Field(default="", max_length=200)
+    code: str = Field(min_length=6, max_length=64)
+
+
+@app.post("/api/auth/mfa/verify")
+def mfa_verify(body: MfaVerify, request: Request, response: Response):
+    """Second factor for password/SSO login. Rate-limited; the
+    challenge itself also caps attempts and expires in 5 minutes."""
+    _check_rate(request, "mfa-verify",
+                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+    challenge = body.challenge_token or request.cookies.get(
+        "projectk_mfa_challenge", "")
+    if not challenge:
+        raise HTTPException(401, "This sign-in attempt has expired. "
+                                 "Sign in again.")
+    result = store.mfa_verify_login(challenge, body.code)
+    _set_session_cookies(response, result["token"])
+    response.delete_cookie("projectk_mfa_challenge", path="/",
+                           samesite="strict", secure=_secure_cookies())
+    return result
+
+
+@app.get("/api/auth/mfa/status")
+def mfa_status(authorization: str = Header(default=""),
+               request: Request = None):
+    return store.mfa_status(_token(authorization, request))
+
+
+@app.post("/api/auth/mfa/enroll")
+def mfa_enroll(body: MfaPassword, request: Request,
+               authorization: str = Header(default="")):
+    _check_rate(request, "mfa-enroll",
+                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+    return store.mfa_enroll(_token(authorization, request), body.password)
+
+
+@app.post("/api/auth/mfa/confirm")
+def mfa_confirm(body: MfaCode, request: Request,
+                authorization: str = Header(default="")):
+    _check_rate(request, "mfa-confirm",
+                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+    return store.mfa_confirm(_token(authorization, request), body.code)
+
+
+@app.post("/api/auth/mfa/disable")
+def mfa_disable(body: MfaPasswordCode, request: Request,
+                authorization: str = Header(default="")):
+    _check_rate(request, "mfa-disable",
+                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+    return store.mfa_disable(_token(authorization, request),
+                             body.password, body.code)
+
+
+@app.post("/api/auth/mfa/recovery-codes")
+def mfa_recovery_codes(body: MfaPasswordCode, request: Request,
+                       authorization: str = Header(default="")):
+    _check_rate(request, "mfa-recovery",
+                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+    return store.mfa_regenerate_recovery(
+        _token(authorization, request), body.password, body.code)
+
+
+@app.get("/api/auth/sso/login")
+def sso_login(request: Request):
+    cfg = _sso.sso_config()
+    if not cfg["enabled"]:
+        raise HTTPException(404, "SSO is not configured on this "
+                                 "deployment.")
+    _check_rate(request, "sso-login",
+                _limit_env("PROJECT_K_RATE_SSO_PER_5MIN", 30), 300)
+    try:
+        url, state, nonce, verifier = _sso.begin_login(cfg)
+    except _sso.SsoError as e:
+        raise HTTPException(e.status, str(e))
+    store.sso_begin(state, nonce, verifier)
+    resp = RedirectResponse(url, status_code=302)
+    resp.set_cookie("projectk_sso_state", state, httponly=True,
+                    samesite="lax", secure=_secure_cookies(), path="/",
+                    max_age=600)
+    return resp
+
+
+@app.get("/api/auth/sso/callback")
+def sso_callback(request: Request, code: str = "", state: str = "",
+                 error: str = ""):
+    """Browser redirect target registered with the IdP. Errors go back
+    to the login page with a generic code (no IdP detail leaked)."""
+    cfg = _sso.sso_config()
+    if not cfg["enabled"]:
+        raise HTTPException(404, "SSO is not configured on this "
+                                 "deployment.")
+    _check_rate(request, "sso-callback",
+                _limit_env("PROJECT_K_RATE_SSO_PER_5MIN", 30), 300)
+    try:
+        cookie_state = request.cookies.get("projectk_sso_state", "")
+        if error or not code or not state or not cookie_state or \
+                not hmac.compare_digest(cookie_state, state):
+            raise _sso.SsoError("SSO sign-in was cancelled or failed.")
+        consumed = store.sso_consume_state(state)
+        claims = _sso.exchange_code(cfg, code,
+                                    consumed["code_verifier"],
+                                    consumed["nonce_hash"])
+        result = store.sso_login(cfg["issuer"], claims, cfg)
+    except (_sso.SsoError, StoreError) as e:
+        _request_logger.warning("sso callback failed: %s: %s",
+                                type(e).__name__, e)
+        return RedirectResponse("/#/login?sso_error=1", status_code=302)
+    if result.get("mfa_required"):
+        # Hand the challenge via a short-lived HttpOnly cookie; the
+        # SPA sends only the code and the server reads the challenge.
+        resp = RedirectResponse("/#/login?mfa=1", status_code=302)
+        resp.set_cookie("projectk_mfa_challenge",
+                        result["challenge_token"], httponly=True,
+                        samesite="strict", secure=_secure_cookies(),
+                        path="/", max_age=300)
+        return resp
+    resp = RedirectResponse("/#/", status_code=302)
+    _set_session_cookies(resp, result["token"])
+    return resp
 
 
 def _bootstrap(token):
@@ -1133,6 +1275,8 @@ def _diagnose(incident, memories, org_id):
     return diagnosis, {"memory_off": diagnose_without_memory(*args),
                        "ml_pattern_model": _ml_summary(),
             "design": "formal-classic",
+            "sso": {"enabled": _sso.sso_config()["enabled"],
+                    "provider_name": _sso.sso_config()["provider_name"]},
             "baseline_label": "Memory-off is a generic runbook "
                                          "baseline, not the same LLM without memory."}
 

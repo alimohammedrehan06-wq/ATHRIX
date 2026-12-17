@@ -38,6 +38,26 @@ insider with server access, supply-chain compromise of pinned packages.
   expensive endpoints (recall/reflect/analysis/benchmark) are
   rate-limited; signup can be closed with `PROJECT_K_ALLOW_SIGNUP=0`.
 - Duplicate-signup response is generic (no account enumeration message).
+- **MFA (TOTP)**: optional per user, Settings enrolment with password
+  confirmation, RFC 6238 codes with replay guard (accepted counter
+  persisted), 10 single-use recovery codes stored as SHA-256 hashes,
+  5-minute single-use login challenges with a 5-attempt cap, other
+  sessions revoked on enrol/disable, MFA code required to change
+  password / disable / regenerate codes. TOTP secrets are stored
+  encrypted (encrypt-then-MAC, HMAC-SHA256), keyed from
+  `PROJECT_K_MFA_ENCRYPTION_KEY` or an owner-only key file beside the
+  database — set the env key from a secrets manager in production and
+  back it up separately from the DB.
+- **SSO (OIDC)**: optional, off by default, generic authorization-code
+  + PKCE (S256) with state (single-use, hashed, browser-bound cookie)
+  and nonce, RS256 ID-token verification against provider JWKS,
+  iss/aud/exp checks, https-only provider endpoints, domain allow-list
+  auto-provisioning, and no silent email linking (takeover guard).
+  Setup: `docs/sso-setup.md`. Fake-IdP tested; **not yet verified
+  against a live Google/Microsoft tenant**.
+- Internal independent-style penetration test 2026-12-17:
+  `evidence/penetration-test-2026-12-17.md` (not a certified external
+  test).
 
 ### Authorisation / tenant isolation
 - Organisation id always derives from the session, never client input.
@@ -119,14 +139,20 @@ build environment, so CVE status is unverified, not clean.
 7. Monitor logs (request-id correlated), set billing alerts on
    Hindsight/Groq, and rehearse incident response: revoke keys,
    revoke sessions (`/api/auth/revoke-sessions` per user), restore DB.
-8. Before handling real company data: independent penetration test,
-   MFA/SSO, audit-log review UI, data-retention/deletion policy, and
-   legal/privacy review. This hackathon build does not claim those.
+8. Before handling real company data: certified external penetration
+   test (an internal independent-style pass is recorded in
+   `evidence/penetration-test-2026-12-17.md`), enable MFA for all
+   users and/or SSO with your tenant (verify live first), set
+   `PROJECT_K_MFA_ENCRYPTION_KEY` from a secrets manager, audit-log
+   review UI, data-retention/deletion policy, and legal/privacy
+   review.
 
 ## Residual risks (known, accepted for hackathon scope)
 
-- No MFA/SSO, no email verification or password reset, no breached-
-  password database check (only a small common list).
+- MFA is opt-in per user (not enforced org-wide); SSO is fake-IdP
+  tested only until verified against a live tenant. No email
+  verification or password reset, no breached-password database check
+  (only a small common list).
 - Rate limits are in-memory and per-instance; a distributed attacker
   or multi-instance deployment needs a shared limiter / WAF.
 - Bootstrap returns the organisation's full record set (bounded by

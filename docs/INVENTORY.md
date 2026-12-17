@@ -158,9 +158,9 @@ live call" lines above describe their phase and are superseded for
 Hindsight only; no live Groq verification is claimed.
 
 Current build facts for content/demo docs: formal classic UI, local
-SQLite schema v3 (13 tables), guided symptom intake in the intake
+SQLite schema v4 (16 tables), guided symptom intake in the intake
 flow, pattern ML 98.19% synthetic held-out accuracy (caveated, advisory
-only), 267 tests, simulated seed labelled, bannered mock TF-IDF fallback is
+only), 284 tests, simulated seed labelled, bannered mock TF-IDF fallback is
 NOT Hindsight. Still pending: re-run + capture on final build/demo
 bank, genuine Band AI use, browser QA, demo video, per-member
 content, organiser answers, submission.

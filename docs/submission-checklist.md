@@ -12,8 +12,8 @@ Reflect cited records in 8.43s, fresh-process read-only persistence
 passed, `run.bat` no mock banner, "Hindsight (configured)", fresh org
 honestly no relevant history; not run in this workspace;
 `../evidence/hindsight-live-2026-12-17.md`). Formal classic UI, local
-SQLite schema v3 (13 tables), guided symptom intake, pattern ML 98.19%
-synthetic held-out (caveated, advisory), 267 tests (final count
+SQLite schema v4 (16 tables), guided symptom intake, pattern ML 98.19%
+synthetic held-out (caveated, advisory), 284 tests (final count
 pending), simulated seed labelled.
 
 - Deadline: [CONFIRMED VALUE / SOURCE / DATE]
@@ -36,7 +36,7 @@ pending), simulated seed labelled.
 - [ ] Novel incident re-checked on demo bank; thresholds tuned and recorded
 - [ ] Citations shown and verified; guardrails, redaction, malicious-log test passing
 - [ ] Timeouts/retries/friendly errors; latency measured; loading states honest
-- [ ] Tests pass from a fresh clone with final count recorded (267 tests); README commands verified by a teammate who did not write them
+- [ ] Tests pass from a fresh clone with final count recorded (284 tests); README commands verified by a teammate who did not write them
 - [ ] Benchmark response saved from the app (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON, with date + mode); `benchmark-report.md` matches it exactly
 - [ ] No secrets in repo, history, screenshots, or video; `.env` git-ignored; rotate if needed
 - [ ] Repo clean: no `project-k.db`/database backups, `.venv`, caches or dead experiments on main; meaningful commits; `START_HERE.md` checklist state accurate
@@ -67,7 +67,7 @@ Update 2026-12-17:
 - [ ] `../evidence/` primary redacted screenshots/logs from the final
       build/demo bank attached; no mock/simulated-provider material
       labelled as real
-- [ ] Local suite re-run from a fresh unzip and final count recorded exactly (267 tests); browser screenshot/keyboard/screen-reader pass done
+- [ ] Local suite re-run from a fresh unzip and final count recorded exactly (284 tests); browser screenshot/keyboard/screen-reader pass done
 - [ ] Organiser message sent (`organiser-questions.md`) and answers logged with source/date; deadline/portal/content guide/Band AI filled from answers only
 - [ ] No shared credential, local machine path, temporary data or stale
       test/LLM claim in docs or code

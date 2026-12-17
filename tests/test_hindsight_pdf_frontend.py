@@ -69,6 +69,8 @@ def test_every_visible_control_is_wired():
         "guidedClearBtn": '$("#guidedClearBtn").onclick',
         "retryBtn": '$("#retryBtn").onclick',
         "revokeBtn": '$("#revokeBtn").onclick',
+        "mfaRegenBtn": '$("#mfaRegenBtn").onclick',
+        "mfaDisableBtn": '$("#mfaDisableBtn").onclick',
     }
     assert button_ids == set(wired), button_ids ^ set(wired)  # new button => audit it
     for btn, evidence in wired.items():

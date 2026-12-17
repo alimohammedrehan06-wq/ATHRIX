@@ -95,6 +95,14 @@ Hindsight calls happen only in `MEMORY_MODE=hindsight`.
 | POST `/api/auth/change-password` | ✓ | – | verify current, revoke other sessions, rotate |
 | POST `/api/auth/revoke-sessions` | ✓ | – | sign out everywhere |
 | POST `/api/auth/logout` | ✓ | – | revoke current session server-side |
+| POST `/api/auth/mfa/verify` | – | – | second factor for MFA login challenge (TOTP or recovery code) |
+| GET `/api/auth/mfa/status` | ✓ | – | MFA enabled? recovery codes remaining |
+| POST `/api/auth/mfa/enroll` | ✓ | – | start TOTP enrolment (password confirm; secret shown once) |
+| POST `/api/auth/mfa/confirm` | ✓ | – | confirm enrolment code; returns 10 recovery codes once |
+| POST `/api/auth/mfa/disable` | ✓ | – | disable MFA (password + code) |
+| POST `/api/auth/mfa/recovery-codes` | ✓ | – | regenerate recovery codes (password + code) |
+| GET `/api/auth/sso/login` | – | – | OIDC redirect (404 unless SSO configured) |
+| GET `/api/auth/sso/callback` | – | – | OIDC callback; sets session cookie or MFA challenge |
 | GET `/api/bootstrap` | ✓ | – | everything, org-scoped |
 | POST `/api/incidents` | ✓ | recall+reflect | create + diagnosis + compare |
 | POST `/api/incidents/inject` | ✓ | recall+reflect | simulated scenario |

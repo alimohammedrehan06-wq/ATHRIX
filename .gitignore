@@ -26,3 +26,4 @@ backups/
 .envrc
 credentials*.json
 *secret*.json
+*.mfa-key

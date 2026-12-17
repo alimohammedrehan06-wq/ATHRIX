@@ -42,6 +42,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import mfa as _mfa
 from .outcomes import label_for, state_for_raw
 
 MEMORY_FIELDS = ["arc", "service", "title", "symptoms", "recent_change",
@@ -63,7 +64,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = _REPO_ROOT / "project-k.db"
 PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
 SESSION_TTL_SECONDS = 24 * 60 * 60  # 24h absolute expiry (was 7 days)
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS organisations (
@@ -80,8 +81,17 @@ CREATE TABLE IF NOT EXISTS users (
     password_salt TEXT NOT NULL,         -- hex; never the password itself
     password_hash TEXT NOT NULL,         -- PBKDF2-HMAC-SHA256, hex
     password_iterations INTEGER NOT NULL,
-    created_at_text TEXT NOT NULL
+    created_at_text TEXT NOT NULL,
+    auth_provider TEXT NOT NULL DEFAULT 'password',  -- password | sso
+    sso_issuer TEXT,
+    sso_subject TEXT,
+    mfa_enabled INTEGER NOT NULL DEFAULT 0,
+    mfa_secret_enc TEXT,             -- encrypted TOTP secret, never plaintext
+    mfa_pending_secret_enc TEXT,     -- enrolment in progress, not yet active
+    mfa_last_counter INTEGER NOT NULL DEFAULT -1  -- TOTP replay guard
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso_identity
+    ON users(sso_issuer, sso_subject) WHERE sso_subject IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_users_org ON users(organisation_id);
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -243,6 +253,31 @@ CREATE TABLE IF NOT EXISTS ml_predictions (
 );
 CREATE INDEX IF NOT EXISTS idx_ml_pred_org_incident
     ON ml_predictions(organisation_id, incident_id, id DESC);
+CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,         -- SHA-256 only; shown once at enrolment
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mfa_recovery_user
+    ON mfa_recovery_codes(user_id);
+CREATE TABLE IF NOT EXISTS mfa_challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE, -- SHA-256 of the challenge token
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sso_states (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    state_hash TEXT NOT NULL UNIQUE, -- SHA-256; single-use, 10-minute expiry
+    nonce_hash TEXT NOT NULL,
+    code_verifier_enc TEXT NOT NULL, -- encrypted PKCE verifier
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
 """
 
 
@@ -262,11 +297,17 @@ _MIGRATION_COLUMNS = {
                 "evidence": "TEXT NOT NULL DEFAULT ''",
                 "memory_key": "TEXT", "updated_at_text": "TEXT"},
     "incidents_extra": {},
+    "users": {"auth_provider": "TEXT NOT NULL DEFAULT 'password'",
+              "sso_issuer": "TEXT", "sso_subject": "TEXT",
+              "mfa_enabled": "INTEGER NOT NULL DEFAULT 0",
+              "mfa_secret_enc": "TEXT", "mfa_pending_secret_enc": "TEXT",
+              "mfa_last_counter": "INTEGER NOT NULL DEFAULT -1"},
 }
 _EXPECTED_TABLES = {
     "organisations", "users", "sessions", "incidents",
     "incident_memories", "notes", "actions", "timeline", "audit",
-    "schema_migrations", "ml_models", "ml_evaluations", "ml_predictions"}
+    "schema_migrations", "ml_models", "ml_evaluations", "ml_predictions",
+    "mfa_recovery_codes", "mfa_challenges", "sso_states"}
 
 
 def _canonical_id(value):
@@ -415,7 +456,8 @@ class SQLiteStore:
                     if "CREATE INDEX" in stmt or "CREATE UNIQUE INDEX" in stmt:
                         conn.execute(stmt)
                 for v, name in ((1, "base-schema"), (2, "ml-pattern-tables"),
-                                (3, "idempotency-payload-hash")):
+                                (3, "idempotency-payload-hash"),
+                                (4, "mfa-sso")):
                     if version < v:
                         conn.execute(
                             "INSERT OR IGNORE INTO schema_migrations "
@@ -545,14 +587,329 @@ class SQLiteStore:
                     "UPDATE users SET password_salt=?, password_hash=?, "
                     "password_iterations=? WHERE id=?",
                     (salt, digest, PBKDF2_ITERATIONS, user["id"]))
-            # Cap live sessions per user (oldest revoked first).
+            if user.get("mfa_enabled"):
+                # Password alone is not enough: no session yet, only a
+                # short-lived single-use challenge for the second factor.
+                return {"mfa_required": True,
+                        "challenge_token": self._new_mfa_challenge(
+                            conn, user["id"]),
+                        "note": "Enter the 6-digit code from your "
+                                "authenticator app, or a recovery code."}
+            return self._session_result(conn, user)
+
+    def _session_result(self, conn, user):
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?",
+                     (now_iso(),))
+        # Cap live sessions per user (oldest revoked first).
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id=? AND id NOT IN "
+            "(SELECT id FROM sessions WHERE user_id=? "
+            "ORDER BY id DESC LIMIT 4)", (user["id"], user["id"]))
+        return {"token": self._new_session(conn, user["id"]),
+                "user": self._public_user(user),
+                "organisation": self._org(conn, user["organisation_id"])}
+
+    # ---------------- MFA (TOTP) ----------------
+
+    def _new_mfa_challenge(self, conn, user_id):
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        conn.execute("DELETE FROM mfa_challenges WHERE user_id=? OR "
+                     "expires_at<=?", (user_id, now_iso()))
+        conn.execute(
+            "INSERT INTO mfa_challenges (user_id, token_hash, attempts, "
+            "created_at, expires_at) VALUES (?, ?, 0, ?, ?)",
+            (user_id, _token_hash(token),
+             now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             (now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+        return token
+
+    def _check_mfa_code(self, conn, user, code):
+        """True if code is a fresh TOTP or an unused recovery code.
+        Consumes whichever matched (replay / single-use)."""
+        code = "".join((code or "").split())
+        if len(code) == 6 and code.isdigit() and user.get("mfa_secret_enc"):
+            try:
+                secret = _mfa.decrypt_secret(self.path,
+                                             user["mfa_secret_enc"])
+            except ValueError:
+                raise StoreError(
+                    "MFA secret cannot be decrypted on this server "
+                    "(encryption key changed?). An administrator must "
+                    "reset MFA for this account.", status=503)
+            counter = _mfa.verify_totp(
+                secret, code, last_counter=user.get("mfa_last_counter", -1))
+            if counter is not None:
+                conn.execute("UPDATE users SET mfa_last_counter=? "
+                             "WHERE id=?", (counter, user["id"]))
+                return True
+            return False
+        # Recovery code: atomic single-use consumption.
+        cur = conn.execute(
+            "UPDATE mfa_recovery_codes SET used_at=? WHERE user_id=? "
+            "AND code_hash=? AND used_at IS NULL",
+            (now_iso(), user["id"], _mfa.recovery_code_hash(code)))
+        return cur.rowcount == 1
+
+    def mfa_verify_login(self, challenge_token, code):
+        # Attempt counting commits in its OWN transaction first: the
+        # verification transaction below rolls back on failure, which
+        # would otherwise erase the attempt count and defeat the cap.
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT id, attempts FROM mfa_challenges WHERE "
+                "token_hash=? AND expires_at>?",
+                (_token_hash(challenge_token), now_iso())).fetchone()
+            if row is None:
+                raise StoreError("This sign-in attempt has expired. "
+                                 "Sign in again.", status=401)
+            if row["attempts"] >= 5:
+                conn.execute("DELETE FROM mfa_challenges WHERE id=?",
+                             (row["id"],))
+                conn.execute("COMMIT")
+                raise StoreError("Too many incorrect codes. Sign in "
+                                 "again.", status=429)
+            conn.execute("UPDATE mfa_challenges SET attempts=attempts+1 "
+                         "WHERE id=?", (row["id"],))
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT u.*, c.id AS challenge_id "
+                "FROM mfa_challenges c "
+                "JOIN users u ON u.id=c.user_id WHERE c.token_hash=? "
+                "AND c.expires_at>?", (_token_hash(challenge_token),
+                                       now_iso())).fetchone()
+            if row is None:
+                raise StoreError("This sign-in attempt has expired. "
+                                 "Sign in again.", status=401)
+            user = dict(row)
+            if not user.get("mfa_enabled") or not self._check_mfa_code(
+                    conn, user, code):
+                raise StoreError("That code is incorrect.", status=401)
+            conn.execute("DELETE FROM mfa_challenges WHERE id=?",
+                         (user["challenge_id"],))
+            return self._session_result(conn, user)
+
+    def _verify_password(self, user, password):
+        if user.get("auth_provider") == "sso":
+            return  # no local password exists; session + code gate instead
+        if not hmac.compare_digest(
+                _hash_password(password or "", user["password_salt"],
+                               user["password_iterations"])[1],
+                user["password_hash"]):
+            raise StoreError("Password is incorrect.", status=401)
+
+    def mfa_status(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id=? "
+                "AND used_at IS NULL", (u["id"],)).fetchone()[0]
+            return {"mfa_enabled": bool(u.get("mfa_enabled")),
+                    "auth_provider": u.get("auth_provider") or "password",
+                    "recovery_codes_remaining": remaining}
+
+    def mfa_enroll(self, token, password):
+        """Start enrolment: pending secret only; nothing is active
+        until mfa_confirm proves the authenticator works."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._verify_password(u, password)
+            if u.get("mfa_enabled"):
+                raise StoreError("MFA is already enabled. Disable it "
+                                 "first to re-enrol.", status=409)
+            secret = _mfa.new_secret()
             conn.execute(
-                "DELETE FROM sessions WHERE user_id=? AND id NOT IN "
-                "(SELECT id FROM sessions WHERE user_id=? "
-                "ORDER BY id DESC LIMIT 4)", (user["id"], user["id"]))
-            return {"token": self._new_session(conn, user["id"]),
-                    "user": self._public_user(user),
-                    "organisation": self._org(conn, user["organisation_id"])}
+                "UPDATE users SET mfa_pending_secret_enc=? WHERE id=?",
+                (_mfa.encrypt_secret(self.path, secret), u["id"]))
+            return {"secret": secret,
+                    "otpauth_uri": _mfa.otpauth_uri(secret, u["email"]),
+                    "note": "Add this secret to your authenticator app, "
+                            "then confirm with a 6-digit code. The "
+                            "secret is shown only now."}
+
+    def _issue_recovery_codes(self, conn, user_id):
+        conn.execute("DELETE FROM mfa_recovery_codes WHERE user_id=?",
+                     (user_id,))
+        codes = _mfa.new_recovery_codes(10)
+        for code in codes:
+            conn.execute(
+                "INSERT INTO mfa_recovery_codes (user_id, code_hash, "
+                "created_at) VALUES (?, ?, ?)",
+                (user_id, _mfa.recovery_code_hash(code), now_iso()))
+        return codes
+
+    def mfa_confirm(self, token, code):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            if u.get("mfa_enabled"):
+                raise StoreError("MFA is already enabled.", status=409)
+            if not u.get("mfa_pending_secret_enc"):
+                raise StoreError("Start MFA enrolment first.", status=400)
+            try:
+                secret = _mfa.decrypt_secret(
+                    self.path, u["mfa_pending_secret_enc"])
+            except ValueError:
+                raise StoreError("Pending MFA secret cannot be "
+                                 "decrypted; start enrolment again.",
+                                 status=503)
+            counter = _mfa.verify_totp(secret, code)
+            if counter is None:
+                raise StoreError("That code is incorrect. Check the "
+                                 "authenticator app and try again.",
+                                 status=401)
+            conn.execute(
+                "UPDATE users SET mfa_enabled=1, mfa_secret_enc=?, "
+                "mfa_pending_secret_enc=NULL, mfa_last_counter=? "
+                "WHERE id=?",
+                (u["mfa_pending_secret_enc"], counter, u["id"]))
+            codes = self._issue_recovery_codes(conn, u["id"])
+            # Other sessions were created without MFA: revoke them.
+            conn.execute("DELETE FROM sessions WHERE user_id=? AND "
+                         "token_hash<>?", (u["id"], _token_hash(token)))
+            return {"mfa_enabled": True, "recovery_codes": codes,
+                    "note": "Save these recovery codes somewhere safe. "
+                            "Each works once; they are shown only now. "
+                            "Other sessions were signed out."}
+
+    def mfa_disable(self, token, password, code):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._verify_password(u, password)
+            if not u.get("mfa_enabled"):
+                raise StoreError("MFA is not enabled.", status=400)
+            if not self._check_mfa_code(conn, u, code):
+                raise StoreError("That code is incorrect.", status=401)
+            conn.execute(
+                "UPDATE users SET mfa_enabled=0, mfa_secret_enc=NULL, "
+                "mfa_pending_secret_enc=NULL, mfa_last_counter=-1 "
+                "WHERE id=?", (u["id"],))
+            conn.execute("DELETE FROM mfa_recovery_codes WHERE user_id=?",
+                         (u["id"],))
+            conn.execute("DELETE FROM sessions WHERE user_id=? AND "
+                         "token_hash<>?", (u["id"], _token_hash(token)))
+            return {"mfa_enabled": False,
+                    "note": "MFA disabled. Other sessions were signed out."}
+
+    def mfa_regenerate_recovery(self, token, password, code):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._verify_password(u, password)
+            if not u.get("mfa_enabled"):
+                raise StoreError("MFA is not enabled.", status=400)
+            if not self._check_mfa_code(conn, u, code):
+                raise StoreError("That code is incorrect.", status=401)
+            codes = self._issue_recovery_codes(conn, u["id"])
+            return {"recovery_codes": codes,
+                    "note": "Old recovery codes no longer work. Save "
+                            "these; they are shown only now."}
+
+    # ---------------- SSO (OIDC) ----------------
+
+    def sso_begin(self, state, nonce, code_verifier):
+        now = datetime.now(timezone.utc)
+        with self._connect(write=True) as conn:
+            conn.execute("DELETE FROM sso_states WHERE expires_at<=?",
+                         (now_iso(),))
+            conn.execute(
+                "INSERT INTO sso_states (state_hash, nonce_hash, "
+                "code_verifier_enc, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (_token_hash(state),
+                 hashlib.sha256(nonce.encode()).hexdigest(),
+                 _mfa.encrypt_secret(self.path, code_verifier),
+                 now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 (now + timedelta(minutes=10))
+                 .strftime("%Y-%m-%dT%H:%M:%SZ")))
+
+    def sso_consume_state(self, state):
+        """Single-use: the row is deleted whether or not the rest of
+        the flow succeeds."""
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM sso_states WHERE state_hash=? AND "
+                "expires_at>?", (_token_hash(state), now_iso())).fetchone()
+            if row is None:
+                raise StoreError("This SSO sign-in attempt has expired "
+                                 "or was already used. Start again.",
+                                 status=401)
+            conn.execute("DELETE FROM sso_states WHERE id=?",
+                         (row["id"],))
+            return {"nonce_hash": row["nonce_hash"],
+                    "code_verifier": _mfa.decrypt_secret(
+                        self.path, row["code_verifier_enc"])}
+
+    def sso_login(self, issuer, claims, cfg):
+        """Account rules (see recallops/sso.py). Returns a session
+        result, or an MFA challenge if that user enabled MFA."""
+        subject = claims["sub"]
+        email = (claims.get("email") or "").strip().lower()
+        name = (claims.get("name") or email.split("@")[0] or "SSO user")
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE sso_issuer=? AND "
+                "sso_subject=?", (issuer, subject)).fetchone()
+            if row is None and email:
+                existing = conn.execute(
+                    "SELECT * FROM users WHERE email=?",
+                    (email,)).fetchone()
+                if existing is not None:
+                    if not (cfg.get("link_by_email")
+                            and claims.get("email_verified")
+                            in (True, "true")):
+                        raise StoreError(
+                            "An account with this email already exists. "
+                            "Sign in with your password, or ask an "
+                            "administrator to link SSO. (Automatic "
+                            "linking is off to prevent account "
+                            "takeover.)", status=403)
+                    conn.execute(
+                        "UPDATE users SET sso_issuer=?, sso_subject=? "
+                        "WHERE id=?", (issuer, subject, existing["id"]))
+                    row = conn.execute("SELECT * FROM users WHERE id=?",
+                                       (existing["id"],)).fetchone()
+            if row is None:
+                domain = email.rsplit("@", 1)[-1] if "@" in email else ""
+                if not email or not cfg.get("auto_provision") or (
+                        cfg.get("allowed_domains")
+                        and domain not in cfg["allowed_domains"]):
+                    raise StoreError(
+                        "This SSO account is not authorised for "
+                        "PROJECT-K. Ask an administrator to provision "
+                        "access.", status=403)
+                if cfg.get("org_id"):
+                    org = conn.execute(
+                        "SELECT * FROM organisations WHERE id=?",
+                        (_canonical_id(cfg["org_id"]),)).fetchone()
+                    if org is None:
+                        raise StoreError(
+                            "Configured SSO organisation does not exist.",
+                            status=503)
+                    org_id = org["id"]
+                else:
+                    org_id = conn.execute(
+                        "INSERT INTO organisations (name, "
+                        "created_at_text) VALUES (?, ?)",
+                        (domain or "SSO organisation", now_iso())
+                        ).lastrowid
+                # Random unknown password: SSO users cannot password-login.
+                salt, digest = _hash_password(secrets.token_urlsafe(48))
+                user_id = conn.execute(
+                    "INSERT INTO users (organisation_id, name, email, "
+                    "role, password_salt, password_hash, "
+                    "password_iterations, created_at_text, auth_provider, "
+                    "sso_issuer, sso_subject) VALUES "
+                    "(?, ?, ?, 'member', ?, ?, ?, ?, 'sso', ?, ?)",
+                    (org_id, name[:120], email, salt, digest,
+                     PBKDF2_ITERATIONS, now_iso(), issuer,
+                     subject)).lastrowid
+                row = conn.execute("SELECT * FROM users WHERE id=?",
+                                   (user_id,)).fetchone()
+            user = dict(row)
+            if user.get("mfa_enabled"):
+                return {"mfa_required": True,
+                        "challenge_token": self._new_mfa_challenge(
+                            conn, user["id"])}
+            return self._session_result(conn, user)
 
     @staticmethod
     def _user(conn, token):
@@ -571,7 +928,7 @@ class SQLiteStore:
                          (_token_hash(token),))
             return {"ok": True, "user_id": u["id"]}
 
-    def change_password(self, token, current_password, new_password):
+    def change_password(self, token, current_password, new_password, mfa_code=None):
         """Verify current, rehash, revoke ALL other sessions, rotate
         this one. Returns a fresh token."""
         with self._connect(write=True) as conn:
@@ -581,6 +938,10 @@ class SQLiteStore:
                                    u["password_iterations"])[1],
                     u["password_hash"]):
                 raise StoreError("Current password is incorrect.", status=401)
+            if u.get("mfa_enabled") and not self._check_mfa_code(
+                    conn, u, mfa_code or ""):
+                raise StoreError("Enter a valid MFA code to change "
+                                 "your password.", status=401)
             salt, digest = _hash_password(new_password)
             conn.execute(
                 "UPDATE users SET password_salt=?, password_hash=?, "

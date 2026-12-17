@@ -666,8 +666,48 @@ function pageHead(title, sub, crumb) {
   return `<div class="page-head">${crumb || ""}<h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ""}</div>`;
 }
 
+function mfaChallengeToken() {
+  if (state.mfaChallenge) return state.mfaChallenge;
+  // SSO flow: challenge is in an HttpOnly cookie JS cannot read; the
+  // server picks it up when the code is submitted with an empty token.
+  return (state.authQuery && state.authQuery.get("mfa")) ? "cookie" : "";
+}
 function authPage(mode) {
   const c = cfg(), signup = mode === "signup";
+  const challenge = !signup ? mfaChallengeToken() : "";
+  if (challenge) {
+    $("#app").innerHTML = `<main id="main" class="auth-wrap" tabindex="-1">
+      <p class="kicker">PROJECT-K</p><h1>Two-factor verification</h1>
+      <section class="card"><h2>Enter your code</h2>
+        <p class="hint">Enter the 6-digit code from your authenticator app,
+        or one of your recovery codes. This attempt expires in 5 minutes.</p>
+        <form id="mfaForm" class="form" novalidate>
+          <div class="field wide"><label for="m-code">Code <span class="req" aria-hidden="true">*</span></label>
+            <input id="m-code" name="code" required maxlength="64"
+              autocomplete="one-time-code" inputmode="text"></div>
+          <div class="wide btn-row"><button class="btn btn-primary" type="submit">Verify and sign in</button>
+            <a class="btn btn-ghost" href="#/login" id="mfaCancel">Start again</a></div>
+        </form><div id="mfaOut"></div></section></main>`;
+    $("#mfaCancel").onclick = () => {
+      state.mfaChallenge = "";
+      document.cookie = "projectk_mfa_challenge=; Max-Age=0; Path=/; SameSite=Strict";
+    };
+    $("#mfaForm").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const form = ev.target, btn = $("button[type=submit]", form);
+      const code = new FormData(form).get("code");
+      setBusy(btn, true, "Verifying…");
+      try {
+        await PKApi.mfaVerify({
+          challenge_token: challenge === "cookie" ? "" : challenge, code });
+        state.mfaChallenge = "";
+        document.cookie = "projectk_mfa_challenge=; Max-Age=0; Path=/; SameSite=Strict";
+        PKApi.setToken(); await refreshBoot();
+        toast("Signed in."); location.hash = "#/";
+      } catch (e) { showError($("#mfaOut"), e); setBusy(btn, false); }
+    };
+    return;
+  }
   $("#app").innerHTML = `<main id="main" class="auth-wrap" tabindex="-1">
     <span class="brand-mark" aria-hidden="true">${icon("brand")}</span>
     <p class="kicker">PROJECT-K</p>
@@ -694,7 +734,11 @@ function authPage(mode) {
           <span>Seed 78 clearly-labelled <b>simulated</b> incident stories as starting memory (they are memories, not your incidents)</span></label></div>` : ""}
         <div class="wide btn-row"><button class="btn btn-primary" type="submit">${signup ? "Create organisation" : "Sign in"}</button>
           <a class="btn btn-ghost" href="#/${signup ? "login" : "signup"}">${signup ? "Already have an account? Sign in" : "New here? Create an organisation"}</a></div>
-      </form><div id="authOut"></div></section>
+      </form><div id="authOut"></div>
+      ${!signup && c.sso && c.sso.enabled ? `<p class="btn-row">
+        <a class="btn" href="/api/auth/sso/login">Sign in with ${esc(c.sso.provider_name || "SSO")}</a></p>` : ""}
+      ${state.authQuery && state.authQuery.get("sso_error") ? `<div class="alert alert-warning">SSO sign-in did not complete. Try again, or sign in with your password.</div>` : ""}
+      </section>
     <p class="hint">Team PROJECT-K — ${(c.team || []).map((t) => `${esc(t.name)} (${esc(t.role)})`).join(", ")}.
     No password reset exists in this backend, so none is offered here.</p></main>`;
   $("#authForm").onsubmit = async (ev) => {
@@ -706,6 +750,11 @@ function authPage(mode) {
     setBusy(btn, true, signup ? "Creating…" : "Signing in…"); out.innerHTML = "";
     try {
       const r = signup ? await PKApi.signup(body) : await PKApi.login(body);
+      if (r.mfa_required) {
+        state.mfaChallenge = r.challenge_token;
+        toast("Password accepted. Enter your two-factor code.");
+        authPage("login"); return;
+      }
       PKApi.setToken(); // session is in the HttpOnly cookie now
       await refreshBoot();
       toast("Signed in to " + ((r.organisation && r.organisation.name) || "your organisation") +
@@ -1952,9 +2001,12 @@ function settingsPage() {
       <form id="pwForm" class="form">
         ${field("pw-current", "Current password", `<input id="pw-current" name="current_password" type="password" required maxlength="200" autocomplete="current-password">`)}
         ${field("pw-new", "New password (12+ characters)", `<input id="pw-new" name="new_password" type="password" required minlength="12" maxlength="200" autocomplete="new-password">`)}
+        ${field("pw-mfa", "MFA code (if MFA is enabled)", `<input id="pw-mfa" name="mfa_code" maxlength="64" autocomplete="one-time-code">`)}
         <div class="wide btn-row"><button class="btn btn-primary" type="submit">Change password</button>
         <button class="btn btn-ghost" type="button" id="revokeBtn">Sign out everywhere</button></div>
       </form><div id="pwOut" aria-live="polite"></div></section>
+    <section class="card"><h2>Two-factor authentication (MFA)</h2>
+      <div id="mfaArea"><p class="hint">Checking MFA status…</p></div></section>
     <section class="card"><h2>Simulated demo data</h2>
       <p>Seed the 78 labelled simulated stories into this organisation. Idempotent: existing stories are skipped.
       They become memories, not incidents, and stay labelled simulated.</p>
@@ -1974,6 +2026,78 @@ function settingsPage() {
     PKApi.clearToken(); state.boot = null; state.analysisCache.clear();
     toast("Signed out everywhere."); location.hash = "#/login";
   };
+  (async () => {
+    const area = $("#mfaArea"); if (!area) return;
+    let st;
+    try { st = await PKApi.mfaStatus(); }
+    catch (e) { showError(area, e); return; }
+    if (seq !== state.routeSeq) return;
+    if (!st.mfa_enabled) {
+      area.innerHTML = `<p class="hint">MFA is <b>off</b>. Add an authenticator
+        app (Google/Microsoft Authenticator, 1Password, …) so a stolen
+        password alone cannot sign in.</p>
+        <form id="mfaEnrollForm" class="form">
+          ${field("mfa-pw", "Confirm your password", `<input id="mfa-pw" name="password" type="password" maxlength="200" autocomplete="current-password">`)}
+          <div class="wide"><button class="btn btn-primary" type="submit">Set up MFA</button></div>
+        </form><div id="mfaSetupOut" aria-live="polite"></div>`;
+      $("#mfaEnrollForm").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const out = $("#mfaSetupOut");
+        try {
+          const r = await PKApi.mfaEnroll(
+            { password: new FormData(ev.target).get("password") || "" });
+          out.innerHTML = `<p>Add this secret to your authenticator app
+            (manual entry), then confirm with the 6-digit code it shows.
+            The secret is shown only now.</p>
+            <p><code>${esc(r.secret)}</code></p>
+            <p class="hint">${esc(r.otpauth_uri)}</p>
+            <form id="mfaConfirmForm" class="form">
+              ${field("mfa-code", "6-digit code", `<input id="mfa-code" name="code" required maxlength="6" autocomplete="one-time-code" inputmode="numeric">`)}
+              <div class="wide"><button class="btn btn-primary" type="submit">Confirm and enable MFA</button></div>
+            </form><div id="mfaConfirmOut" aria-live="polite"></div>`;
+          $("#mfaConfirmForm").onsubmit = async (ev2) => {
+            ev2.preventDefault();
+            try {
+              const done = await PKApi.mfaConfirm(
+                { code: new FormData(ev2.target).get("code") });
+              $("#mfaConfirmOut").innerHTML =
+                `<div class="alert"><b>MFA enabled.</b> Save these recovery
+                 codes somewhere safe — each works once and they are shown
+                 only now.</div><p><code>${done.recovery_codes.map(esc).join("<br>")}</code></p>`;
+              toast("MFA enabled. Other sessions signed out.");
+            } catch (e) { showError($("#mfaConfirmOut"), e); }
+          };
+        } catch (e) { showError(out, e); }
+      };
+    } else {
+      area.innerHTML = `<p class="hint">MFA is <b>on</b> for this account.
+        Recovery codes remaining: ${esc(st.recovery_codes_remaining)}.</p>
+        <form id="mfaManageForm" class="form">
+          ${field("mfa-mpw", "Confirm your password", `<input id="mfa-mpw" name="password" type="password" maxlength="200" autocomplete="current-password">`)}
+          ${field("mfa-mcode", "MFA or recovery code", `<input id="mfa-mcode" name="code" required maxlength="64" autocomplete="one-time-code">`)}
+          <div class="wide btn-row">
+            <button class="btn" type="button" id="mfaRegenBtn">Regenerate recovery codes</button>
+            <button class="btn btn-ghost" type="button" id="mfaDisableBtn">Disable MFA</button></div>
+        </form><div id="mfaManageOut" aria-live="polite"></div>`;
+      $("#mfaManageForm").onsubmit = (ev) => ev.preventDefault();
+      const manage = () => { const f = new FormData($("#mfaManageForm"));
+        return { password: f.get("password") || "", code: f.get("code") }; };
+      $("#mfaRegenBtn").onclick = async () => {
+        try {
+          const r = await PKApi.mfaRecoveryCodes(manage());
+          $("#mfaManageOut").innerHTML =
+            `<div class="alert">Old recovery codes no longer work. Save
+             these; shown only now.</div><p><code>${r.recovery_codes.map(esc).join("<br>")}</code></p>`;
+        } catch (e) { showError($("#mfaManageOut"), e); }
+      };
+      $("#mfaDisableBtn").onclick = async () => {
+        try {
+          await PKApi.mfaDisable(manage());
+          toast("MFA disabled. Other sessions signed out."); render(true);
+        } catch (e) { showError($("#mfaManageOut"), e); }
+      };
+    }
+  })();
   $("#statusBtn").onclick = async (e) => {
     setBusy(e.currentTarget, true, "Checking…");
     try {
@@ -2053,7 +2177,10 @@ function render(preservePlace) {
   const active = keep && document.activeElement;
   const savedFocusId = active && active.id ? active.id : null;
   state.routeSeq++;
-  const raw = location.hash.replace(/^#\/?/, "");
+  const rawFull = location.hash.replace(/^#\/?/, "");
+  const qAt = rawFull.indexOf("?");
+  const raw = qAt >= 0 ? rawFull.slice(0, qAt) : rawFull;
+  state.authQuery = new URLSearchParams(qAt >= 0 ? rawFull.slice(qAt + 1) : "");
   let route = "", arg = "";
   try {
     [route, arg] = raw.split("/").map((x) => decodeURIComponent(x || ""));

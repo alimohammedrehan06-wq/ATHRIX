@@ -118,4 +118,4 @@ or screenshot verification yet; see `../PDF_COMPLIANCE_AUDIT.md`.
 
 ## Formal edition
 
-Formal classic light UI (no neon/gradients), SQLite schema v3 with ML tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
+Formal classic light UI (no neon/gradients), SQLite schema v4 with ML tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
