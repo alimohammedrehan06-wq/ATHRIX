@@ -3,15 +3,26 @@
 What this is
 ------------
 A multinomial Naive Bayes classifier (log-space scoring, Laplace/add-one
-smoothing) over token unigrams + bigrams and normalised signal features
-(error codes, service-type words). It predicts one of ten failure-pattern
+smoothing) over token unigrams + bigrams + character trigrams and
+normalised signal features
+(error codes, service-type words). It predicts one of 32 failure-pattern
 categories for an incident description, with a temperature-scaled posterior,
 top-3 candidates, the features that most support the prediction, and an
 out-of-distribution (OOD) rejection when the text looks unlike anything the
 model was trained on. A second small Naive Bayes model estimates
 temporary-fix risk (low/medium/high) from a proposed fix plus the predicted
 pattern; without a proposed fix it falls back to the category prior from the
-training labels.
+training labels. Predictions are advisory only and never auto-execute.
+
+Phase 2 (model 2.0.0) widened the taxonomy from 10 to 32 categories and the
+synthetic corpus from 1,200 train / 400 eval / 60 OOD to 6,400 / 1,600 / 240,
+adding plain-language employee reports, abbreviations/typos, and log-like
+signals. Broader coverage is a harder task, so a lower synthetic score than
+the old narrow 10-category 98.5% is expected and reported as-is; the point
+is honest breadth, not a bigger headline number. This model cannot resolve
+ANY problem: a genuinely novel incident should be rejected as OOD, answered
+with an honest "no relevant history", and learned from afterwards via
+Retain once a human has dealt with it.
 
 Honest caveats (these must travel with any quoted number)
 ----------------------------------------------------------
@@ -36,39 +47,86 @@ CLI: ``python -m recallops.pattern_ml`` prints training/evaluation metrics
 as JSON.
 """
 
+import functools
 import json
 import math
 import random
 import re
 from collections import Counter, defaultdict
 
-MODEL_VERSION = "pattern-ml-1.1.0"
+MODEL_VERSION = "pattern-ml-2.0.0"
 DEFAULT_SEED = 20261217
 ALPHA = 1.0  # Laplace smoothing
 TEMPERATURE = 6.0  # fixed posterior softening; see module caveats
 UNKNOWN_RATIO_THRESHOLD = 0.60
-MIN_POSTERIOR_THRESHOLD = 0.30
+# Posterior floor for accepting a prediction. The old 0.30 was set for a
+# 10-way taxonomy; with 32 categories the same evidence dilutes across more
+# candidates, so the floor is 0.15 (still ~5x the 1/32 uniform rate).
+# Below it the top candidate is weak in absolute terms and the honest
+# answer is "novel / no relevant pattern history".
+MIN_POSTERIOR_THRESHOLD = 0.15
 # Bigrams double-count the same phrase as their unigrams, so they carry
 # quarter weight; generic metric-unit bigrams otherwise swamp mechanism
 # words (root cause of the old dependency_outage confusion).
 BIGRAM_WEIGHT = 0.25
+# Character trigrams (Phase 2) give misspellings/abbreviated variants some
+# shared evidence with the correctly spelled word ("exausted" ~ "exhausted")
+# without a spell-checker. Small weight: sub-word evidence is weaker than a
+# whole word and must not drown mechanism terms.
+CHAR_TRIGRAM_WEIGHT = 0.10
 MAX_FEATURE_COUNT = 3  # repetition must not manufacture certainty
 # A majority posterior overrides vocabulary novelty in the OOD gate:
 # novel wording of a known mechanism is not out-of-distribution.
 OOD_CONFIDENCE_OVERRIDE = 0.50
 LEAKAGE_THRESHOLD = 0.50
 
+# 32-category taxonomy. The original ten slugs are unchanged (stored
+# predictions and tests reference them); Phase 2 added 22. Boundaries that
+# matter: auth_token_failure = identity/token invalid, while
+# permission_authorization = authenticated but not allowed (role/ACL/tenant)
+# and config_secrets_failure = the service's own credentials/settings are
+# missing, expired or wrong. cache_stampede = expiry herd rebuilding,
+# cache_stale_invalidation = old content served because invalidation did not
+# propagate, cdn_edge_failure = the edge network itself. queue_backlog =
+# message consumers behind, background_job_scheduler_failure = scheduled
+# work missed/duplicated/stuck. dependency_outage = a third-party API is
+# down, webhook_delivery_failure = event callbacks failing/duplicating.
+# network_dns_tls deliberately stays one category: DNS, routing and
+# TLS/certificate failures present alike ("cannot reach / cannot trust the
+# peer") and splitting them hurt more than it helped at this data scale.
 CATEGORIES = {
     "database_connection_exhaustion": "Database connection exhaustion",
-    "dependency_outage": "Dependency / upstream outage",
+    "dependency_outage": "Dependency / third-party API outage",
     "bad_deploy_config": "Bad deploy or configuration change",
     "cache_stampede": "Cache stampede",
     "queue_backlog": "Queue backlog",
-    "auth_token_failure": "Auth token failure",
+    "auth_token_failure": "Auth / session token failure",
     "disk_resource_exhaustion": "Disk / storage exhaustion",
-    "network_dns_tls": "Network, DNS or TLS failure",
+    "network_dns_tls": "Network, DNS or TLS/certificate failure",
     "memory_leak_oom": "Memory leak / OOM kill",
     "rate_limit_throttling": "Rate-limit throttling",
+    "cpu_saturation": "CPU saturation",
+    "database_locking_deadlock": "Database locking / deadlock",
+    "database_migration_failure": "Database migration failure",
+    "database_replication_lag": "Database replication lag",
+    "database_slow_query": "Slow database query / missing index",
+    "feature_flag_rollout": "Feature-flag rollout mistake",
+    "payment_processing_failure": "Payment processing failure",
+    "email_notification_delivery": "Email / notification delivery failure",
+    "search_index_failure": "Search index failure",
+    "file_upload_storage": "File upload / object-storage failure",
+    "concurrency_race_condition": "Concurrency / race condition",
+    "timezone_clock_skew": "Timezone / clock-skew failure",
+    "data_corruption_integrity": "Data corruption / integrity failure",
+    "permission_authorization": "Permission / authorization failure",
+    "scaling_autoscaling_failure": "Scaling / autoscaling failure",
+    "container_orchestration_failure": "Container / orchestration failure",
+    "cdn_edge_failure": "CDN / edge delivery failure",
+    "websocket_realtime_failure": "WebSocket / realtime failure",
+    "background_job_scheduler_failure": "Background job / scheduler failure",
+    "config_secrets_failure": "Config / secrets failure",
+    "cache_stale_invalidation": "Stale cache / invalidation failure",
+    "webhook_delivery_failure": "Webhook delivery failure",
 }
 RISK_LEVELS = ("low", "medium", "high")
 
@@ -98,7 +156,14 @@ _SERVICE_TYPE_MAP = {
     "redis": "cache_engine", "memcached": "cache_engine",
     "kafka": "queue_engine", "rabbitmq": "queue_engine", "sqs": "queue_engine",
     "nginx": "proxy", "envoy": "proxy", "haproxy": "proxy",
-    "kubernetes": "runtime", "pod": "runtime", "container": "runtime",
+    "kubernetes": "runtime", "k8s": "runtime", "pod": "runtime",
+    "container": "runtime", "docker": "runtime",
+    "elasticsearch": "search_engine", "opensearch": "search_engine",
+    "solr": "search_engine", "smtp": "mail_engine", "sendgrid": "mail_engine",
+    "stripe": "payment_engine", "paypal": "payment_engine",
+    "cloudfront": "cdn_engine", "cloudflare": "cdn_engine",
+    "fastly": "cdn_engine", "s3": "object_store", "gcs": "object_store",
+    "websocket": "realtime", "websockets": "realtime", "socket": "realtime",
 }
 
 # (regex over lowercased text, signal name). Generic error vocabulary only.
@@ -126,23 +191,136 @@ _ERROR_PATTERNS = [
     (r"inode", "inode"),
     (r"rollback|rolled back|rolling back", "rollback"),
     (r"config|configuration|environment variable", "config"),
+    (r"\b409\b|version conflict|optimistic lock", "http_409_conflict"),
+    (r"\b413\b|payload too large|entity too large", "http_413_too_large"),
+    (r"\b422\b|unprocessable", "http_422"),
+    (r"deadlock|lock wait timeout|blocking session|row lock", "db_lock"),
+    (r"crashloopbackoff|imagepullbackoff|errimagepull|pod pending|"
+     r"unschedulable|node notready|oomkilled", "orchestration"),
+    (r"checksum|corrupt|truncated record|integrity check", "corruption"),
+    (r"replication lag|replica lag|wal replay|read replica", "replication"),
+    (r"seq scan|sequential scan|full table scan|explain plan|n\+1",
+     "slow_query"),
+    (r"webhook", "webhook"),
+    (r"signature verification|hmac", "signature_check"),
+    (r"smtp|bounce|dkim|spf|dmarc|spam folder", "mail_delivery"),
+    (r"chargeback|declined card|card declined|payment intent|refund",
+     "payment"),
+    (r"feature flag|flag evaluation|rollout percentage|experiment bucket",
+     "feature_flag"),
+    (r"cron|scheduled job|job scheduler|missed schedule", "scheduler"),
+    (r"daylight saving|dst transition|utc offset|clock skew|ntp",
+     "clock_timezone"),
+    (r"presigned|multipart upload|object storage|bucket policy",
+     "object_upload"),
+    (r"index shard|unassigned shard|mapping error|reindex|index lag",
+     "search_index"),
+    (r"autoscal|hpa|horizontal pod|scale[- ]?up|cold start", "autoscaling"),
+    (r"cpu throttl|run queue|load average|cpu saturation", "cpu_pressure"),
+    (r"migration|schema version|alter table|backfill", "migration"),
+    (r"secret|vault|api key|credential rotation|env var", "secrets"),
+    (r"permission denied|access denied|rbac|acl|forbidden for role",
+     "permission"),
+    (r"stale cache|cache invalidation|purge", "cache_stale"),
+    (r"edge cache|cdn|point of presence|origin shield", "cdn_edge"),
+    (r"websocket|socket disconnect|reconnect storm|presence", "realtime"),
+    (r"race condition|lost update|duplicate submission|double[- ]submit",
+     "race"),
 ]
-_ERROR_REGEXES = [(re.compile(p), name) for p, name in _ERROR_PATTERNS]
 
-_KNOWN_NUMERIC_CODES = {"137", "401", "403", "429", "500", "502", "503", "504"}
-_TOKEN_RE = re.compile(r"[a-z]+[0-9]*|[0-9]+")
+# Necessary-substring prefilters for the patterns above: a pattern is only
+# regex-searched when one of its triggers appears in the text. Every regex
+# alternative contains at least one of its triggers, so results are
+# identical to searching all patterns; this just keeps feature extraction
+# fast at Phase-2 corpus sizes. A test checks equivalence on the corpora.
+_SIGNAL_TRIGGERS = {
+    "http_429": ('429', 'too many'),
+    "http_auth_error": ('401', '403', 'unauthori', 'invalid_token'),
+    "http_502": ('502', 'bad gateway'),
+    "http_504": ('504', 'gateway time'),
+    "http_503": ('503', 'service unavailable'),
+    "http_500": ('500', 'internal server'),
+    "enospc": ('enospc', 'no space', 'errno 28'),
+    "oom_kill": ('oomkilled', 'out of memory', 'exit code 137', 'cgroup'),
+    "dns_error": ('eai_again', 'nxdomain', 'name resolution', 'dns'),
+    "tls_error": ('x509', 'certificate', 'tls', 'ssl'),
+    "db_connection_error": ('sqlstate', 'too_many_connections', 'connection slots'),
+    "dead_letter": ('letter',),
+    "retry_after": ('retry',),
+    "conn_reset": ('econnreset', 'reset'),
+    "timeout": ('timed out', 'timeout'),
+    "token_error": ('jwt', 'bearer', 'signing', 'audience'),
+    "queue_lag": ('consumer lag', 'queue depth', 'backlog'),
+    "cache_miss": ('cache miss', 'hot key'),
+    "quota": ('quota',),
+    "heap": ('heap',),
+    "inode": ('inode',),
+    "rollback": ('roll',),
+    "config": ('config', 'environment variable'),
+    "http_409_conflict": ('409', 'version conflict', 'optimistic'),
+    "http_413_too_large": ('413', 'too large'),
+    "http_422": ('422', 'unprocessable'),
+    "db_lock": ('deadlock', 'lock', 'blocking'),
+    "orchestration": ('crashloop', 'imagepull', 'errimage', 'pod pending', 'unschedulable', 'notready', 'oomkilled'),
+    "corruption": ('checksum', 'corrupt', 'truncated', 'integrity'),
+    "replication": ('replica', 'wal'),
+    "slow_query": ('scan', 'explain', 'n+1'),
+    "webhook": ('webhook',),
+    "signature_check": ('signature', 'hmac'),
+    "mail_delivery": ('smtp', 'bounce', 'dkim', 'spf', 'dmarc', 'spam'),
+    "payment": ('chargeback', 'declined', 'payment intent', 'refund'),
+    "feature_flag": ('flag', 'rollout', 'experiment'),
+    "scheduler": ('cron', 'schedul'),
+    "clock_timezone": ('daylight', 'dst', 'utc', 'clock', 'ntp'),
+    "object_upload": ('presigned', 'multipart', 'object storage', 'bucket'),
+    "search_index": ('shard', 'mapping', 'reindex', 'index lag'),
+    "autoscaling": ('autoscal', 'hpa', 'horizontal', 'scale', 'cold start'),
+    "cpu_pressure": ('cpu', 'run queue', 'load average'),
+    "migration": ('migration', 'schema', 'alter', 'backfill'),
+    "secrets": ('secret', 'vault', 'api key', 'credential', 'env var'),
+    "permission": ('permission', 'access denied', 'rbac', 'acl', 'forbidden'),
+    "cache_stale": ('stale', 'invalidation', 'purge'),
+    "cdn_edge": ('edge', 'cdn', 'presence', 'origin shield'),
+    "realtime": ('websocket', 'socket', 'reconnect', 'presence'),
+    "race": ('race', 'lost update', 'duplicate', 'double'),
+}
+_ERROR_REGEXES = [(re.compile(p), name, _SIGNAL_TRIGGERS[name])
+                  for p, name in _ERROR_PATTERNS]
+
+_KNOWN_NUMERIC_CODES = {"137", "401", "403", "409", "413", "422", "429",
+                        "500", "502", "503", "504"}
+_TOKEN_RE = re.compile(r"[a-z]+[0-9]+[a-z]*|[a-z]+|[0-9]+[a-z]+|[0-9]+")
 
 
 # Small domain synonym map (applied after stemming) so differently worded
 # reports of the same mechanism share evidence.
+# Keys AND values are post-stem forms (see _stem): e.g. "database" stems to
+# "databas", so abbreviations fold to "databas", not "database".
 _SYNONYMS = {
-    "datastore": "database", "login": "sign", "unauthoris": "unauthorized",
+    "datastor": "databas", "login": "sign", "unauthoris": "unauthorized",
     "unauthoriz": "unauthorized", "supplier": "vendor",
-    "lookups": "lookup", "hostname": "host", "hostnam": "host",
-    "deployment": "deploy", "configuration": "config", "build": "release",
+    "hostnam": "host", "deployment": "deploy", "configuration": "config",
+    "build": "releas",
+    # Abbreviations employees actually type, folded to the full word so a
+    # terse report shares evidence with a formal one.
+    "db": "databas", "conn": "connection", "cfg": "config",
+    "k8s": "kubernet", "svc": "servic", "msg": "messag",
+    "err": "error", "perf": "performanc", "prod": "production",
+    "env": "environment", "auth": "authentication",
+    "authn": "authentication", "authz": "authorization",
+    "mem": "memory", "cpu": "processor",
+    "mins": "minut", "hrs": "hour", "secs": "second",
+    "pls": "pleas", "cant": "cannot", "wont": "cannot",
+    "doesn": "not", "isn": "not", "aren": "not", "didn": "not",
+    "hasn": "not", "couldn": "not", "shouldn": "not",
+    "pic": "photo", "img": "imag", "pwd": "password",
+    "cred": "credential", "acct": "account", "cust": "customer",
+    "txn": "transaction", "req": "request", "resp": "respons",
+    "perm": "permission",
 }
 
 
+@functools.lru_cache(maxsize=8192)
 def _stem(tok):
     """Very light suffix stemming: expires/expired -> expir, retries ->
     retry, throttling/throttled -> throttl. Deliberately crude; it only
@@ -159,17 +337,17 @@ def _stem(tok):
         tok = tok[:-2]
     elif tok.endswith("s") and not tok.endswith("ss"):
         tok = tok[:-1]
-    if tok.endswith("e") and len(tok) > 5:
+    if tok.endswith("e") and len(tok) >= 4:
+        # queue/queued -> queu, cache/cached -> cach, time/timed -> tim:
+        # align the bare form with its -ed/-ing variants above.
         tok = tok[:-1]
     return tok
 
 
-def tokenize(text):
-    """Normalised content tokens: lowercase, numbers folded to ``num``
-    (well-known status/exit codes kept), stopwords removed, light stemming
-    and synonym folding applied."""
+@functools.lru_cache(maxsize=16384)
+def _tokenize_cached(text):
     tokens = []
-    for tok in _TOKEN_RE.findall((text or "").lower()):
+    for tok in _TOKEN_RE.findall(text.lower()):
         if tok.isdigit():
             tok = tok if tok in _KNOWN_NUMERIC_CODES else "num"
         if tok in _STOPWORDS:
@@ -178,14 +356,27 @@ def tokenize(text):
         if tok in _STOPWORDS:  # e.g. notes -> not must not fake negation
             continue
         tokens.append(_SYNONYMS.get(tok, tok))
-    return tokens
+    return tuple(tokens)
+
+
+def tokenize(text):
+    """Normalised content tokens: lowercase, numbers folded to ``num``
+    (well-known status/exit codes kept), stopwords removed, light stemming
+    and synonym folding applied."""
+    return list(_tokenize_cached(text or ""))
+
+
+@functools.lru_cache(maxsize=8192)
+def _char_trigrams(tok):
+    padded = f"#{tok}#"
+    return tuple(f"c:{padded[i:i + 3]}" for i in range(len(padded) - 2))
 
 
 def _signal_features(text):
     lowered = (text or "").lower()
     feats = Counter()
-    for regex, name in _ERROR_REGEXES:
-        if regex.search(lowered):
+    for regex, name, triggers in _ERROR_REGEXES:
+        if any(t in lowered for t in triggers) and regex.search(lowered):
             feats[f"sig:{name}"] += 1
     for tok in _TOKEN_RE.findall(lowered):
         canonical = _SERVICE_TYPE_MAP.get(tok)
@@ -216,20 +407,24 @@ def _external_signal_features(signals):
 
 
 def extract_features(text, signals=None):
-    """Unigram + bigram + signal feature counts for one incident text."""
-    tokens = tokenize(text)
+    """Unigram + bigram + char-trigram + signal features for one text."""
+    tokens = _tokenize_cached(text or "")
     feats = Counter()
     for tok in tokens:
         feats[f"w:{tok}"] += 1
+        if len(tok) >= 5 and tok.isalpha():
+            for trigram in _char_trigrams(tok):
+                feats[trigram] += CHAR_TRIGRAM_WEIGHT
     for first, second in zip(tokens, tokens[1:]):
         feats[f"b:{first}_{second}"] += BIGRAM_WEIGHT
     feats.update(_signal_features(text))
     feats.update(_external_signal_features(signals))
-    return Counter({k: min(v, MAX_FEATURE_COUNT) for k, v in feats.items()})
+    return Counter({k: v if v <= MAX_FEATURE_COUNT
+                    else MAX_FEATURE_COUNT for k, v in feats.items()})
 
 
 def normalized_token_set(text):
-    return set(tokenize(text))
+    return set(_tokenize_cached(text or ""))
 
 
 def jaccard(set_a, set_b):
@@ -240,29 +435,84 @@ def jaccard(set_a, set_b):
 
 
 def _max_jaccard(texts_a, texts_b, threshold=LEAKAGE_THRESHOLD):
-    """Exact max pairwise Jaccard via an inverted index (pairs sharing no
-    token have similarity 0, so only candidate pairs are scored)."""
+    """Exact max pairwise Jaccard, computed with bitset parallel counters.
+
+    For each text in A, the intersection size against every text in B is
+    counted simultaneously: each token contributes a bitset of the B texts
+    containing it, and the bitsets are summed with a bitwise binary counter
+    (big-int ops in C). Candidates whose intersection could beat the
+    threshold or the best similarity so far are then scored exactly; the
+    loop lowers the candidate bar until a size bound proves no unscored
+    pair can beat the best found, so the result is exact, not sampled.
+    This keeps the all-pairs leakage check affordable at Phase-2 corpus
+    sizes (6,400 x 1,600) where a Python inverted-index scan took seconds.
+    Empty token sets score 0 here and are caught by the exact-match count.
+    """
     sets_a = [normalized_token_set(t) for t in texts_a]
     sets_b = [normalized_token_set(t) for t in texts_b]
-    index = defaultdict(list)
-    for j, tokens in enumerate(sets_b):
-        for tok in tokens:
-            index[tok].append(j)
-    best, best_pair, above = 0.0, None, 0
-    for i, tokens_a in enumerate(sets_a):
-        intersections = Counter()
-        for tok in tokens_a:
-            for j in index.get(tok, ()):
-                intersections[j] += 1
-        for j, inter in intersections.items():
-            union = len(tokens_a) + len(sets_b[j]) - inter
-            sim = inter / union if union else 0.0
-            if sim > threshold:
-                above += 1
-            if sim > best:
-                best, best_pair = sim, (i, j)
     exact = len({tuple(sorted(s)) for s in sets_a} &
                 {tuple(sorted(s)) for s in sets_b})
+    best, best_pair, above = 0.0, None, 0
+    if not sets_a or not sets_b:
+        return {"max_jaccard": 0.0, "pairs_above_threshold": 0,
+                "exact_token_set_matches": exact, "worst_pair": None}
+    token_bits = {}
+    for j, tokens in enumerate(sets_b):
+        bit = 1 << j
+        for tok in tokens:
+            token_bits[tok] = token_bits.get(tok, 0) | bit
+    sizes_b = [len(s) for s in sets_b]
+    min_b = min(sizes_b)
+    full_mask = (1 << len(sets_b)) - 1
+    # Counter width must hold the largest possible intersection.
+    n_bits = max(1, max(len(s) for s in sets_a).bit_length())
+    for i, tokens_a in enumerate(sets_a):
+        size_a = len(tokens_a)
+        if not size_a:
+            continue
+        counter = [0] * n_bits
+        for tok in tokens_a:
+            carry = token_bits.get(tok, 0)
+            for k in range(n_bits):
+                if not carry:
+                    break
+                counter[k], carry = counter[k] ^ carry, counter[k] & carry
+        # Smallest intersection that could exceed the threshold, given the
+        # smallest B set; start there and lower the bar only if the size
+        # bound cannot yet prove the current best is the true maximum.
+        bar = max(1, int(threshold * (size_a + min_b)
+                         / (1.0 + threshold)) + 1)
+        seen_mask = 0
+        while True:
+            # Bitmask of B texts whose counter value is >= bar, via bitwise
+            # subtraction of the constant bar (borrow-out means count < bar).
+            borrow = 0
+            for k in range(n_bits):
+                const_bit = full_mask if (bar >> k) & 1 else 0
+                borrow = (((~counter[k]) & const_bit)
+                          | (~(counter[k] ^ const_bit) & borrow)) & full_mask
+            candidates = full_mask & ~borrow & ~seen_mask
+            seen_mask |= full_mask & ~borrow
+            while candidates:
+                lowest = candidates & -candidates
+                j = lowest.bit_length() - 1
+                candidates ^= lowest
+                inter = len(tokens_a & sets_b[j])
+                union = size_a + sizes_b[j] - inter
+                sim = inter / union if union else 0.0
+                if sim > threshold:
+                    above += 1
+                if sim > best:
+                    best, best_pair = sim, (i, j)
+            if bar <= 1:
+                break
+            # Unscored pairs share at most bar-1 tokens, so their similarity
+            # is at most (bar-1) / (size_a + min_b - (bar-1)).
+            bound = (bar - 1) / (size_a + min_b - (bar - 1)) \
+                if size_a + min_b - (bar - 1) > 0 else 1.0
+            if bound <= best:
+                break
+            bar -= 1
     return {
         "max_jaccard": round(best, 4),
         "pairs_above_threshold": above,
@@ -315,14 +565,19 @@ _TRAIN_SERVICES = [
     "freight tracker", "clinic portal", "library catalogue", "fleet dispatch",
     "ticketing hub", "course player", "weather ingest",
     "parking meter platform", "museum guide", "farm sensor network",
-    "pet boarding app", "ferry timetable",
+    "pet boarding app", "ferry timetable", "school lunch planner",
+    "vet appointment book", "warehouse picking board", "hotel housekeeping",
+    "gym class roster", "pharmacy refill desk", "bus pass wallet",
+    "allotment watering rota",
 ]
 _EVAL_SERVICES = [
     "bakery ordering board", "dental booking desk", "trail map service",
     "choir rehearsal planner", "bike rental kiosk",
     "garden centre stockroom", "marathon timing system",
     "aquarium visitor app", "coworking room finder",
-    "language lesson studio",
+    "language lesson studio", "optician reminder board",
+    "campsite pitch finder", "music exam timetable", "toy library loans",
+    "farmers market stall map", "swimming lesson register",
 ]
 _TRAIN_SERVICE_TYPES = ["api", "worker", "gateway", "pipeline", "portal",
                         "scheduler"]
@@ -337,6 +592,11 @@ _TRAIN_FRAMES = [
     "{metric}. {error}.",
     "{service} degraded — {symptom}. {metric}. Telemetry: {error}.",
     "Support escalations mention {service}: {symptom}. {metric}. {error}.",
+    "Ticket from a colleague about {service}: {symptom}. {metric}. "
+    "Log line: {error}.",
+    "Chat message in the ops channel: {service} — {symptom}. {metric}. "
+    "{error}.",
+    "Hi team, {service} again: {symptom}. {metric}. Seeing {error}.",
 ]
 _EVAL_FRAMES = [
     "Field notes from {service} describe {symptom}, with {metric}. "
@@ -348,6 +608,9 @@ _EVAL_FRAMES = [
     "A post-incident summary for {service} cites {symptom} plus {metric}. "
     "{error}.",
     "{service} health board flagged {symptom} while {metric}. {error}.",
+    "Handover note on {service}: {symptom}; {metric}. {error}.",
+    "Morning standup raised {service} because {symptom}, and {metric}. "
+    "{error}.",
 ]
 _TRAIN_CONTEXTS = [
     "Traffic was close to the weekday norm.",
@@ -355,6 +618,9 @@ _TRAIN_CONTEXTS = [
     "The on-call rota had just changed.",
     "A routine batch finished shortly before.",
     "Customer impact was reported in two regions.",
+    "It started sometime after breakfast.",
+    "Several staff reported the same thing.",
+    "Nothing obvious changed beforehand.",
 ]
 _EVAL_CONTEXTS = [
     "It surfaced during a routine review.",
@@ -362,6 +628,9 @@ _EVAL_CONTEXTS = [
     "Impact notes mention a single region.",
     "The change calendar looked quiet.",
     "Escalation came from the support desk.",
+    "Reports clustered in one office.",
+    "The duty manager asked for an update.",
+    "It was noticed during morning checks.",
 ]
 
 # risk_weights: (low, medium, high) synthetic prior over temporary-fix risk.
@@ -637,6 +906,807 @@ _CATEGORY_SPECS = [
     },
 ]
 
+# Extra plain-language / abbreviation / typo-flavoured symptoms for the
+# original ten categories, merged into their specs below. Train and eval
+# lists stay separate; sharing domain vocabulary (db, auth, quota) is
+# intended, copying sentences is not.
+_AUGMENT_SYMPTOMS = {
+    "database_connection_exhaustion": {
+        "train": [
+            "db conn pool exausted, app waiting forever for a free connection",
+            "staff say pages spin and spin; behind it every database connection is taken and none are handed back",
+            "connection pool full of idle sessions again, new requests just queue for a session",
+            "too many open db connections, the database refuses new ones",
+        ],
+        "eval": [
+            "the database will not accept another connection; the pool is drained by sessions nobody released",
+            "colleagues report endless loading while workers wait to borrow a db connection",
+        ],
+    },
+    "dependency_outage": {
+        "train": [
+            "the outside company we rely on is down, their status page admits a major incident",
+            "third-party api stopped responding entirely, our own servers are fine",
+            "partner svc returning 502s for everything since midday",
+            "everything works until we call the external provider, then it fails",
+        ],
+        "eval": [
+            "an external supplier outage means every integration call comes back with a server error",
+            "the vendor platform is unreachable and they confirm the fault is theirs",
+        ],
+    },
+    "bad_deploy_config": {
+        "train": [
+            "broke right after todays release, was fine yesterday, rolling back fixes it",
+            "new version shipped this morning and errors started within minutes",
+            "a settings change in the deploy broke request handling for everyone",
+            "only the freshly deployed build fails; the old build handled the same traffic",
+        ],
+        "eval": [
+            "the fault arrived with the latest release and disappears when we revert it",
+            "since the upgrade went live, valid requests get rejected by the new build",
+        ],
+    },
+    "cache_stampede": {
+        "train": [
+            "popular cached page expired and thousands of visitors all rebuilt it at once",
+            "hot key aged out during peak and identical requests flooded the origin",
+            "every worker recomputing the same expired cache entry simultaneously",
+            "cache miss storm each time the busy entry lapses",
+        ],
+        "eval": [
+            "when the sought-after cached item expires, duplicate rebuilds swamp the backend",
+            "a single hot entry lapsing draws a herd of identical fetches",
+        ],
+    },
+    "queue_backlog": {
+        "train": [
+            "msgs piling up in the queue, consumers cant keep up, delay now hours",
+            "jobs waiting ages because the workers fell behind the incoming rate",
+            "backlog growing all afternoon, oldest message is hours old",
+            "dead letter pile keeps growing as deliveries fail and retry",
+        ],
+        "eval": [
+            "queued work sits unprocessed for hours while arrivals outpace the consumers",
+            "the message backlog deepens and lag keeps widening",
+        ],
+    },
+    "auth_token_failure": {
+        "train": [
+            "users keep getting logged out, auth token rejected straight after sign in",
+            "valid logins bounce back to the sign-in page in a loop",
+            "bearer token expired at issue, everyone gets 401s",
+            "staff cant stay signed in, session token fails verification",
+        ],
+        "eval": [
+            "people with correct passwords cannot stay signed in; fresh tokens are refused",
+            "sign-in succeeds then the next request is unauthorised",
+        ],
+    },
+    "disk_resource_exhaustion": {
+        "train": [
+            "disk full, writes failing, no space left on the volume",
+            "storage ran out of room and saves started failing",
+            "log files ate the whole disk again, filesystem at 100 percent",
+            "cannot create new files, inodes exhausted on the data volume",
+        ],
+        "eval": [
+            "the volume has no headroom left and persistence errors follow",
+            "running out of disk space stopped new records being written",
+        ],
+    },
+    "network_dns_tls": {
+        "train": [
+            "dns lookups failing, hostnames will not resolve at all",
+            "browser says the site certificate expired and blocks the page",
+            "tls handshake errors after the cert chain lapsed",
+            "name resolution timeouts stop calls reaching internal hosts",
+        ],
+        "eval": [
+            "certificate warnings stop clients connecting; the cert validity period ended",
+            "stale dns records route traffic to machines that were retired",
+        ],
+    },
+    "memory_leak_oom": {
+        "train": [
+            "mem usage creeps up every day until the process gets oom killed",
+            "heap keeps growing and never shrinks back, restarts only buy time",
+            "workers killed for exceeding memory limit after slow growth",
+            "memory leak suspected, footprint doubles over a week",
+        ],
+        "eval": [
+            "the process swells in memory over days and is terminated at its limit",
+            "out-of-memory kills follow gradual heap growth",
+        ],
+    },
+    "rate_limit_throttling": {
+        "train": [
+            "hitting 429s from the partner api, quota used up by midday",
+            "too many requests errors whenever traffic bursts",
+            "rate limiter shedding our calls, retry-after on every response",
+            "api allowance exhausted, told to slow down until the window resets",
+        ],
+        "eval": [
+            "callers reach the request ceiling and get throttled responses",
+            "the external quota is spent so further calls are refused",
+        ],
+    },
+}
+
+# Phase-2 categories. Same discipline: separate train/eval phrasing, no seed
+# or benchmark story wording, plain-language and log-like variants included.
+_NEW_CATEGORY_SPECS = [
+    {
+        "slug": "cpu_saturation", "risk_weights": (0.35, 0.30, 0.35),
+        "train_symptoms": [
+            "processor usage pinned near maximum and every request crawls",
+            "cpu throttling in the container, run queue lengthening while work waits for cycles",
+            "one hot code path burns all processor time and starves everything else",
+            "load average several times the core count, pages take ages to respond",
+            "staff say the whole system feels like treacle; hosts are processor-bound",
+            "a runaway loop pegs a core at full utilisation for hours",
+            "cpu saturation after a regex change made matching pathological",
+            "noisy neighbour workload steals processor cycles from our service",
+            "profiling shows most time in one tight loop, cores fully busy",
+            "response times balloon whenever processor usage crosses ninety percent",
+        ],
+        "eval_symptoms": [
+            "cores are saturated and runnable threads queue waiting for processor time",
+            "the host is compute-bound; adding memory changed nothing, cycles are the bottleneck",
+            "a single busy loop monopolises the processor and latency soars",
+            "throttled cpu quota leaves requests crawling despite idle memory and disk",
+            "everything slows to a crawl while processor utilisation stays maxed out",
+        ],
+        "train_metrics": ["processor utilisation at {n} percent sustained",
+                          "run queue length reached {n}"],
+        "eval_metrics": ["core busy share measured {n} percent",
+                         "load average climbed to {n}"],
+        "train_errors": ["cpu throttling periods rising in cgroup stats",
+                         "watchdog: process consuming {n} percent cpu"],
+        "eval_errors": ["saturation alert: processor queue depth {n}",
+                        "hot thread spinning in profile samples"],
+    },
+    {
+        "slug": "database_locking_deadlock", "risk_weights": (0.40, 0.25, 0.35),
+        "train_symptoms": [
+            "two transactions deadlock each other and one is chosen as victim",
+            "updates block behind a row lock held by a long open transaction",
+            "lock wait timeouts as sessions queue behind one blocking session",
+            "writers freeze while a reporting transaction holds locks on hot rows",
+            "deadlock detected repeatedly when orders and stock update in opposite order",
+            "staff see saves hang; the database shows sessions waiting on locks",
+            "an idle-in-transaction session blocks every update to the table",
+            "lock contention on the counter row serialises all checkouts",
+            "queries that normally take milliseconds wait minutes for a lock",
+            "blocking chain traced to one session that never commits",
+        ],
+        "eval_symptoms": [
+            "transactions abort as deadlock victims when they grab rows in opposite order",
+            "updates stall behind an uncommitted transaction holding row locks",
+            "lock waits pile up and saves time out while reads still work",
+            "one blocking session freezes writers across the whole table",
+            "contention on a hot row makes concurrent updates queue and fail",
+        ],
+        "train_metrics": ["lock waiters numbered {n}",
+                          "deadlock victims counted {n} per hour"],
+        "eval_metrics": ["blocked sessions reached {n}",
+                         "longest lock wait stretched to {n} minutes"],
+        "train_errors": ["ERROR deadlock detected, transaction aborted",
+                         "lock wait timeout exceeded; try restarting transaction"],
+        "eval_errors": ["blocking session holds lock for {n} minutes",
+                        "serialization failure: could not obtain row lock"],
+    },
+    {
+        "slug": "database_migration_failure", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "schema migration failed halfway, leaving tables half converted",
+            "the backfill script died partway and new columns are only partly filled",
+            "app expects the new column but the migration never applied it",
+            "adding a not-null constraint failed because old rows contain nulls",
+            "migration version mismatch between the application and the database",
+            "renaming a column broke the older instances still running during rollout",
+            "enum value added in code but the database type rejects it",
+            "the data migration duplicated rows when it was restarted",
+            "foreign key validation fails on legacy records during the schema change",
+            "deploy halted because the migration script errors on production data shapes",
+        ],
+        "eval_symptoms": [
+            "a half-applied schema change left the database between two versions",
+            "the backfill stopped midway so migrated fields are inconsistent",
+            "code and schema disagree about a column, causing insert failures",
+            "constraint validation rejects existing rows and blocks the migration",
+            "restarting the data migration created duplicate records",
+        ],
+        "train_metrics": ["migration step failed at {n} percent complete",
+                          "unmigrated rows remaining: {n}"],
+        "eval_metrics": ["backfill progress stuck at {n} percent",
+                         "schema version behind by {n} steps"],
+        "train_errors": ["migration failed: column does not exist",
+                         "alter table aborted, constraint violation on existing rows"],
+        "eval_errors": ["schema version mismatch detected at startup",
+                        "backfill job exited with error after {n} rows"],
+    },
+    {
+        "slug": "database_replication_lag", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "read replica falls minutes behind the primary, users see stale data",
+            "a record saved successfully then vanishes when read back from a replica",
+            "replication lag grows during bulk writes and reports show old numbers",
+            "failover promoted a replica that was missing the latest transactions",
+            "read-your-writes broken because reads hit a lagging replica",
+            "staff update a profile and the old value keeps showing for minutes",
+            "wal replay on the standby cannot keep up with primary write volume",
+            "replica lag spikes whenever the nightly import runs",
+            "dashboard totals disagree between primary and replica reads",
+            "a long transaction on the replica blocks replay of new changes",
+        ],
+        "eval_symptoms": [
+            "the standby trails the primary by minutes so reads return yesterday's values",
+            "freshly written rows are missing from replica reads until replay catches up",
+            "users see their changes revert briefly because reads go to a lagging copy",
+            "replication delay widens under write load and stale reads multiply",
+            "promoting the replica lost recent writes it had not yet applied",
+        ],
+        "train_metrics": ["replication lag at {n} seconds",
+                          "replica replay behind by {n} megabytes of wal"],
+        "eval_metrics": ["standby delay measured {n} minutes",
+                         "stale read reports counted {n} in an hour"],
+        "train_errors": ["replication lag threshold breached on replica",
+                         "wal receiver disconnected, replay paused"],
+        "eval_errors": ["read replica lag alarm: {n} seconds behind primary",
+                        "standby replay falling behind write rate"],
+    },
+    {
+        "slug": "database_slow_query", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "one report query scans the whole table because the index is missing",
+            "page loads fire hundreds of tiny queries in an n+1 pattern",
+            "explain plan shows a sequential scan over millions of rows",
+            "search by email got slower as the users table grew, no index on that column",
+            "a join without an index turns a simple lookup into a full scan",
+            "staff wait a minute for a list page that queries row by row",
+            "query planner chooses a bad plan after statistics went stale",
+            "sorting a huge result set in memory because no index provides order",
+            "the dashboard query times out scanning years of history rows",
+            "adding a filter on an unindexed column made the endpoint crawl",
+        ],
+        "eval_symptoms": [
+            "the endpoint issues a query per row instead of one joined query",
+            "lookups degrade as the table grows because the filtered column is unindexed",
+            "execution plan reveals a full table scan for a simple search",
+            "a stale-statistics plan choice makes the report query crawl",
+            "list pages take a minute while hundreds of small queries run",
+        ],
+        "train_metrics": ["slow query duration reached {n} seconds",
+                          "queries per page load counted {n}"],
+        "eval_metrics": ["table scan read {n} thousand rows",
+                         "endpoint query count peaked at {n}"],
+        "train_errors": ["slow query log: seq scan on large table, {n}ms",
+                         "explain analyze shows nested loop over unindexed join"],
+        "eval_errors": ["query planner chose sequential scan, cost {n}",
+                        "n+1 query pattern detected in request trace"],
+    },
+    {
+        "slug": "feature_flag_rollout", "risk_weights": (0.55, 0.20, 0.25),
+        "train_symptoms": [
+            "the experiment flag exposed the unfinished flow to the wrong audience segment",
+            "flag evaluation returns the new variant for users who should be excluded",
+            "a stale flag cache keeps serving the old variant after the toggle changed",
+            "percentage bucketing puts the same user in both variants across devices",
+            "turning the flag on for staff also enabled it for paying customers",
+            "the new checkout variant errors only for accounts inside the experiment",
+            "flag rules reference a segment that no longer exists, so everyone matches",
+            "killing the flag did not take effect because clients cached the evaluation",
+            "support sees the beta banner on accounts that never opted in",
+            "two flags interact so the combination nobody tested reaches users",
+        ],
+        "eval_symptoms": [
+            "an experiment variant reached users outside its intended segment",
+            "toggling the flag off had no effect until cached evaluations expired",
+            "bucket assignment flips between visits so users see both variants",
+            "only accounts inside the rollout hit the broken new flow",
+            "a misconfigured flag rule matched far more people than planned",
+        ],
+        "train_metrics": ["flag exposure reached {n} percent of accounts",
+                          "variant error rate at {n} percent"],
+        "eval_metrics": ["experiment audience measured {n} percent",
+                         "flag evaluation cache age {n} minutes"],
+        "train_errors": ["feature flag evaluation returned unexpected variant",
+                         "flag targeting rule matched excluded segment"],
+        "eval_errors": ["rollout percentage exceeded configured bucket",
+                        "stale flag evaluation served from client cache"],
+    },
+    {
+        "slug": "payment_processing_failure", "risk_weights": (0.35, 0.30, 0.35),
+        "train_symptoms": [
+            "customers charged twice for a single order at checkout",
+            "card payments decline with a generic error even for valid cards",
+            "money left the customer's account but the order shows unpaid",
+            "refunds stuck in pending for days and never reach customers",
+            "the payment page loops on bank authentication and never completes",
+            "settlement totals do not match the orders recorded that day",
+            "apple pay button fails while card entry works fine",
+            "duplicate charge complaints spike after a checkout retry change",
+            "payments succeed at the gateway but our records stay in processing",
+            "3ds challenge never appears so bank declines the transaction",
+        ],
+        "eval_symptoms": [
+            "shoppers report being billed twice for one purchase",
+            "valid cards are refused at the payment step with no clear reason",
+            "refund requests sit pending and customers chase support",
+            "the bank verification step hangs and checkout cannot finish",
+            "gateway took the money yet the order never marked paid",
+        ],
+        "train_metrics": ["declined payments at {n} percent of attempts",
+                          "duplicate charge reports counted {n} today"],
+        "eval_metrics": ["payment failure share reached {n} percent",
+                         "stuck refunds numbered {n}"],
+        "train_errors": ["payment intent requires_action loop detected",
+                         "card declined: authentication_required repeated"],
+        "eval_errors": ["duplicate charge detected for same basket",
+                        "refund pending beyond {n} days"],
+    },
+    {
+        "slug": "email_notification_delivery", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "password reset emails never arrive, nothing in spam either",
+            "our mail lands in junk folders since the sending domain changed",
+            "bounce rate spikes because the suppression list was wiped",
+            "sms messages arrive with garbled characters for some carriers",
+            "push notifications stopped reaching android devices after a cert change",
+            "dkim signature failing so receiving servers reject our email",
+            "template rendering breaks and customers get blank emails",
+            "the from address shows a stranger's name in inbox previews",
+            "otp texts delayed by the sms aggregator route",
+            "unsubscribe link in marketing mail leads to an error page",
+        ],
+        "eval_symptoms": [
+            "account emails vanish; recipients find nothing in inbox or junk",
+            "receiving servers reject our messages over failed authentication records",
+            "customers receive empty notification emails with missing content",
+            "text messages show corrupted characters on certain networks",
+            "push alerts silently stopped for one mobile platform",
+        ],
+        "train_metrics": ["email bounce rate at {n} percent",
+                          "undelivered notifications counted {n}"],
+        "eval_metrics": ["spam complaint rate reached {n} percent",
+                         "failed deliveries numbered {n} per hour"],
+        "train_errors": ["smtp 550 rejected: dkim verification failed",
+                         "bounce: mailbox unavailable for {n} recipients"],
+        "eval_errors": ["mail authentication alignment failure reported",
+                        "template render error produced blank message body"],
+    },
+    {
+        "slug": "search_index_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "new products do not appear in search hours after being added",
+            "search returns no results for items that definitely exist",
+            "index shards unassigned after a node left the cluster",
+            "deleted items still show up in search results",
+            "a mapping change broke indexing and documents are rejected",
+            "search suggestions lag behind catalogue changes by a day",
+            "reindex job failed halfway leaving a half-empty index",
+            "typo tolerance stopped working so misspellings find nothing",
+            "facets counts disagree with the results actually returned",
+            "the analyser strips accents so accented names are unfindable",
+        ],
+        "eval_symptoms": [
+            "freshly added listings are missing from search until the next day",
+            "removed items keep surfacing in results long after deletion",
+            "indexing rejects documents after a field mapping change",
+            "cluster health red with unassigned shards and partial results",
+            "searching exact titles returns empty while browsing works",
+        ],
+        "train_metrics": ["index lag at {n} minutes",
+                          "rejected documents counted {n} per hour"],
+        "eval_metrics": ["unassigned shards numbered {n}",
+                         "index freshness behind by {n} hours"],
+        "train_errors": ["mapping error: field type conflict on index",
+                         "shard allocation failed, cluster status red"],
+        "eval_errors": ["document indexing rejected: mapper parsing exception",
+                        "search index lag alarm threshold breached"],
+    },
+    {
+        "slug": "file_upload_storage", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "large file uploads fail near the end and restart from zero",
+            "presigned upload urls expire before big files finish transferring",
+            "profile photos upload but appear as broken images afterwards",
+            "multipart upload parts arrive but the completion call errors",
+            "virus scanning queue stuck so uploaded documents never become available",
+            "uploads over a certain size get a 413 from the proxy",
+            "object storage rejects puts with access denied after a policy change",
+            "staff cant attach files bigger than a few megabytes",
+            "uploaded spreadsheets arrive truncated and will not open",
+            "the upload progress bar reaches 100 percent then errors out",
+        ],
+        "eval_symptoms": [
+            "attachments fail partway and users must retry from scratch",
+            "big uploads are refused with payload too large errors",
+            "files seem to upload yet downloads return corrupted copies",
+            "signed upload links lapse during slow connections",
+            "documents sit in scanning limbo and never become downloadable",
+        ],
+        "train_metrics": ["upload failure rate at {n} percent",
+                          "average upload size {n} megabytes failing"],
+        "eval_metrics": ["failed transfers counted {n} per hour",
+                         "scan queue age reached {n} minutes"],
+        "train_errors": ["413 payload too large on multipart upload",
+                         "presigned url expired during transfer"],
+        "eval_errors": ["object storage put denied by bucket policy",
+                        "multipart completion failed: part etag mismatch"],
+    },
+    {
+        "slug": "concurrency_race_condition", "risk_weights": (0.40, 0.25, 0.35),
+        "train_symptoms": [
+            "double-clicking submit creates two identical orders",
+            "two editors save at once and one person's changes silently vanish",
+            "stock goes negative when simultaneous buyers grab the last item",
+            "check-then-act race lets two workers process the same task",
+            "balance updates lost when concurrent requests overwrite each other",
+            "the same coupon redeemed twice in parallel requests",
+            "optimistic locking conflicts spike on the shared document",
+            "duplicate records appear when retries race the original request",
+            "seat double-booked because both buyers passed the availability check",
+            "counter increments lost under parallel load",
+        ],
+        "eval_symptoms": [
+            "simultaneous submissions produce duplicate entries",
+            "concurrent edits overwrite each other with no warning",
+            "the last item sells twice when buyers check out together",
+            "parallel workers both claim the same job and repeat the work",
+            "version conflicts reject saves when two people edit together",
+        ],
+        "train_metrics": ["duplicate submissions counted {n} today",
+                          "version conflicts at {n} per hour"],
+        "eval_metrics": ["lost update reports numbered {n}",
+                         "409 conflicts reached {n} per minute"],
+        "train_errors": ["409 version conflict on concurrent update",
+                         "duplicate key from racing insert attempts"],
+        "eval_errors": ["optimistic lock failure: row modified concurrently",
+                        "race detected: same idempotency key processed twice"],
+    },
+    {
+        "slug": "timezone_clock_skew", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "calendar invites shift by an hour for users in another timezone",
+            "audit timestamps appear out of order because server clocks disagree",
+            "jobs fire at the wrong local time after the clocks change",
+            "token validation fails on one host whose clock drifted minutes ahead",
+            "reports split the day at the wrong boundary for overseas offices",
+            "expiry times computed in local time break across the dst change",
+            "ntp sync lost on a host and its clock wandered",
+            "customers see appointment times an hour off from what they booked",
+            "log lines from two servers interleave with impossible ordering",
+            "a hard-coded utc offset broke when the region changed its rules",
+        ],
+        "eval_symptoms": [
+            "meeting times display an hour wrong after the seasonal clock change",
+            "one server's drifting clock makes signed requests look expired",
+            "daily totals cut off at the wrong hour for distant timezones",
+            "booked times shift when viewed from another region",
+            "timestamps from different hosts cannot be ordered reliably",
+        ],
+        "train_metrics": ["clock skew measured {n} seconds",
+                          "offset errors reported by {n} users"],
+        "eval_metrics": ["time drift reached {n} minutes",
+                         "misaligned reports counted {n}"],
+        "train_errors": ["clock skew exceeds tolerance, ntp unsynchronised",
+                         "timestamp outside validity window due to drift"],
+        "eval_errors": ["dst transition produced ambiguous local times",
+                        "utc offset mismatch for stored schedule"],
+    },
+    {
+        "slug": "data_corruption_integrity", "risk_weights": (0.35, 0.30, 0.35),
+        "train_symptoms": [
+            "customer names show garbled characters after the encoding change",
+            "checksum verification fails on stored files, contents altered",
+            "records truncated mid-field so addresses lose their endings",
+            "totals in the ledger no longer add up after a partial write",
+            "images stored last month now open as corrupted files",
+            "unicode text turned into mojibake in exported reports",
+            "a bit flip in storage silently changed account balances",
+            "foreign keys point at records that do not exist",
+            "the backup restore produced tables with mismatched row counts",
+            "json blobs in the database fail to parse, cut off halfway",
+        ],
+        "eval_symptoms": [
+            "stored documents fail integrity checks and will not open",
+            "accented characters render as gibberish across the site",
+            "partial writes left records with missing halves",
+            "account totals disagree with the underlying entries",
+            "restored data contains orphaned references everywhere",
+        ],
+        "train_metrics": ["checksum failures counted {n}",
+                          "corrupt records found: {n}"],
+        "eval_metrics": ["integrity check failures reached {n}",
+                         "garbled text reports numbered {n}"],
+        "train_errors": ["checksum mismatch on stored object",
+                         "integrity check failed: truncated record"],
+        "eval_errors": ["data corruption detected in table page",
+                        "encoding conversion produced invalid sequences"],
+    },
+    {
+        "slug": "permission_authorization", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "admins suddenly cannot open the settings page, access denied",
+            "a role that should edit records gets forbidden errors",
+            "users from one organisation can see another organisation's data",
+            "new staff accounts lack permissions the team role should grant",
+            "the reports section vanished for managers after a role change",
+            "api keys with read scope can perform write actions",
+            "403 errors for legitimate users on pages they used yesterday",
+            "tenant isolation broken, search mixes results across customers",
+            "approvers cannot approve because the permission check uses the wrong group",
+            "read-only auditors gained delete buttons in the interface",
+        ],
+        "eval_symptoms": [
+            "legitimate managers are locked out of areas their role should allow",
+            "one customer's data appears inside another customer's account",
+            "forbidden errors block staff doing their normal work",
+            "a read-only role can modify records it should only view",
+            "permission checks deny the approver group it should accept",
+        ],
+        "train_metrics": ["403 responses at {n} percent of requests",
+                          "access denied reports counted {n}"],
+        "eval_metrics": ["forbidden errors reached {n} per hour",
+                         "cross-tenant exposure reports: {n}"],
+        "train_errors": ["403 forbidden: role lacks required permission",
+                         "authorization policy denied access for group"],
+        "eval_errors": ["rbac check failed for admin role",
+                        "tenant scope missing from query filter"],
+    },
+    {
+        "slug": "scaling_autoscaling_failure", "risk_weights": (0.35, 0.35, 0.30),
+        "train_symptoms": [
+            "traffic tripled but the autoscaler never added instances",
+            "scale-up takes twenty minutes so the morning peak overwhelms us",
+            "hitting the maximum replica cap during the sale",
+            "cold starts make the first requests after idle time out",
+            "the hpa target uses the wrong metric and never triggers",
+            "new instances fail health checks and get replaced in a loop",
+            "capacity quota in the region prevents launching more servers",
+            "scale-down kills instances mid-request every evening",
+            "load balancer sends everything to one instance while others idle",
+            "the fleet cannot grow because the launch template references a deleted image",
+        ],
+        "eval_symptoms": [
+            "demand surged yet the fleet stayed the same size",
+            "autoscaling reacts so slowly the peak is over before help arrives",
+            "replica ceiling reached and requests queue despite healthy hosts",
+            "first-hit latency after idle periods causes timeouts",
+            "scaling metric misconfigured so capacity never follows load",
+        ],
+        "train_metrics": ["desired replicas {n} but running far fewer",
+                          "scale-up delay measured {n} minutes"],
+        "eval_metrics": ["instance cap reached at {n} replicas",
+                         "cold start latency peaked at {n} seconds"],
+        "train_errors": ["autoscaling failed: capacity quota exceeded",
+                         "hpa unable to scale, metrics unavailable"],
+        "eval_errors": ["scale-up blocked by regional quota",
+                        "new instances failing health checks repeatedly"],
+    },
+    {
+        "slug": "container_orchestration_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "pods stuck in crashloopbackoff after the image update",
+            "imagepullbackoff because the registry credentials expired",
+            "pods pending unschedulable, no node has enough room",
+            "a node went notready and its pods were evicted en masse",
+            "the deployment rolls out but new pods never become ready",
+            "readiness probe failing so traffic never reaches new pods",
+            "containers restart repeatedly with exit code 1 and no logs",
+            "resource requests too large for any node in the cluster",
+            "the ingress points at a service with no endpoints behind it",
+            "pod evictions under node pressure during the batch window",
+        ],
+        "eval_symptoms": [
+            "new pods crash on startup in a restart loop",
+            "the cluster cannot pull the container image and pods wait",
+            "workloads stay pending because nodes lack capacity",
+            "health probes keep new instances out of rotation",
+            "a failed node evicted everything running on it",
+        ],
+        "train_metrics": ["restarting pods counted {n}",
+                          "pending pods waiting {n} minutes"],
+        "eval_metrics": ["unavailable replicas reached {n}",
+                         "pod restarts numbered {n} per hour"],
+        "train_errors": ["CrashLoopBackOff: back-off restarting failed container",
+                         "ImagePullBackOff: failed to pull image"],
+        "eval_errors": ["pod unschedulable: insufficient cpu on nodes",
+                        "readiness probe failed repeatedly for new pods"],
+    },
+    {
+        "slug": "cdn_edge_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "visitors in one country get errors from the nearest edge location",
+            "the cdn serves a stale homepage long after we published the new one",
+            "cache purge requests succeed but edge copies remain",
+            "images load from origin every time, edge hit ratio collapsed",
+            "a tls error only appears through the cdn, direct origin works",
+            "geographic routing sends european users to a broken point of presence",
+            "the edge returns 502 while the origin is healthy",
+            "query strings fragment the edge cache so nothing is reused",
+            "old javascript bundle served from edge after deployment",
+            "signed url validation at the edge rejects legitimate viewers",
+        ],
+        "eval_symptoms": [
+            "one region sees error pages from the content delivery network",
+            "published updates do not appear because edge copies are stale",
+            "purges report success yet visitors still get the old page",
+            "edge cache hit rate fell off a cliff and origin load surged",
+            "direct origin checks pass while the cdn path fails",
+        ],
+        "train_metrics": ["edge error rate at {n} percent",
+                          "cache hit ratio down to {n} percent"],
+        "eval_metrics": ["stale edge responses counted {n}",
+                         "origin requests multiplied {n}-fold"],
+        "train_errors": ["cdn edge returned 502 for origin fetch",
+                         "purge completed but stale object still served"],
+        "eval_errors": ["point of presence errors in one region",
+                        "edge tls handshake failure for viewers"],
+    },
+    {
+        "slug": "websocket_realtime_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "live chat disconnects every few minutes and messages are lost",
+            "presence indicators show people online who left hours ago",
+            "reconnect storm after a deploy overwhelms the socket servers",
+            "real-time updates stop arriving until the page is refreshed",
+            "websocket connections drop when users switch wifi networks",
+            "typing indicators and live scores freeze mid-match",
+            "the load balancer kills idle sockets after sixty seconds",
+            "messages arrive out of order in the live feed",
+            "half the connected clients stop receiving events silently",
+            "socket handshake fails behind the corporate proxy",
+        ],
+        "eval_symptoms": [
+            "the live feed freezes and only a refresh brings new updates",
+            "chat sockets drop repeatedly during conversations",
+            "online presence is wrong, showing departed users as active",
+            "a wave of reconnecting clients swamps the realtime tier",
+            "events stop reaching some connected browsers with no error",
+        ],
+        "train_metrics": ["socket disconnects at {n} per minute",
+                          "reconnect attempts peaked at {n} per second"],
+        "eval_metrics": ["dropped connections counted {n} per hour",
+                         "stale presence records reached {n}"],
+        "train_errors": ["websocket close code 1006 abnormal closure spike",
+                         "socket handshake rejected by proxy"],
+        "eval_errors": ["realtime event delivery lag {n} seconds",
+                        "idle connection terminated by load balancer"],
+    },
+    {
+        "slug": "background_job_scheduler_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "the nightly report job simply did not run last night",
+            "cron schedule fires twice and invoices are generated in duplicate",
+            "a background job has been stuck running for six hours",
+            "scheduled emails went out at the wrong time after a schedule edit",
+            "jobs scheduled during downtime never catch up",
+            "the scheduler leader died and no node took over scheduling",
+            "a job that should run hourly runs every minute instead",
+            "long-running jobs block the single worker so later jobs miss their slot",
+            "the cleanup task silently stopped being scheduled weeks ago",
+            "duplicate schedulers after a deploy run every job twice",
+        ],
+        "eval_symptoms": [
+            "a daily scheduled task was skipped with no error anywhere",
+            "the same scheduled job executed twice and duplicated its output",
+            "background work hangs indefinitely and blocks the schedule",
+            "missed jobs during an outage were never replayed",
+            "two scheduler instances compete and double-fire tasks",
+        ],
+        "train_metrics": ["missed schedule count reached {n}",
+                          "job runtime stretched to {n} hours"],
+        "eval_metrics": ["duplicate job executions counted {n}",
+                         "schedule delay measured {n} minutes"],
+        "train_errors": ["cron job missed its scheduled window",
+                         "scheduler leader election failed, no active scheduler"],
+        "eval_errors": ["background job heartbeat stale for {n} minutes",
+                        "duplicate scheduler detected running same schedule"],
+    },
+    {
+        "slug": "config_secrets_failure", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "the service cannot start because a required secret is missing",
+            "api key rotated but half the fleet still uses the old credential",
+            "vault token expired so the app cannot read its configuration",
+            "an environment variable typo points the app at the staging database",
+            "the signing secret in production differs between instances",
+            "credentials for the storage bucket were revoked without replacement",
+            "config file values from the example template shipped to production",
+            "the database password changed but the secret store was not updated",
+            "feature settings revert because the config service returns defaults",
+            "a leaked key was disabled and every integration call now fails auth",
+        ],
+        "eval_symptoms": [
+            "startup fails over a missing environment setting",
+            "rotated credentials only reached some instances, causing auth errors",
+            "the secret store token lapsed and configuration cannot load",
+            "instances disagree on a shared secret so verification fails",
+            "a revoked api key broke every outbound integration",
+        ],
+        "train_metrics": ["instances with stale secrets counted {n}",
+                          "config load failures at {n} per minute"],
+        "eval_metrics": ["missing setting errors reached {n}",
+                         "credential age measured {n} days past rotation"],
+        "train_errors": ["missing required environment variable at startup",
+                         "vault authentication failed: token expired"],
+        "eval_errors": ["secret not found in store for service",
+                        "api key revoked, credential rejected"],
+    },
+    {
+        "slug": "cache_stale_invalidation", "risk_weights": (0.45, 0.25, 0.30),
+        "train_symptoms": [
+            "prices updated in the admin but the shop still shows yesterday's prices",
+            "profile changes save yet the old photo keeps appearing",
+            "cache invalidation messages are dropped so entries never refresh",
+            "deleted announcements still display until the cache expires naturally",
+            "one server serves fresh content while another serves stale pages",
+            "the invalidation key pattern misses entries with a different prefix",
+            "stock levels on the site lag reality because cached values persist",
+            "editing a page has no visible effect for hours",
+            "stale cache after a bulk import shows products that were removed",
+            "negative caching remembers a missing item after it was created",
+        ],
+        "eval_symptoms": [
+            "updated content does not appear; visitors see the previous version",
+            "invalidation events are lost so cached entries outlive their data",
+            "different servers disagree about the current page content",
+            "removed items remain visible until cached copies age out",
+            "edits take hours to show because stale entries are served",
+        ],
+        "train_metrics": ["stale entry age reached {n} hours",
+                          "invalidation failures counted {n}"],
+        "eval_metrics": ["stale response share at {n} percent",
+                         "cache age peaked at {n} minutes"],
+        "train_errors": ["cache invalidation message dropped, entry not evicted",
+                         "stale cache served beyond ttl"],
+        "eval_errors": ["invalidation pattern matched no keys",
+                        "negative cache entry blocks new content"],
+    },
+    {
+        "slug": "webhook_delivery_failure", "risk_weights": (0.40, 0.30, 0.30),
+        "train_symptoms": [
+            "webhook events from the payment provider stopped arriving",
+            "our webhook endpoint rejects events over signature verification",
+            "the same webhook delivered five times creates duplicate records",
+            "partner webhooks time out because our handler does slow work inline",
+            "events arrive out of order so status flips backwards",
+            "the provider disabled our webhook after repeated 500 responses",
+            "webhook payloads changed shape and parsing fails silently",
+            "delivery retries exhausted and events are dropped",
+            "only some event types arrive, refunds never trigger a callback",
+            "the webhook secret mismatch makes every delivery fail validation",
+        ],
+        "eval_symptoms": [
+            "callbacks from the provider no longer reach our endpoint",
+            "duplicate webhook deliveries repeat the same side effects",
+            "signature checks reject genuine events after a secret change",
+            "slow webhook handling causes provider timeouts and retries",
+            "missing event notifications leave orders stuck in pending",
+        ],
+        "train_metrics": ["webhook failure rate at {n} percent",
+                          "duplicate deliveries counted {n}"],
+        "eval_metrics": ["dropped events reached {n}",
+                         "delivery retries peaked at {n} attempts"],
+        "train_errors": ["webhook signature verification failed",
+                         "webhook endpoint returned 500, retries exhausted"],
+        "eval_errors": ["hmac mismatch on incoming webhook",
+                        "event delivery disabled after repeated failures"],
+    },
+]
+
+for _spec in _CATEGORY_SPECS:
+    _extra = _AUGMENT_SYMPTOMS.get(_spec["slug"], {})
+    _spec["train_symptoms"] = _spec["train_symptoms"] + _extra.get("train", [])
+    _spec["eval_symptoms"] = _spec["eval_symptoms"] + _extra.get("eval", [])
+_CATEGORY_SPECS = _CATEGORY_SPECS + _NEW_CATEGORY_SPECS
+assert {s["slug"] for s in _CATEGORY_SPECS} == set(CATEGORIES), \
+    "category specs and taxonomy disagree"
+assert len(_CATEGORY_SPECS) == len(CATEGORIES), "duplicate category spec"
+
 # Proposed-fix templates by temporary-fix risk. Train/eval lists separate.
 _TRAIN_FIXES = {
     "high": [
@@ -646,6 +1716,10 @@ _TRAIN_FIXES = {
         "retry the failed work manually tonight",
         "flush everything and hope it settles",
         "add a quick workaround without finding the cause",
+        "turn it off and on again and see",
+        "delete the bad records manually this once",
+        "tell users to refresh and try again",
+        "bypass the check until someone looks properly",
     ],
     "medium": [
         "add extra capacity while investigating",
@@ -654,6 +1728,10 @@ _TRAIN_FIXES = {
         "scale out replicas to absorb the load",
         "request a larger quota from the provider",
         "throttle incoming traffic until things calm",
+        "fail over to the standby while we dig in",
+        "extend the deadline and add a warning alert",
+        "route around the affected region for now",
+        "increase retries with backoff as a stopgap",
     ],
     "low": [
         "patch the underlying cause and add a regression test",
@@ -662,6 +1740,10 @@ _TRAIN_FIXES = {
         "automate rotation and monitor growth rate",
         "add coalescing plus jitter and test expiry behaviour",
         "correct the configuration and guard it with validation",
+        "make the operation idempotent and test concurrent calls",
+        "add validation at the boundary and backfill bad data",
+        "fix the root cause and add a dashboard alert on the trend",
+        "write a migration guard and rehearse the rollback",
     ],
 }
 _EVAL_FIXES = {
@@ -670,18 +1752,24 @@ _EVAL_FIXES = {
         "manually purge the pile-up this once",
         "bump the ceiling and revisit later",
         "hand-retry the failures before morning",
+        "clear the errors by hand and move on",
+        "ask users to retry later today",
     ],
     "medium": [
         "provision additional capacity to buy time",
         "lengthen deadlines while the team investigates",
         "shed some load until demand eases",
         "negotiate a higher allowance for the peak",
+        "shift traffic to the healthy region meanwhile",
+        "widen timeouts while watching the graphs",
     ],
     "low": [
         "repair the root defect and prove it with a load test",
         "cap growth with eviction rules and trend alerts",
         "fix the leak in code and add coverage for the path",
         "validate settings in the pipeline so bad values cannot ship",
+        "make retries idempotent and cover the race with tests",
+        "fix the cause, backfill affected records, and alert on recurrence",
     ],
 }
 
@@ -708,10 +1796,38 @@ _OOD_TEMPLATES = [
     "Teachers at the {place} school planned a science fair about volcanoes.",
     "The {place} market sold peaches, cheese, and handmade soap.",
     "Sailors at the {place} harbour mended nets beside the fishing boats.",
+    "The {place} chess club debated an opening gambit over tea.",
+    "Potters at the {place} studio glazed bowls for the craft fair.",
+    "The {place} running group mapped a new route along the canal.",
+    "Historians at the {place} archive catalogued wartime letters.",
+    "The {place} bakery iced birthday cakes with lemon buttercream.",
+    "Birdwatchers near the {place} spotted herons at dawn.",
+    "The {place} drama society rehearsed a comedy about mistaken twins.",
+    "Carpenters at the {place} workshop sanded oak table legs.",
+    "The {place} astronomy society polished telescope mirrors.",
+    "Dancers at the {place} hall practised footwork for the ceilidh.",
+    "The {place} allotment society judged the tallest sunflower.",
+    "Swimmers at the {place} pool trained for a charity gala.",
+    "The {place} bookbinders repaired a torn atlas spine.",
+    "Beekeepers near the {place} moved hives away from the footpath.",
+    # Novel problems outside the taxonomy: honest OOD, not a pattern match.
+    "The office printer near the {place} desk keeps jamming on thick paper.",
+    "A courier parcel for the {place} office was left at the wrong building.",
+    "The lift in the {place} building shudders between the third and fourth floors.",
+    "Meeting room chairs at the {place} office squeak during presentations.",
+    "The projector bulb in the {place} training room flickers and dims.",
+    "A laptop battery at the {place} desk swelled and lifted the trackpad.",
+    "The parking barrier at the {place} site rises halfway then stops.",
+    "Catering for the {place} workshop delivered sandwiches without labels.",
+    "The phone handset at the {place} reception echoes on speaker mode.",
+    "Rain leaked through the {place} office skylight onto a filing cabinet.",
+    "The badge reader at the {place} entrance beeps twice for new staff cards.",
+    "A delivery bike for the {place} kitchen has a punctured rear tyre.",
 ]
 _OOD_PLACES = ["riverside", "hilltop", "old town", "meadow", "harbour",
                "village", "botanical", "market square", "lakeside",
-               "community"]
+               "community", "northgate", "elmwood", "stonebridge",
+               "fernholt"]
 
 
 def _fill(template, rng):
@@ -756,13 +1872,13 @@ def _generate(split, seed, per_category, exclude_texts=frozenset()):
     return examples
 
 
-def generate_training_corpus(seed=DEFAULT_SEED, per_category=120):
+def generate_training_corpus(seed=DEFAULT_SEED, per_category=200):
     """Synthetic training examples (template-generated; see module caveats)."""
     return _generate("train", seed, per_category)
 
 
-def generate_evaluation_corpus(seed=DEFAULT_SEED, per_category=40,
-                               ood_count=60):
+def generate_evaluation_corpus(seed=DEFAULT_SEED, per_category=50,
+                               ood_count=240):
     """Held-out synthetic examples from separate templates + novel OOD texts.
 
     Returns ``{"examples": [...], "ood_texts": [...]}``.
@@ -791,8 +1907,11 @@ class _MultinomialNB:
         self.feature_counts = defaultdict(Counter)  # label -> feature -> n
         self.class_feature_totals = Counter()
         self.vocab = set()
+        self._feature_index = None
+        self._label_base = None
 
     def fit(self, labelled_features):
+        self._feature_index = None
         for label, feats in labelled_features:
             self.class_doc_counts[label] += 1
             for feat, count in feats.items():
@@ -805,21 +1924,48 @@ class _MultinomialNB:
     def labels(self):
         return sorted(self.class_doc_counts)
 
-    def log_scores(self, feats):
+    def _build_index(self):
+        """Inverted feature index for fast exact log-score computation.
+
+        log P(feat|label) = log(alpha/denominator_label)
+                            + log((count_label(feat)+alpha)/alpha).
+        The first term depends only on the label and the total known-feature
+        count, so per prediction only labels that actually saw a feature
+        need per-feature work. Algebraically identical to the direct
+        multinomial NB score; with 32 labels this keeps evaluation of
+        1,600 held-out examples fast in pure Python.
+        """
         total_docs = sum(self.class_doc_counts.values())
         vocab_size = max(len(self.vocab), 1)
-        scores = {}
+        self._label_base = {}
         for label in self.labels:
-            score = math.log(self.class_doc_counts[label] / total_docs)
             denominator = (self.class_feature_totals[label]
                            + self.alpha * vocab_size)
-            counts = self.feature_counts[label]
-            for feat, count in feats.items():
-                if feat in self.vocab:
-                    score += count * math.log(
-                        (counts.get(feat, 0) + self.alpha) / denominator)
-            scores[label] = score
-        return scores
+            self._label_base[label] = (
+                math.log(self.class_doc_counts[label] / total_docs),
+                math.log(self.alpha / denominator))
+        self._feature_index = defaultdict(list)
+        for label in self.labels:
+            for feat, count in self.feature_counts[label].items():
+                if count:
+                    self._feature_index[feat].append(
+                        (label, math.log((count + self.alpha) / self.alpha)))
+
+    def log_scores(self, feats):
+        if getattr(self, "_feature_index", None) is None:
+            self._build_index()
+        known_total = 0.0
+        adjustments = Counter()
+        for feat, count in feats.items():
+            if feat not in self.vocab:
+                continue
+            known_total += count
+            for label, delta in self._feature_index.get(feat, ()):
+                adjustments[label] += count * delta
+        return {
+            label: prior + known_total * base + adjustments.get(label, 0.0)
+            for label, (prior, base) in self._label_base.items()
+        }
 
     def feature_log_prob(self, label, feat):
         denominator = (self.class_feature_totals[label]
@@ -929,8 +2075,8 @@ class PatternModel:
         runner_up = ranked[1][0] if len(ranked) > 1 else top_label
         contributions = []
         for feat, count in feats.items():
-            if feat not in self._nb.vocab:
-                continue
+            if feat not in self._nb.vocab or feat.startswith("c:"):
+                continue  # char trigrams are evidence, not readable signals
             delta = (self._nb.feature_log_prob(top_label, feat)
                      - self._nb.feature_log_prob(runner_up, feat))
             if delta > 0:
@@ -952,9 +2098,13 @@ class PatternModel:
             "ood": ood,
             "unknown_token_ratio": round(unknown_ratio, 4),
             "temporary_fix_risk": self._predict_risk(pattern, proposed_fix),
+            "advisory_only": True,
+            "auto_execute": False,
             "advisory": (
-                "Text looks unlike the synthetic training patterns; treat as "
-                "a novel incident and do not act on the top candidate."
+                "Text looks unlike the synthetic training patterns; treat "
+                "as a novel incident with no relevant pattern history, do "
+                "not act on the top candidate, and retain the outcome "
+                "afterwards so the system learns it."
                 if ood else
                 "Synthetic-model suggestion only; confirm against live "
                 "evidence and incident history before acting."),
@@ -1022,7 +2172,7 @@ class PatternModel:
 # Training / evaluation
 # ---------------------------------------------------------------------------
 
-def train_model(seed=DEFAULT_SEED, per_category=120):
+def train_model(seed=DEFAULT_SEED, per_category=200):
     """Train on the synthetic corpus; metadata carries held-out metrics.
 
     Deterministic for a given seed: no wall-clock timestamp is recorded
@@ -1032,8 +2182,15 @@ def train_model(seed=DEFAULT_SEED, per_category=120):
     nb = _MultinomialNB().fit(
         (ex["label"], extract_features(ex["text"])) for ex in corpus)
 
+    fix_feature_cache = {}
+
     def risk_features(ex):
-        feats = extract_features(ex["proposed_fix"])
+        # Proposed-fix texts repeat across the corpus; extract once each.
+        base = fix_feature_cache.get(ex["proposed_fix"])
+        if base is None:
+            base = extract_features(ex["proposed_fix"])
+            fix_feature_cache[ex["proposed_fix"]] = base
+        feats = Counter(base)
         feats[f"pattern={ex['label']}"] += 1
         return feats
 
@@ -1055,10 +2212,13 @@ def train_model(seed=DEFAULT_SEED, per_category=120):
         "trained_at": None,  # deterministic synthetic training; no wall clock
         "seed": seed,
         "algorithm": "multinomial naive bayes (log-space, Laplace alpha=1) "
-                     "over unigram+bigram+signal features",
+                     "over unigram+bigram+char-trigram+signal features",
         "categories": sorted(CATEGORIES),
+        "category_count": len(CATEGORIES),
         "train_size": len(corpus),
         "train_per_category": per_category,
+        "advisory_only": True,
+        "auto_execute": False,
         "vocab_size": len(nb.vocab),
         "temperature": TEMPERATURE,
         "data": "synthetic template-generated corpus (see module docstring); "
@@ -1071,7 +2231,7 @@ def train_model(seed=DEFAULT_SEED, per_category=120):
     return model
 
 
-def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
+def evaluate(model=None, seed=DEFAULT_SEED, per_category=50, ood_count=240):
     """Held-out synthetic evaluation: accuracy, top-3, per-category
     precision/recall, confusion pairs, OOD rejection, risk accuracy, and
     train/eval leakage. Numbers describe this synthetic set only."""
@@ -1084,9 +2244,20 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
     correct = top3_correct = top3_accepted = accepted = risk_correct = 0
     predicted_counts, support, true_positives = Counter(), Counter(), Counter()
     confusions = Counter()
+    # Top-label calibration bins: does stated confidence match how often
+    # the top candidate (accepted or not) is actually right on this
+    # synthetic set? Reported, not fitted: temperature stays fixed.
+    calibration_bins = [{"count": 0, "confidence_sum": 0.0, "correct": 0}
+                        for _ in range(5)]
     for ex in examples:
         result = model.predict(ex["text"], proposed_fix=ex["proposed_fix"])
         support[ex["label"]] += 1
+        top = result["top3"][0]
+        bin_index = min(int(top["confidence"] * 5), 4)
+        calibration_bins[bin_index]["count"] += 1
+        calibration_bins[bin_index]["confidence_sum"] += top["confidence"]
+        if top["pattern"] == ex["label"]:
+            calibration_bins[bin_index]["correct"] += 1
         if result["pattern"] == ex["label"]:
             correct += 1
             true_positives[ex["label"]] += 1
@@ -1107,17 +2278,38 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
     per_category_metrics = {}
     for slug in sorted(CATEGORIES):
         tp = true_positives[slug]
+        precision = tp / predicted_counts[slug] if predicted_counts[slug] else 0.0
+        recall = tp / support[slug] if support[slug] else 0.0
         per_category_metrics[slug] = {
-            "precision": round(tp / predicted_counts[slug], 4)
-            if predicted_counts[slug] else 0.0,
-            "recall": round(tp / support[slug], 4) if support[slug] else 0.0,
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "f1": round(2 * precision * recall / (precision + recall), 4)
+            if precision + recall else 0.0,
             "support": support[slug],
         }
+    weakest = sorted(per_category_metrics.items(),
+                     key=lambda kv: (kv[1]["recall"], kv[1]["precision"],
+                                     kv[0]))[:5]
+    total = len(examples)
+    calibration = []
+    ece = 0.0
+    for index, bucket in enumerate(calibration_bins):
+        if not bucket["count"]:
+            continue
+        mean_confidence = bucket["confidence_sum"] / bucket["count"]
+        bin_accuracy = bucket["correct"] / bucket["count"]
+        ece += bucket["count"] / total * abs(bin_accuracy - mean_confidence) \
+            if total else 0.0
+        calibration.append({
+            "range": [round(index / 5, 2), round((index + 1) / 5, 2)],
+            "count": bucket["count"],
+            "mean_confidence": round(mean_confidence, 4),
+            "accuracy": round(bin_accuracy, 4),
+        })
     ood_rejected = sum(1 for text in ood_texts if model.predict(text)["ood"])
     train_texts = [ex["text"] for ex in generate_training_corpus(
         seed=seed,
-        per_category=model.metadata.get("train_per_category", 120))]
-    total = len(examples)
+        per_category=model.metadata.get("train_per_category", 200))]
     return {
         "accuracy": round(correct / total, 4) if total else 0.0,
         "top3_accuracy": round(top3_correct / total, 4) if total else 0.0,
@@ -1128,6 +2320,20 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
         "correct": correct,
         "total": total,
         "per_category": per_category_metrics,
+        "macro_f1": round(sum(s["f1"] for s in per_category_metrics.values())
+                          / len(per_category_metrics), 4)
+        if per_category_metrics else 0.0,
+        "weakest_categories": [
+            {"pattern": slug, "recall": stats["recall"],
+             "precision": stats["precision"], "f1": stats["f1"]}
+            for slug, stats in weakest],
+        "calibration": {
+            "bins": calibration,
+            "expected_calibration_error": round(ece, 4),
+            "note": "Top-label confidence vs correctness on this synthetic "
+                    "set only; temperature is fixed, not fitted, so treat "
+                    "confidence as a ranking signal.",
+        },
         "confusion_pairs": [
             {"expected": expected, "predicted": predicted, "count": count}
             for (expected, predicted), count in confusions.most_common()],

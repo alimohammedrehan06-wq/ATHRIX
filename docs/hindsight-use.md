@@ -1,6 +1,6 @@
 # How PROJECT-K uses Hindsight
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Submission explanation. Keep it true to the final code: the coordinator should check file names and delete any line the shipped app does not do.
 
@@ -84,17 +84,38 @@ Without keys, a local mock memory runs behind a visible banner so the UI can be 
 - Quick start: https://hindsight.ai/oss/developer/api/quickstart
 - Cloud API integration: https://docs.hindsight.ai/cloud/api-integration/
 
-Re-check before demo day; auth and client details are exactly the kind of thing that changes. Unverified until live testing: observation consolidation timing, tag behaviour in your client version, Cloud limits/credit conditions, mission/directive API signatures, and real-mode evidence thresholds (tune so novel stays below and reworded true matches clear, then record the values here: **[TUNED VALUES]**).
+Re-check before demo day; auth and client details are exactly the kind of thing that changes. Still to verify on the demo bank: observation consolidation timing, tag behaviour in your client version, Cloud limits/credit conditions, mission/directive API signatures, and real-mode evidence thresholds (tune so novel stays below and reworded true matches clear, then record the values here: **[TUNED VALUES]**). One live synthetic Recall is reported above (0.85 / 0.5412); that is not a tuned threshold.
 
-Coordinator check: `recallops/memory.py` `HindsightMemory.ensure_bank()` codes mission+disposition via verified client signature; directives are NOT coded. Live behaviour still unverified without keys. Stack detail: `architecture.md`; key handling: `setup-keys.md`.
+Coordinator check: `recallops/memory.py` `HindsightMemory.ensure_bank()` codes mission+disposition via verified client signature; directives are NOT coded. Live Retain/Recall/Reflect verification was reported PASSED 2026-12-17 on Rehan's laptop (below); mission/disposition/consolidation behaviour in the demo bank still needs checking before claiming it. Stack detail: `architecture.md`; key handling: `setup-keys.md`.
 
 
-## Update 2026-12-16 — exact coded facts and limits
+## Update 2026-12-17 — live verification reported
+
+Live Hindsight verification was reported PASSED on 2026-12-17 on
+Rehan's laptop (VS Code Copilot report; **not run in this workspace**;
+redacted record `../evidence/hindsight-live-2026-12-17.md`, no
+keys/secrets): throwaway bank `recallops-verify-test-edc006b7`; both
+synthetic Retains (verified + failed) `is_hindsight=True`; Recall of a
+differently worded query ranked the verified experience **rank 1,
+score 0.85** and the failed experience **rank 3, score 0.5412**;
+Reflect cited the records and took **8.43s**; fresh-process read-only
+persistence **passed**; the app started via `run.bat` with **no mock
+banner** and status **"Hindsight (configured)"**; a fresh-organisation
+incident honestly showed **no relevant history**.
+
+Say exactly that — synthetic data, throwaway bank, reported from
+Rehan's laptop. Do not upgrade it to production accuracy, demo-bank
+quality, or threshold tuning for every paraphrase. Before recording,
+re-run the full demo flow (including guided symptom intake) on the
+final build/demo bank and capture redacted screenshots. Simulated
+seed data stays labelled simulated; mock mode stays bannered TF-IDF,
+NOT Hindsight; no live Groq verification is claimed.
+
+## Update 2026-12-16 — exact coded facts and limits (historical live status)
 
 Checked in `recallops/memory.py`, `requirements.txt`, `.env.example` and
-`tests/test_hindsight_pdf_backend.py`. **No live Hindsight call has been
-made from this app and the app has no key yet; do not say Hindsight is
-fully integrated.**
+`tests/test_hindsight_pdf_backend.py`. At that date no live call had
+been made; that status is superseded by the 2026-12-17 update above.
 
 - Deployment choice in the template: Hindsight Cloud
   (`HINDSIGHT_BASE_URL=https://api.hindsight.ai` in `.env.example`).
@@ -118,9 +139,11 @@ fully integrated.**
   counts; recurring and non-repeated arcs list `source_memory_ids` and
   `source_incident_ids`. Mock does not synthesise interpretation.
 - Tests: fake Hindsight client retain/recall/reflect/errors, refusal
-  guards for `scripts/verify_hindsight.py` (UNTESTED LIVE), and a local
-  mock lifecycle. Fake tests do not prove live ranking, thresholds,
-  consolidation, tags, mission/disposition behaviour or persistence.
+  guards for `scripts/verify_hindsight.py`, and a local mock lifecycle
+  (226 tests). Fake tests alone did not prove
+  live behaviour — the reported 2026-12-17 live run above is the live
+  evidence, within its synthetic/throwaway-bank limits. Consolidation,
+  tags and mission/disposition behaviour remain to check on the demo bank.
 - Optional Groq LLM (`recallops/llm.py`) is disabled by default and
   reasons only over retrieved evidence if enabled; it is not memory and
   not a substitute for Hindsight. No live Groq call has been made.

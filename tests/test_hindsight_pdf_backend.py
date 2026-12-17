@@ -4,12 +4,14 @@ Temp local SQLite, fake Hindsight client and fake Groq transport ONLY. No
 test here makes a live Hindsight or Groq call, creates a bank, or uses a
 real key. Mock TF-IDF is never Hindsight; the fake-client tests verify the
 adapter's mapping and error behaviour, not the live service (that gate is
-scripts/verify_hindsight.py, run by the team once the app's own key exists).
+scripts/verify_hindsight.py, live-verified 2026-12-17 on a team laptop;
+regression coverage for those live fixes is in
+tests/test_hindsight_live_fixes.py).
 
 Persistence note: structured SQLite records DO survive a restart (proven
 in tests/test_sqlite_store.py, including a fresh process). Mock TF-IDF
-merely recomputes from those records; experience persistence in Hindsight
-remains unverified live.
+merely recomputes from those records; Hindsight experience persistence
+was verified live 2026-12-17 (fresh-process recall), not by these tests.
 """
 import json
 import logging
@@ -380,7 +382,7 @@ def test_no_hard_coded_local_account_or_banner_credential(tmp_path):
     assert "password" not in client.get("/api/config").json()["banner"].lower()
 
 
-# ---- 7. verify script refusal guards only (never run live) ----
+# ---- 7. verify script refusal guards only (tests never run it live) ----
 
 def test_verify_hindsight_refusal_guards():
     flag = verify_hindsight.FLAG
@@ -397,7 +399,11 @@ def test_verify_hindsight_refusal_guards():
     with pytest.raises(SystemExit):  # organisation bank is refused
         verify_hindsight.main([flag, "--check-persistence",
                                "--bank-id", "recallops-7"], environ=env)
-    assert "UNTESTED LIVE" in verify_hindsight.__doc__
+    # Live-verified 2026-12-17 on a team laptop; must never again claim
+    # the script is untested, and a re-run still writes synthetic data.
+    assert "LIVE-VERIFIED 2026-12-17" in verify_hindsight.__doc__
+    assert "UNTESTED" not in verify_hindsight.__doc__
+    assert "still WRITES synthetic data" in verify_hindsight.__doc__
 
 
 # ---- Section 5: intake ----

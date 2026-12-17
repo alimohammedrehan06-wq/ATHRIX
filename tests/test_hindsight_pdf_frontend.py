@@ -65,6 +65,8 @@ def test_every_visible_control_is_wired():
         "rangeReset": '$("#rangeReset").onclick', "benchBtn": '$("#benchBtn").onclick',
         "mlBtn": '$("#mlBtn").onclick', "statusBtn": '$("#statusBtn").onclick', "seedBtn": '$("#seedBtn").onclick',
         "signOut": '$("#signOut").onclick',
+        "guidedFillBtn": '$("#guidedFillBtn").onclick',
+        "guidedClearBtn": '$("#guidedClearBtn").onclick',
     }
     assert button_ids == set(wired), button_ids ^ set(wired)  # new button => audit it
     for btn, evidence in wired.items():

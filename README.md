@@ -9,10 +9,11 @@
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.9819 across 32 categories, top-3 0.9962, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
-> replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, demo video and submission remain pending.
+> replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
+> laptop (see Honesty below and `evidence/hindsight-live-2026-12-17.md`);
+> genuine Band AI use, demo video and submission remain pending.
 
 
 Team: **Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy**.
@@ -27,15 +28,15 @@ confirmed experiences for the next incident. No autonomous remediation,
 `auto_execute: false`. The core analysis is deterministic; an optional Groq
 LLM layer is disabled by default (below).
 
-> Honesty: local only so far. No live Hindsight or Groq call has been
-> made from this repo/app; the app has no live key, deployment, repo URL
-> or live metric. Structured records persist in local SQLite;
+> Honesty: Live Hindsight verification was reported PASSED on 2026-12-17 on Rehan's laptop (VS Code Copilot report; not run in this workspace): throwaway bank `recallops-verify-test-edc006b7`, both synthetic Retains `is_hindsight=True`, Recall verified rank 1 score 0.85 + failed rank 3 score 0.5412, Reflect cited records (8.43s), fresh-process read-only persistence passed, app via `run.bat` with no mock banner and status "Hindsight (configured)", fresh-org incident honestly showed no relevant history. Redacted record: `evidence/hindsight-live-2026-12-17.md`. No keys/secrets recorded; no live Groq verification claimed.
+> Structured records persist in local SQLite;
 > `MEMORY_MODE=mock` is bannered TF-IDF memory, NOT Hindsight;
-> seed/fixture data is simulated and labelled; configured ≠ verified.
-> Visual layout was not screenshot-verified (no browser available).
-> A separate Muse Hindsight connection was checked read-only and showed
-> 0 banks — that is not this app's integration, and the app still needs
-> its own key. See `PDF_COMPLIANCE_AUDIT.md` and `HANDOFF_REPORT.md`.
+> seed/fixture data is simulated and labelled; configured ≠ verified
+> (the status wording alone is not the verification). Visual layout
+> was not screenshot-verified in this workspace. The pattern-ML
+> 98.19% figure is synthetic held-out accuracy only (caveated in
+> `docs/ml-pattern-model.md`), not real-world accuracy. See
+> `PDF_COMPLIANCE_AUDIT.md` and `HANDOFF_REPORT.md`.
 
 Start with [START_HERE.md](START_HERE.md), then `PDF_COMPLIANCE_AUDIT.md`.
 
@@ -53,7 +54,7 @@ flowchart LR
   API --> DET[Deterministic analysis: facts, leads, why_relevant, missing_evidence]
   API -. optional, disabled by default .-> LLM[Groq LLM recallops/llm.py - validated leads only]
   API --> MEM[Memory provider recallops/memory.py]
-  MEM --> HS[Hindsight per-org bank - coded, fake-tested, NOT live-tested]
+  MEM --> HS[Hindsight per-org bank - live verification reported 2026-12-17 on Rehan's laptop]
   MEM --> MOCK[Mock TF-IDF - NOT Hindsight]
   API --> DATA[Structured records: persistent local SQLite project-k.db]
 ```
@@ -79,9 +80,11 @@ Hindsight's job. No Postgres/`DATABASE_URL` support is implemented.
 
 Hindsight is the intended persistent experience-memory core: Retain
 engineer-confirmed outcomes, Recall relevant prior experience for a new
-incident, Reflect across experiences. **Current proof level: implemented
-and fake-client tested; the live gate is blocked because the app has no
-Hindsight key yet. Mock output is never Hindsight evidence.**
+incident, Reflect across experiences. **Current proof level: implemented,
+fake-client tested, and live verification reported PASSED 2026-12-17 on
+Rehan's laptop (throwaway bank `recallops-verify-test-edc006b7`; not run
+in this workspace — see `evidence/hindsight-live-2026-12-17.md`). Mock
+output is never Hindsight evidence.**
 
 - Deployment choice: Hindsight Cloud in `.env.example`
   (`HINDSIGHT_BASE_URL=https://api.hindsight.ai`). Code default if unset is
@@ -98,11 +101,13 @@ Hindsight key yet. Mock output is never Hindsight evidence.**
   non-repeated counts with source memory/incident ids. Unavailable or
   invalid credentials → explicit `memory_unavailable`, no fake fallback.
   Mock retain has a local-only reference and null document/bank.
-- Limitations: live ranking, paraphrase quality, thresholds, tags,
-  consolidation, mission/disposition and real Hindsight persistence are
-  unverified; `scripts/verify_hindsight.py` is UNTESTED LIVE (only
-  refusal guards tested) and is the first live check once a key exists.
-  Details: `docs/hindsight-use.md`, `docs/setup-keys.md`, `evidence/`.
+- Limitations: the reported live run used synthetic data in a throwaway
+  bank; demo-bank seeding, paraphrase breadth, threshold tuning, tags,
+  consolidation and mission/disposition behaviour still need checking
+  on the final demo build/bank before recording. Re-run
+  `scripts/verify_hindsight.py` / the demo flow on the final build and
+  record it. Details: `docs/hindsight-use.md`, `docs/setup-keys.md`,
+  `evidence/hindsight-live-2026-12-17.md`.
 
 ## Optional LLM (disabled by default)
 
@@ -143,7 +148,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 180 passed, 1 warning (fresh-unzip run)
+.venv/bin/python -m pytest -q     # 226 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 
@@ -177,9 +182,9 @@ URL is needed.
 
 ## Go real (manual, in order)
 
-1. `START_HERE.md` — organiser answers; the app's own Hindsight key in
-   `.env`, then the exact live verification script, seeding and
-   threshold tuning.
+1. `START_HERE.md` — organiser answers; keep the app's own Hindsight key
+   only in `.env`, re-run verification + demo flow on the final build/
+   demo bank, then seeding and threshold tuning.
 2. Band AI genuine use/note, real browser QA, GitHub for code submission.
 3. Rehearsals, demo video, per-member content, submission. Groq is
    optional throughout.
@@ -196,7 +201,7 @@ explain the code.
 `PDF_COMPLIANCE_AUDIT.md` · `HANDOFF_REPORT.md` · `evidence/` ·
 `docs/API_CONTRACT.md` · `docs/INVENTORY.md` · `docs/architecture.md` ·
 `docs/hindsight-use.md` · `docs/setup-keys.md` · `docs/deployment.md` ·
-`docs/comparison.md` · `docs/demo-scripts.md` ·
+`docs/comparison.md` · `docs/demo-scripts.md` · `docs/suitable-repositories.md` ·
 `docs/demo-video-storyboard.md` · `docs/demo-day-plan.md` ·
 `docs/pitch-and-slides.md` · `docs/judge-qa.md` ·
 `docs/benchmark-report.md` · `docs/article-draft.md` · `docs/social-posts.md` ·

@@ -1,6 +1,6 @@
 # Keys — Hindsight (and optional Groq)
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
+> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
 
 No key in this repo, in `dist/`, in chat, in slides, or in git. Ever.
 
@@ -11,18 +11,25 @@ and hashed session tokens, so never commit it, share it, or put it in a
 screenshot. Backup/reset: stop the app first (`deployment.md`).
 
 **Hindsight** (adapter verified against official docs + hindsight-client
-1.3.2 signatures; **no live call made from the app yet**):
+1.3.2 signatures; **live verification reported PASSED 2026-12-17 on
+Rehan's laptop** — throwaway bank `recallops-verify-test-edc006b7`,
+both synthetic Retains `is_hindsight=True`, Recall verified rank 1
+score 0.85 + failed rank 3 score 0.5412, Reflect cited records in
+8.43s, fresh-process read-only persistence passed, `run.bat` no mock
+banner, "Hindsight (configured)", fresh org honestly no relevant
+history; not run in this workspace, no keys/secrets recorded — see
+`../evidence/hindsight-live-2026-12-17.md`):
 1. Hindsight Cloud account + API key for the app; check hackathon
-   credits first. (A separate Muse Hindsight connection was checked
-   read-only and showed 0 banks — that is not this app's integration
-   and does not give the app a key.)
+   credits first. Keep using the app's own key from the laptop setup
+   that passed verification; never copy it into this repo, chat,
+   slides or screenshots.
 2. In the app's `.env` (copied from `.env.example`, never committed):
    `MEMORY_MODE=hindsight`, `HINDSIGHT_BASE_URL=https://api.hindsight.ai`,
    `HINDSIGHT_API_KEY` (from your password manager), and optionally
    `HINDSIGHT_BANK_PREFIX`, `HINDSIGHT_TIMEOUT_SECONDS`,
    `HINDSIGHT_MAX_RETRIES`. Banks are per organisation:
    `recallops-{organisation_id}`.
-3. Run the verification script below first. Then seed from a laptop,
+3. Re-run the verification script below on the final build first. Then seed from a laptop,
    never live on stage: it takes minutes + credits and upserts by stable
    `document_id`. Laptop-only `SEED_EMAIL`/`SEED_PASSWORD` in `.env` if
    the seed script asks for the demo account; never reuse a personal
@@ -54,11 +61,12 @@ Groq connection checks returned 403 Forbidden three times and no
 generation was run, so do not assume an existing Groq key works: verify
 the app's own key deliberately, or leave Groq disabled.
 
-## First live Hindsight check (once the app's own key exists)
+## Live Hindsight check (re-run on the final build/demo bank)
 
-`scripts/verify_hindsight.py` is UNTESTED LIVE; only its refusal guards
-are tested. From a laptop, never on stage, with the key only in the
-environment:
+`scripts/verify_hindsight.py` was reported PASSED live on 2026-12-17
+on Rehan's laptop (record above). Re-run it on the final build before
+recording/submitting so the evidence matches what you submit. From a
+laptop, never on stage, with the key only in the environment:
 
 ```bash
 HINDSIGHT_BASE_URL=https://api.hindsight.ai HINDSIGHT_API_KEY=<from password manager> \
@@ -71,5 +79,6 @@ verified and a failed experience; recalls a differently worded query;
 reflects; and prints references/timestamps. Then run the exact
 fresh-process `--check-persistence --bank-id <printed bank id>` command it
 prints (recall/reflect only). Record real output in `../evidence/` with
-secrets redacted. A failure is a result: do not tune the script into a
-pass or present mock output as Hindsight.
+secrets redacted, alongside `hindsight-live-2026-12-17.md`. A failure
+is a result: do not tune the script into a pass or present mock
+output as Hindsight.

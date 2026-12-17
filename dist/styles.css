@@ -305,6 +305,14 @@ input[type="checkbox"]{width:22px;height:22px;min-height:22px;flex:none;
   box-shadow:0 0 0 1px var(--pk-danger)}
 fieldset{border:1px solid var(--pk-border);border-radius:var(--pk-radius-sm);padding:16px}
 legend{font-family:var(--pk-font-serif);font-weight:700;padding:0 6px;color:var(--pk-accent-2)}
+/* Guided symptom intake: a plain ruled panel, same flat tokens as the
+   rest of the form — no decorative fill, shadow or motion. */
+.guided{border:1px solid var(--pk-border-strong);border-radius:var(--pk-radius-sm);
+  padding:2px 16px 8px;margin-top:0;background:var(--pk-surface-2)}
+.guided summary{color:var(--pk-accent-2);font-family:var(--pk-font-serif);font-size:var(--pk-fs-h3)}
+.guided-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px}
+.guided-grid .wide{grid-column:1/-1}
+#guidedStatus{min-height:1.35em;margin:4px 0 8px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));
   gap:12px;margin-bottom:16px;align-items:end}
 
@@ -412,7 +420,7 @@ dialog::backdrop{background:rgba(26,42,60,.45)}
   footer.app-foot{padding:16px}
 }
 @media (max-width:700px){
-  .form{grid-template-columns:1fr}
+  .form,.guided-grid{grid-template-columns:1fr}
   .facts{grid-template-columns:1fr;gap:2px}
   .facts dt{margin-top:10px}
   .filters{grid-template-columns:1fr 1fr}

@@ -9,10 +9,11 @@
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.9819 across 32 categories, top-3 0.9962, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
-> replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, demo video and submission remain pending.
+> replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
+> laptop (see honesty line below); genuine Band AI use, demo video and
+> submission remain pending.
 
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith —
@@ -21,18 +22,23 @@ Source: `PROJECT_K_Complete_Development_Plan_Hindsight_Focused` PDF, read in
 full. Method: repository inspected first (code read-only, docs, tests);
 working components kept; only verified gaps were closed by the backend and
 frontend workers; this audit re-checked their reports against code/tests and
-checked the local suite: **180 passed, 1 warning** (fresh-unzip run for this simplified build). Statuses: **Already implemented / Partially implemented /
+checked the local suite: **226 tests** (180 passed, 1 warning, fresh-unzip run before today's additions; 226 tests recorded 2026-12-17). Statuses: **Already implemented / Partially implemented /
 Missing / Blocked**.
 
-> Hard honesty line: no live Hindsight or Groq call has been made from
-> this app; no bank was created or seeded; no deployment, repo URL,
-> screenshot, log or metric was fabricated. Structured records persist in
-> local SQLite (tested); that is not Hindsight persistence.
-> Mock/simulated/fake is never real Hindsight. An earlier Xano design was
-> dropped — not mandatory in the hackathon PDF — in favour of local
-> SQLite. A separate Muse Hindsight connection was checked read-only
-> (0 banks); that is not this app's integration. Hindsight must not be described as fully integrated
-> unless actual Retain, Recall and Reflect calls and real results are shown.
+> Hard honesty line: Live Hindsight verification was reported PASSED on 2026-12-17 on Rehan's laptop (VS Code Copilot report; not run in this workspace): throwaway bank `recallops-verify-test-edc006b7`, both synthetic Retains `is_hindsight=True`, Recall verified rank 1 score 0.85 + failed rank 3 score 0.5412, Reflect cited records (8.43s), fresh-process read-only persistence passed, app via `run.bat` with no mock banner and status "Hindsight (configured)", fresh-org incident honestly showed no relevant history. Redacted record: `evidence/hindsight-live-2026-12-17.md`. No keys/secrets recorded; no live Groq verification claimed.
+> Structured records persist in local SQLite (tested); that alone is not
+> Hindsight persistence — the fresh-process check above is the Hindsight
+> persistence evidence. Mock/simulated/fake is never real Hindsight, and
+> simulated seed data stays labelled. Pattern ML 98.19% is synthetic
+> held-out accuracy only, caveated. An earlier Xano design was dropped —
+> not mandatory in the hackathon PDF — in favour of local SQLite.
+> Historical rows below that said live Hindsight was Blocked/untested
+> have been updated to this reported status; where a row still says
+> Blocked/Missing it refers to the remaining item named there (for
+> example browser QA, demo-bank re-run, video, Band AI, submission),
+> not to the 2026-12-17 verification itself. Do not claim more than
+> that run shows: synthetic data, throwaway bank, reported from
+> Rehan's laptop, not re-run in this workspace.
 
 ## Rehan's 4-point priority checklist (lead summary)
 
@@ -59,7 +65,7 @@ Missing / Blocked**.
 - **Blocked:** browser screenshots, keyboard-only, screen-reader and visual
   responsive pass — no browser available. DOM stub is not a browser.
 
-### 2. Backend integration — Already implemented locally (live Hindsight Blocked)
+### 2. Backend integration — Already implemented locally (live Hindsight reported verified 2026-12-17)
 - Actual local FastAPI creation/retrieval/updates/status: **Already
   implemented** and tested (24 routes; validation, auth/tenant rules in
   SQLite, correlation IDs, timeouts/bounded retries, health/degraded states,
@@ -75,7 +81,7 @@ Missing / Blocked**.
   can be mock. One file / one instance, manual backups; no Postgres
   implemented.
 
-### 3. Hindsight RETAIN / RECALL / REFLECT — Partially implemented (live gate Blocked)
+### 3. Hindsight RETAIN / RECALL / REFLECT — Implemented; live verification reported PASSED 2026-12-17
 - Implemented + fake-tested: separate backend operations in
   `recallops/memory.py`; Cloud template `https://api.hindsight.ai` (code
   default `http://localhost:8888` if unset); `hindsight-client==1.3.2`,
@@ -88,11 +94,12 @@ Missing / Blocked**.
   `test_hindsight_retain_recall_reflect_happy_paths_fake_client`,
   `test_hindsight_offline_timeout_and_invalid_credentials`,
   `test_verify_hindsight_refusal_guards`, `scripts/verify_hindsight.py`.
-- **Blocked: no app Hindsight key.** No live Retain/Recall/Reflect,
-  ranking/threshold, consolidation or persistence proof exists.
-  `scripts/verify_hindsight.py` is UNTESTED LIVE; only refusal guards tested.
+- **Live gate reported passed 2026-12-17 on Rehan's laptop** (see
+  honesty line; `evidence/hindsight-live-2026-12-17.md`). Remaining:
+  re-run on the final build/demo bank, threshold/paraphrase breadth,
+  consolidation and mission/disposition checks before recording.
 
-### 4. End-to-end lifecycle — Already implemented locally (real-mode Blocked)
+### 4. End-to-end lifecycle — Already implemented locally; real-mode verification reported 2026-12-17
 - Local lifecycle test: create → retrieve → note → suggested → 409
   Suggested-to-confirmed jump → attempted → failed → duplicate outcome →
   inconclusive → verified → differently worded mock recall → reflect, plus
@@ -100,29 +107,31 @@ Missing / Blocked**.
   `test_e2e_lifecycle_create_retrieve_update_outcomes_recall_reflect`,
   `fixtures/two_incident_demo.json` (synthetic).
 - Fresh session recalls, and structured records survive an app restart
-  in local SQLite (tested). **Blocked:** the same loop against real
-  Hindsight and real Hindsight persistence (no app key). A SQLite restart
-  must never be staged as Hindsight persistence.
+  in local SQLite (tested). Real Hindsight Retain/Recall/Reflect +
+  fresh-process persistence were reported passed 2026-12-17 on Rehan's
+  laptop; the full demo loop still needs a re-run on the final demo
+  bank before recording. A SQLite restart must never be staged as
+  Hindsight persistence.
 
 ## Sections 1-3 — product, architecture, Hindsight core
 
 | PDF item | Status | Evidence / note |
 |---|---|---|
 | Understand: symptoms, environment, impact/severity, timestamps, evidence | Already implemented | `recallops/main.py` incident schema/analysis; `dist/app.js` intake |
-| Recall differently worded prior experience | Partially implemented | Mock + fake-client tested; live semantic recall Blocked (no key). Looser mock paraphrase stayed below threshold — recorded in `docs/demo-scripts.md` |
+| Recall differently worded prior experience | Implemented; live reported 2026-12-17 | Mock + fake-client tested; live Recall reported verified rank 1 (0.85), failed rank 3 (0.5412). Looser mock paraphrase stayed below threshold — recorded in `docs/demo-scripts.md`; paraphrase breadth still to check on demo bank |
 | Assist: evidence-labelled leads, guesses not facts | Already implemented | `why_relevant`, `missing_evidence`, score components, "Possible lead, not proof" |
-| Learn: retain confirmed outcome + trail | Partially implemented | Coded + fake/mock tested; live retain Blocked |
-| Reflect: patterns, causes, ineffective approaches, gaps | Partially implemented | Recurring/non-repeated traceable counts + provider text coded; live reflect Blocked; mock synthesises no interpretation |
+| Learn: retain confirmed outcome + trail | Implemented; live reported 2026-12-17 | Coded + fake/mock tested; both synthetic live Retains reported `is_hindsight=True` |
+| Reflect: patterns, causes, ineffective approaches, gaps | Implemented; live reported 2026-12-17 | Recurring/non-repeated traceable counts + provider text coded; live Reflect reported citing records (8.43s); mock synthesises no interpretation |
 | Humans in control, no autonomous remediation | Already implemented | `auto_execute: false`, guardrails `recallops/safety.py`/`agent.py`, engineer confirmation |
-| Frontend / backend / LLM / Hindsight / structured DB / observability layers | Partially implemented | All coded; LLM optional/disabled, Hindsight not live; `docs/architecture.md` |
+| Frontend / backend / LLM / Hindsight / structured DB / observability layers | Partially implemented | All coded; LLM optional/disabled and not live-verified, Hindsight live verification reported 2026-12-17; `docs/architecture.md` |
 | Credentials server-side; validate inputs/outputs | Already implemented | Env-only keys, Pydantic limits, strict LLM JSON validation |
 | Structured DB not confused with semantic memory | Already implemented | Local SQLite records vs Hindsight bank, labelled separately in UI/docs |
 | Logs, request IDs, errors, latency, fixtures, health; no secrets/payloads in logs | Already implemented | `X-Request-ID`, payload-free JSON log test, service-status, `fixtures/` |
-| Retain proof: reference + fresh-session persistence | Blocked | Panel/fields ready; no live key. Mock must not be staged as proof |
-| Recall proof: different wording, lead not proof | Partially implemented | Local mock proof only |
-| Reflect proof: multiple experiences, traceable | Partially implemented | Local counts/fake client only |
+| Retain proof: reference + fresh-session persistence | Reported 2026-12-17; attach primary artefacts | Panel/fields ready; live Retains + fresh-process persistence reported on Rehan's laptop (`evidence/hindsight-live-2026-12-17.md`). Mock must not be staged as proof; add redacted screenshots/logs if organisers require them |
+| Recall proof: different wording, lead not proof | Reported 2026-12-17 | Live Recall reported verified rank 1 / failed rank 3; keep "possible lead, not proof" wording; re-check on demo bank |
+| Reflect proof: multiple experiences, traceable | Reported 2026-12-17 | Local counts/fake client plus live Reflect reported citing records; show source ids on demo bank |
 | Retained memory contents + quality rules (identity, symptoms, investigation, cause only if verified, actions/outcomes, provenance, failed attempts, redaction, concise) | Already implemented (coded) | `memory_to_text`/`memory_metadata` in `recallops/memory.py`; secret-redaction test; actor email excluded |
-| Six-step demo loop | Partially implemented | Script + fixture + local test; live run Blocked |
+| Six-step demo loop | Partially implemented | Script + fixture + local test; live verification reported, full demo-bank loop still to re-run/record |
 
 ## Phase 0 — Baseline and repository audit
 | Item | Status | Evidence |
@@ -132,7 +141,7 @@ Missing / Blocked**.
 | Map pages, routes, services, models, auth, Hindsight | Already implemented | `docs/INVENTORY.md`, `docs/API_CONTRACT.md`, `docs/architecture.md` |
 | Identify live/mocked/hard-coded/disconnected/incomplete | Already implemented | This audit; hard-coded local account found and removed |
 | Baseline screenshot | Blocked | No browser available; none fabricated |
-| Clean local run; known failures | Already implemented | Local suite re-run (180 passed, 1 warning); failures/limits in `HANDOFF_REPORT.md` |
+| Clean local run; known failures | Already implemented | Local suite re-run (226 tests); failures/limits in `HANDOFF_REPORT.md` |
 | Exit gate: factual inventory, no rebuild first | Already implemented | Inventory + this audit; working code kept |
 
 ## Phase 1 — Frontend completion and integration
@@ -143,7 +152,7 @@ Missing / Blocked**.
 | Loading, empty, success, partial, error states | Already implemented | Frontend tests incl. empty/missing, `memory_unavailable`, LLM states |
 | Source, provenance, verification, timestamps | Already implemented | Retain panel, source links, outcome labels, audit who/when |
 | Responsive, contrast, keyboard, clear labels | Partially implemented | CSS/contrast/label tests; visual responsive, keyboard and screen-reader browser pass Blocked |
-| Exit gate: UI connected to real services | Partially implemented | Real local FastAPI + SQLite yes; live Hindsight Blocked |
+| Exit gate: UI connected to real services | Partially implemented | Real local FastAPI + SQLite yes; app reported running via `run.bat`, no mock banner, "Hindsight (configured)"; browser QA still Blocked |
 
 ## Phase 2 — Backend/API readiness
 | Item | Status | Evidence |
@@ -153,29 +162,29 @@ Missing / Blocked**.
 | Persist structured records/transitions in app DB | Already implemented | Local SQLite, tested restart persistence, idempotency, five states |
 | Keys server-side, env/secrets | Already implemented | `.env.example` placeholders; no secret in `dist/` |
 | Timeouts, bounded retries, health, degraded mode | Already implemented | Memory/LLM clients, honest SQLite 503s; service-status configured vs verified |
-| Exit gate: complete incident without mock responses | Partially implemented | Real SQLite data yes; real memory requires the app Hindsight key |
+| Exit gate: complete incident without mock responses | Partially implemented | Real SQLite data yes; real-memory verification reported 2026-12-17; repeat on final demo bank |
 
 ## Phase 3 — Hindsight integration (highest priority)
 | Item | Status | Evidence |
 |---|---|---|
 | Deployment, endpoint, auth, SDK version documented | Already implemented | Cloud template, code default noted, `hindsight-client==1.3.2`, `docs/hindsight-use.md` |
-| Retain/Recall/Reflect separate operations, tested | Partially implemented | Fake-client tests; live Blocked |
+| Retain/Recall/Reflect separate operations, tested | Implemented; live reported 2026-12-17 | Fake-client tests plus reported live Retain/Recall/Reflect on Rehan's laptop |
 | Stable schema/metadata: ids, service, outcome, provenance | Already implemented (coded) | `recallops/memory.py` |
-| Contextual recall, explainable references, uncertainty visible | Partially implemented | Score components/thresholds; live contextual quality unverified |
+| Contextual recall, explainable references, uncertainty visible | Partially implemented | Score components/thresholds; one live synthetic recall reported (0.85 / 0.5412); broader contextual quality still to check |
 | Useful privacy-screened experience; prevent duplicates | Already implemented (coded) | Redaction, stable `document_id`, outcome `client_request_id` |
 | Unavailable/error explicit; no fake fallback/success | Already implemented | `memory_unavailable`, invalid-credentials mapping, UI states |
-| Memory Centre: memories, matches, reflection, source links | Already implemented (UI) | Real retained memories appear only after live retain |
-| Exit gate: all three vs real Hindsight, traceable | Blocked | No app key |
+| Memory Centre: memories, matches, reflection, source links | Already implemented (UI) | Real retained memories appear after live retain; reported live run used a throwaway bank, demo bank still to seed/check |
+| Exit gate: all three vs real Hindsight, traceable | Reported passed 2026-12-17 | Throwaway-bank synthetic run reported from Rehan's laptop; re-run on final build/demo bank for submission evidence |
 
 ## Phase 4 — End-to-end learning workflow
 | Item | Status | Evidence |
 |---|---|---|
-| First incident to verified outcome and retention | Partially implemented | Local mock lifecycle; live retain Blocked |
-| Differently worded related incident, relevant recall | Partially implemented | Mock fixture passes; live unverified |
+| First incident to verified outcome and retention | Partially implemented | Local mock lifecycle plus reported live synthetic Retains; demo-bank loop to re-run |
+| Differently worded related incident, relevant recall | Implemented; live reported 2026-12-17 | Mock fixture passes; live Recall reported verified rank 1, failed rank 3 |
 | Failed/inconclusive distinct from success | Already implemented | Lifecycle + outcome tests |
-| Reflection links each pattern to sources | Already implemented (local counts) | `source_memory_ids`/`source_incident_ids`; provider text separate |
-| Fresh session/restart recall | Partially implemented / Blocked | SQLite structured restart persistence tested; real Hindsight persistence Blocked (no app key) |
-| Exit gate: reliable full loop incl. failures | Partially implemented | Local yes; real-mode reliability unproven |
+| Reflection links each pattern to sources | Already implemented (local counts); live reported | `source_memory_ids`/`source_incident_ids`; provider text separate; live Reflect reported citing records |
+| Fresh session/restart recall | Implemented; live reported 2026-12-17 | SQLite structured restart persistence tested separately; fresh-process read-only Hindsight persistence reported passed |
+| Exit gate: reliable full loop incl. failures | Partially implemented | Local yes; one reported live synthetic verification; real-mode reliability across demo bank still to prove |
 
 ## LLM / reasoning layer
 | Item | Status | Evidence |
@@ -190,13 +199,13 @@ Missing / Blocked**.
 | Test area | Status | Evidence / limits |
 |---|---|---|
 | Incident intake: valid, incomplete, malformed, oversized | Already implemented | `test_intake_incomplete_malformed_json_and_oversized` + validation tests |
-| Hindsight Retain: verified, failed, inconclusive, duplicate | Partially implemented | Local lifecycle + fake client + duplicate idempotency; live retain Blocked |
-| Hindsight Recall: exact, paraphrase, related-distinct, irrelevant | Partially implemented | `test_recall_exact_paraphrase_related_distinct_irrelevant_mock` (mock, labelled); live ranking Blocked |
-| Hindsight Reflect: repeated + non-repeated, traceable | Partially implemented | `test_observed_patterns_repeated_and_non_repeated_traceable` + fake client; live Blocked |
+| Hindsight Retain: verified, failed, inconclusive, duplicate | Partially implemented | Local lifecycle + fake client + duplicate idempotency; live verified+failed Retains reported, inconclusive/duplicate live not claimed |
+| Hindsight Recall: exact, paraphrase, related-distinct, irrelevant | Partially implemented | Mock test labelled; one live differently worded Recall reported (verified rank 1, failed rank 3) and fresh-org no-history reported; full live matrix not claimed |
+| Hindsight Reflect: repeated + non-repeated, traceable | Partially implemented | Local traceability test + fake client; live Reflect reported citing records (8.43s) |
 | Outcome integrity: Suggested → Attempted → verified/failed/inconclusive | Already implemented | 409 jump, confirmation/evidence rules, no auto-verification |
 | Service failure: Hindsight offline/timeout/invalid credentials, LLM unavailable, DB unavailable | Already implemented (fakes) | Fake Hindsight/Groq tests, SQLite busy/corrupt 503s; honest degraded, no fake success. Live outages untested |
 | Security/privacy: secrets in input, unauthorised, unsafe logs, malformed | Already implemented (local) | Redaction, payload-free log, tenant/unauthorised tests; not a production security audit |
-| Persistence: restart + new session | Partially implemented / Blocked | Local SQLite restart + new session tested; real Hindsight persistence Blocked |
+| Persistence: restart + new session | Implemented; live reported 2026-12-17 | Local SQLite restart + new session tested separately; fresh-process Hindsight persistence reported passed |
 | Outcome vocabulary consistent | Already implemented | `recallops/outcomes.py`, config, UI labels |
 
 ### Guardrails
@@ -214,13 +223,13 @@ implemented**.
 | Item | Status | Evidence |
 |---|---|---|
 | 5-7 minute sequence | Already implemented (script) | `docs/demo-scripts.md` PDF sequence + synthetic fixture |
-| On screen: real Retain reference+timestamp | Blocked | Panel ready; no live key |
-| Recall relevance + source references | Partially implemented | UI ready, mock shown locally |
+| On screen: real Retain reference+timestamp | To capture on final build | Panel ready; live Retain reported, but screenshot/reference artefact still to attach redacted |
+| Recall relevance + source references | Partially implemented | UI ready; live scores reported (0.85 / 0.5412); capture on demo bank |
 | Outcome label per recalled experience | Already implemented | UI + tests |
-| Reflect from multiple memories, traceable | Partially implemented | Local/fake only |
-| Persistence check | Partially implemented / Blocked | SQLite restart tested and labelled; Hindsight fresh-process check Blocked on app key |
+| Reflect from multiple memories, traceable | Partially implemented | Local/fake plus live Reflect reported citing records; capture source ids on demo bank |
+| Persistence check | Reported 2026-12-17 | SQLite restart tested and labelled separately; Hindsight fresh-process read-only check reported passed |
 | Jury questions prepared | Already implemented | `docs/judge-qa.md` PDF section, incl. precise unverified vector-DB answer and limitations |
-| Evidence package | Partially implemented | `evidence/` templates/checklist only, clearly empty; no fake evidence |
+| Evidence package | Partially implemented | `evidence/hindsight-live-2026-12-17.md` redacted reported record + templates/checklist; primary screenshots/logs still to attach if required; no fake evidence |
 
 ## Section 7 — GitHub, deployment, submission
 | Item | Status | Evidence |
@@ -233,39 +242,41 @@ implemented**.
 | Clear commits/branches, reviewed diffs | Missing / Blocked | Not a git repo; team decision |
 | Deployment settings, origins, secrets, connectivity | Partially implemented | `docs/deployment.md`: local first, optional persistent-disk host untested, ephemeral-filesystem warning; nothing deployed |
 | Clean-browser loop verification | Blocked | No browser pass yet; no deployment |
-| Fallback recording/screenshots, distinguished from live | Missing | Plan in `evidence/README.md` + demo docs; no recording yet |
+| Fallback recording/screenshots, distinguished from live | Missing | Plan in `evidence/README.md` + demo docs; live verification reported, but no recording/screenshot artefact yet |
 | Truthful service health / Hindsight status | Already implemented | Configured vs verified; mock NOT Hindsight |
 | GitHub repository deliverable | Blocked | Team decision |
-| Demo video Retain → Recall → Reflect | Missing | Storyboard ready; record after live checks |
-| Live demo + fallback | Partially implemented | Local demo ready, mock memory labelled; real Hindsight demo Blocked on app key |
+| Demo video Retain → Recall → Reflect | Missing | Timed script/storyboard ready (`docs/demo-scripts.md`); record now on final build, re-checking live flow first |
+| Live demo + fallback | Partially implemented | Local demo ready, mock memory labelled as fallback only; real Hindsight verification reported, demo-bank rehearsal still required |
 | Article/report | Partially implemented | `docs/article-draft.md`; publish only with true mode/numbers |
-| Evidence folder | Partially implemented | Templates only, empty by design |
+| Evidence folder | Partially implemented | Redacted 2026-12-17 reported record + templates; primary artefacts still to attach |
 
 Section 8 priority order P0-P5 was followed in substance: audit first (P0),
-Hindsight code/fake verification with live gate named Blocked (P1),
+Hindsight code/fake verification (P1; live verification later reported 2026-12-17),
 backend-frontend workflow (P2), paraphrase/outcome/persistence/failure tests
 (P3, local/fake), Memory Centre evidence surfaces (P4), docs/demo/submission
-polish (P5). Live P1 remains the highest-value next step.
+polish (P5). Re-running P1 on the final build/demo bank and capturing redacted primary evidence remains the highest-value next step.
 
 ## Section 9 — Final acceptance checklist (honest, per item)
 | Item | Status |
 |---|---|
 | Audit identifies built vs remaining; no unnecessary rebuilds | Already implemented — this file + `docs/INVENTORY.md` |
-| New incident submitted/analysed/investigated/updated through real backend APIs | Already implemented locally — real FastAPI + persistent SQLite; live Hindsight memory Blocked |
-| Hindsight Retain stores useful privacy-screened experience | Blocked — coded/fake-tested; no live key |
-| Hindsight Recall retrieves relevant memory for differently worded incident | Blocked — mock/fake only |
-| Hindsight Reflect traceable pattern summary across memories | Blocked — local counts/fake only |
+| New incident submitted/analysed/investigated/updated through real backend APIs | Already implemented locally — real FastAPI + persistent SQLite; live Hindsight verification reported 2026-12-17 |
+| Hindsight Retain stores useful privacy-screened experience | Reported 2026-12-17 — synthetic verified+failed Retains `is_hindsight=True` on Rehan's laptop |
+| Hindsight Recall retrieves relevant memory for differently worded incident | Reported 2026-12-17 — verified rank 1 (0.85), failed rank 3 (0.5412) |
+| Hindsight Reflect traceable pattern summary across memories | Reported 2026-12-17 — Reflect cited records (8.43s); show source ids on demo bank |
 | Failed, attempted, verified, inconclusive distinct | Already implemented |
-| Memory persists across sessions/restarts as intended | Partially implemented / Blocked — SQLite structured records persist (tested); real Hindsight memory persistence untested, no app key |
+| Memory persists across sessions/restarts as intended | Reported 2026-12-17 — SQLite structured records persist (tested, labelled separately); fresh-process read-only Hindsight persistence reported passed |
 | Unavailable Hindsight honest degraded, never mock success | Already implemented (coded/fake-tested) |
 | UI source references, verification state, service status accurate | Already implemented (DOM-stub; browser visual pass Blocked) |
-| Clean end-to-end test/demo repeatable from docs | Partially implemented — local SQLite + mock memory yes; real-Hindsight repeat Blocked |
-| README, demo video, live demo, evidence package ready | Partially implemented — README/docs/templates ready; video, real live demo and real evidence Missing/Blocked |
+| Clean end-to-end test/demo repeatable from docs | Partially implemented — local SQLite + mock yes; real-Hindsight verification reported once, repeat on final demo bank required |
+| README, demo video, live demo, evidence package ready | Partially implemented — README/docs and redacted evidence record ready; video, demo-bank live rehearsal and primary evidence artefacts still pending |
 
 ## Next exact steps
-See `START_HERE.md`, in order: app Hindsight key in `.env`, then
-`scripts/verify_hindsight.py` + fresh-process persistence, seed and
-threshold tuning; Band AI genuine use/note; browser QA; GitHub for code
+See `START_HERE.md`, in order: keep the app Hindsight key only in
+`.env`, re-run `scripts/verify_hindsight.py` + fresh-process persistence
+and the full demo flow on the final build/demo bank, seed and tune
+thresholds; Band AI genuine use/note; browser QA; GitHub for code
 submission; rehearsals, video, per-member content, organiser answers,
-submission; fill `evidence/` with real redacted artefacts only. Groq
-optional; hosting optional and persistent-disk only (`docs/deployment.md`).
+submission; attach real redacted primary artefacts to `evidence/`.
+Groq optional and not live-verified; hosting optional and
+persistent-disk only (`docs/deployment.md`).

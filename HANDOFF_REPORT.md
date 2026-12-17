@@ -9,13 +9,31 @@
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.9819 across 32 categories, top-3 0.9962, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
-> replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, demo video and submission remain pending.
+> replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
+> laptop (see update below); genuine Band AI use, demo video and
+> submission remain pending.
 
 
-## Update 2026-12-16 — simplified to local SQLite (authoritative)
+## Update 2026-12-17 — live Hindsight verification reported (current status)
+
+Live Hindsight verification was reported PASSED on 2026-12-17 on Rehan's laptop (VS Code Copilot report; not run in this workspace): throwaway bank `recallops-verify-test-edc006b7`, both synthetic Retains `is_hindsight=True`, Recall verified rank 1 score 0.85 + failed rank 3 score 0.5412, Reflect cited records (8.43s), fresh-process read-only persistence passed, app via `run.bat` with no mock banner and status "Hindsight (configured)", fresh-org incident honestly showed no relevant history. Redacted record: `evidence/hindsight-live-2026-12-17.md`. No keys/secrets recorded; no live Groq verification claimed.
+
+This supersedes every "no live call / UNTESTED LIVE / blocked on key"
+statement in the historical phase reports below; those sections are kept
+as history and must not be quoted as current status. Still pending:
+re-running the demo flow on the final build/demo bank and recording it,
+genuine Band AI use, browser screenshot QA in this workspace, demo
+video, per-member content, organiser answers and submission. Tests:
+**226 tests** (180 passed before today's additions; final count
+pending). Pattern ML: 98.19% synthetic held-out accuracy, caveated —
+not real-world accuracy. Guided symptom intake is part of the intake
+story in the demo/content docs; show only what the final build shows.
+
+---
+
+## Update 2026-12-16 — simplified to local SQLite (historical; live-status superseded by 2026-12-17 update above)
 
 Rehan chose to skip Xano and make PROJECT-K simpler: Xano is not
 mandatory in the hackathon PDF, so the hosted-backend design, its env
@@ -218,8 +236,8 @@ Limitation found: a looser paraphrase scored 0.2515 top / 0.0838 arc evidence
 and stayed below the 0.18 arc threshold (single memory averaged over top-3
 slots in TF-IDF mock). Do not promise arbitrary paraphrases.
 
-## Limitations and manual setup
-No live Hindsight/Groq call from this repo/app and no app live key;
+## Limitations and manual setup (historical phase; live Hindsight status superseded above)
+At that phase: no live Hindsight/Groq call from this repo/app and no app live key;
 Hindsight thresholds/ranking unverified; one SQLite file / one instance,
 manual backups; no
 live LLM verification or postmortem import (optional LLM coded, disabled by default); session memory activity process-local; no

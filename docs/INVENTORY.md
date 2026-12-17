@@ -1,4 +1,4 @@
-# PROJECT-K inventory (Role C backend phase, 2026-12-16)
+# PROJECT-K inventory (Role C backend phase, 2026-12-16; current status in final 2026-12-17 update)
 
 Brief: `PROJECT_K_Frontend_Complete_BAND_Instructions.pdf`, read in full
 (Sections 0,1,4,5,7,9,10,11,12 in particular). Repo inspected before
@@ -9,8 +9,9 @@ machine). Framework kept as-is: FastAPI (`app.py` → `recallops/main.py`),
 static `dist/` (no build step), structured records (now persistent local
 SQLite — see the update at the end; an earlier hosted-backend design was
 dropped as non-mandatory), Hindsight or labelled TF-IDF mock memory. No
-live Hindsight/Groq key in the app; nothing live-tested, nothing
-deployed, prior versions untouched.
+live Hindsight/Groq key in the app at that phase; nothing live-tested
+then, nothing deployed then, prior versions untouched. (Live Hindsight
+verification was later reported 2026-12-17 — see final update.)
 
 ## Completed before this phase (protected, still working)
 
@@ -118,10 +119,12 @@ and tests (exact current result in `../PDF_COMPLIANCE_AUDIT.md`):
   reference/timestamp/provider/`is_hindsight`.
 - Hard-coded local account removed; no shared credential in `dist/`.
 - `scripts/verify_hindsight.py` (refuses without explicit write flag +
-  key + base URL; throwaway test bank; UNTESTED LIVE; only refusal guards
-  tested) and synthetic `fixtures/two_incident_demo.json`.
-- Still true: no live Hindsight/Groq call from the app, no deployment or
-  repo URL, simulated data labelled, configured is not verified.
+  key + base URL; throwaway test bank; refusal guards tested; live run
+  later reported PASSED 2026-12-17 — see final update) and synthetic
+  `fixtures/two_incident_demo.json`.
+- At that date: no live Hindsight/Groq call from the app, no deployment
+  claimed here, simulated data labelled, configured is not verified.
+  Live Hindsight status superseded by the final update below.
 
 ## Update — simplified to local SQLite
 
@@ -133,8 +136,31 @@ passwords, hashed session tokens, tenant isolation, incident/outcome
 idempotency, five server-enforced outcome states, and tested restart
 persistence. All pages preserved. `MEMORY_MODE=mock` is bannered TF-IDF,
 NOT Hindsight; Hindsight Retain/Recall/Reflect remains the server-side
-core, fake-tested and blocked live on the app's own key; optional Groq is
+core, fake-tested and, at that date, blocked live on the app's own key
+(later reported verified 2026-12-17 — see final update); optional Groq is
 disabled by default. Local laptop demo primary; optional hosting only on
 a persistent-disk host, untested (`deployment.md`); no Postgres support
 implemented. Historical phase notes above were scrubbed of the dropped
 design so nothing stale is presented as current.
+
+## Update 2026-12-17 — live Hindsight verification reported (current status)
+
+Live Hindsight verification was reported PASSED on 2026-12-17 on
+Rehan's laptop (VS Code Copilot report; not run in this workspace;
+redacted record `../evidence/hindsight-live-2026-12-17.md`, no
+keys/secrets): throwaway bank `recallops-verify-test-edc006b7`, both
+synthetic Retains `is_hindsight=True`, Recall verified rank 1 score
+0.85 + failed rank 3 score 0.5412, Reflect cited records (8.43s),
+fresh-process read-only persistence passed, app via `run.bat` with no
+mock banner and status "Hindsight (configured)", fresh-org incident
+honestly showed no relevant history. Historical "untested live / no
+live call" lines above describe their phase and are superseded for
+Hindsight only; no live Groq verification is claimed.
+
+Current build facts for content/demo docs: formal classic UI, local
+SQLite schema v3 (13 tables), guided symptom intake in the intake
+flow, pattern ML 98.19% synthetic held-out accuracy (caveated, advisory
+only), 226 tests, simulated seed labelled, bannered mock TF-IDF fallback is
+NOT Hindsight. Still pending: re-run + capture on final build/demo
+bank, genuine Band AI use, browser QA, demo video, per-member
+content, organiser answers, submission.

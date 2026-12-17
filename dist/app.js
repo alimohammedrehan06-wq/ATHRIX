@@ -801,6 +801,98 @@ async function submitIncident(call, out, seq) {
   return r;
 }
 
+/* Guided symptom intake for employees who cannot explain a problem in
+   technical terms. Entirely optional and frontend-only: answers are
+   composed into the fields the incident API already accepts (title,
+   description, recent_change, log_excerpt) and shown in those fields
+   for review/editing before anything is sent. User text is only ever
+   assigned through .value / textContent here — never innerHTML — so
+   pasted markup cannot execute. `prev` is the state returned by the
+   last composition; it lets an edited answer replace the previously
+   composed text instead of appending a duplicate, and makes pressing
+   the button (or submitting) twice with unchanged answers a no-op.
+   Nothing is mutated when a limit would be exceeded: the caller gets
+   field problems to show instead of silently truncated evidence. */
+function composeGuidedIntake(form, limits, prev) {
+  const val = (name) => String((form.elements[name] || {}).value || "").trim();
+  const guided = {
+    doing: val("guided_doing"), happened: val("guided_happened"),
+    started: val("guided_started"), changed: val("guided_changed"),
+    logs: val("guided_logs"),
+  };
+  if (!Object.values(guided).some(Boolean)) return { empty: true, problems: [] };
+  const snapshot = JSON.stringify(guided);
+  if (prev && prev.snapshot === snapshot)
+    return { unchanged: true, problems: [], state: prev, filled: [] };
+  const problems = [], filled = [];
+  const without = (text, chunk) => chunk && text.includes(chunk)
+    ? text.replace(chunk, "").replace(/\n{3,}/g, "\n\n").trim() : text;
+
+  // Recent change: fill the dedicated field when it is free (or still
+  // holds what we put there); otherwise keep the answer in the
+  // description so the engineer's own text is never overwritten.
+  const currentChange = val("recent_change");
+  const changeIsOurs = !!prev && currentChange !== "" && currentChange === prev.setRecentChange;
+  const changedToField = !!guided.changed && (!currentChange || changeIsOurs);
+  const nextChange = changedToField ? guided.changed
+    : (changeIsOurs ? "" : currentChange);
+
+  const lines = [];
+  if (guided.doing) lines.push("What I was doing: " + guided.doing);
+  if (guided.happened) lines.push("What happened: " + guided.happened);
+  if (guided.started) lines.push("When it started: " + guided.started);
+  if (guided.changed && !changedToField)
+    lines.push("Anything changed recently: " + guided.changed);
+  const block = lines.length ? "Guided intake answers:\n" + lines.join("\n") : "";
+  const baseDesc = without(val("description"), prev && prev.block);
+  const nextDesc = block ? (baseDesc ? baseDesc + "\n\n" + block : block) : baseDesc;
+  const descLimit = limits.description_or_symptoms || 5000;
+  if (nextDesc.length > descLimit) problems.push({ field: "description",
+    message: `Guided answers plus the description exceed ${descLimit} characters — shorten one of them.` });
+  if (block) filled.push("the detailed description");
+
+  // Title: only derived when blank (or still the one we derived), from
+  // what happened, falling back to what they were doing.
+  const currentTitle = val("title");
+  const titleIsOurs = !!prev && currentTitle !== "" && currentTitle === prev.setTitle;
+  let nextTitle = currentTitle, setTitle = titleIsOurs ? prev.setTitle : "";
+  if (!currentTitle || titleIsOurs) {
+    const source = (guided.happened || guided.doing).split("\n")[0]
+      .replace(/\s+/g, " ").trim();
+    const titleLimit = limits.title || 200;
+    nextTitle = source.length > titleLimit
+      ? source.slice(0, titleLimit - 1).trimEnd() + "…" : source;
+    setTitle = nextTitle;
+    if (nextTitle) filled.push("the title");
+  }
+
+  const baseLogs = without(val("log_excerpt"), prev && prev.logsChunk);
+  const nextLogs = guided.logs
+    ? (baseLogs ? baseLogs + "\n" + guided.logs : guided.logs) : baseLogs;
+  if (guided.logs) {
+    const logLines = nextLogs.split("\n").filter((x) => x.trim());
+    if (nextLogs.length > (limits.log_excerpt || 20000)) problems.push({
+      field: "guided_logs",
+      message: `Pasted text plus the logs field exceed ${limits.log_excerpt || 20000} characters — paste a shorter excerpt.` });
+    if (logLines.length > (limits.log_lines || 200)) problems.push({
+      field: "guided_logs",
+      message: `At most ${limits.log_lines || 200} log lines in total — paste a shorter excerpt.` });
+    if (logLines.some((x) => x.length > (limits.log_line || 1000))) problems.push({
+      field: "guided_logs",
+      message: `Each log line must be at most ${limits.log_line || 1000} characters.` });
+    filled.push("the logs field");
+  }
+  if (changedToField) filled.push("recent change");
+  if (problems.length) return { problems, filled: [] };
+
+  const set = (name, text) => { if (form.elements[name]) form.elements[name].value = text; };
+  set("title", nextTitle); set("description", nextDesc);
+  set("recent_change", nextChange); set("log_excerpt", nextLogs);
+  return { problems: [], filled,
+    state: { snapshot, block, logsChunk: guided.logs, setTitle,
+             setRecentChange: changedToField ? guided.changed : "" } };
+}
+
 function newIncidentPage() {
   const c = cfg(), L = c.field_limits || {};
   if (!state.newRequestId) state.newRequestId = newRequestId();
@@ -809,6 +901,40 @@ function newIncidentPage() {
     ${pageHead("New incident", "Describe what is actually happening. One consolidated call creates the incident, recalls prior memory and returns the analysis — suggestions stay suggestions until an engineer verifies an outcome.")}
     <section class="card"><h2>Incident details</h2>
     <form id="incidentForm" class="form" novalidate>
+      <details class="wide guided" id="guidedIntake">
+        <summary>Not sure how to describe the problem? Answer a few simple questions <span class="hint">(optional)</span></summary>
+        <p class="hint">Plain words are fine — you do not need technical terms. Answer any
+        of these you can, then put your answers into the form below to check them, or simply
+        create the incident and they will be included. Skipping this section changes nothing.</p>
+        <div class="guided-grid">
+          ${field("g-doing", "What were you doing?",
+            `<textarea id="g-doing" name="guided_doing" rows="2" maxlength="1000"
+              placeholder="e.g. I was trying to pay for an order"></textarea>`,
+            "The task or screen you were on when it went wrong.")}
+          ${field("g-happened", "What happened?",
+            `<textarea id="g-happened" name="guided_happened" rows="2" maxlength="1000"
+              placeholder="e.g. The page went blank and my order disappeared"></textarea>`,
+            "What you saw instead of what you expected.")}
+          ${field("g-started", "When did it start?",
+            `<input id="g-started" name="guided_started" maxlength="200"
+              placeholder="e.g. About 10 minutes ago, or just after lunch">`,
+            "Approximate is fine. If you know the exact time, also fill in Occurrence time below.")}
+          ${field("g-changed", "Did anything change recently?",
+            `<textarea id="g-changed" name="guided_changed" rows="2" maxlength="1000"
+              placeholder="e.g. A new version this morning — or nothing I know of"></textarea>`,
+            "Updates, new equipment, a different network — or “nothing”.")}
+          <div class="field wide"><label for="g-logs">Paste any error message or log text</label>
+            <div class="alert alert-warning">Do not paste passwords, tokens, private keys, credentials or personal data.</div>
+            <textarea id="g-logs" name="guided_logs" rows="4" maxlength="${esc(L.log_excerpt || 20000)}"
+              placeholder="Copy the exact error wording if you can see it — one log line per line"></textarea>
+            <span class="hint" id="g-logs-hint">Optional. This goes into the sanitised logs field below; the backend redacts known secret patterns before storage, but that is a safety net, not permission.</span></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" id="guidedFillBtn">Put my answers into the form below</button>
+          <button type="button" class="btn btn-ghost" id="guidedClearBtn">Clear these answers</button>
+        </div>
+        <p class="hint" id="guidedStatus" aria-live="polite"></p>
+      </details>
       ${field("f-title", "Incident title" + req,
         `<input id="f-title" name="title" required maxlength="${esc(L.title || 200)}" placeholder="What is broken?">`,
         `Up to ${L.title || 200} characters.`, true)}
@@ -854,9 +980,46 @@ function newIncidentPage() {
           <span class="badge badge-sim">Simulated</span></button>`).join("")}</div>
       <div id="scenarioOut" aria-live="polite"></div></section>`);
 
+  let guidedState = null; // last guided composition, for de-duplication
+  const guidedStatus = (msg) => { const el = $("#guidedStatus"); if (el) el.textContent = msg; };
+  const applyGuided = (form) => {
+    const res = composeGuidedIntake(form, L, guidedState);
+    if (res.problems.length) {
+      markFieldErrors(form, res.problems);
+      guidedStatus(res.problems.map((p) => p.message).join(" "));
+    } else if (!res.empty) {
+      guidedState = res.state;
+      guidedStatus(res.unchanged
+        ? "Your answers are already in the form below — nothing was added twice."
+        : "Done — your answers were put into " + res.filled.join(", ") +
+          " below. Check and edit them, add the affected component, environment " +
+          "and severity, then create the incident.");
+    }
+    return res;
+  };
+  $("#guidedFillBtn").onclick = () => {
+    const res = applyGuided($("#incidentForm"));
+    if (res.empty) guidedStatus(
+      "Answer at least one question first — or skip this section and fill in the form below directly.");
+  };
+  $("#guidedClearBtn").onclick = () => {
+    const form = $("#incidentForm");
+    ["guided_doing", "guided_happened", "guided_started", "guided_changed",
+     "guided_logs"].forEach((name) => { if (form.elements[name]) form.elements[name].value = ""; });
+    guidedStatus("Guided answers cleared. Anything already put into the form below " +
+      "stays there — edit or delete it in those fields if you no longer want it.");
+  };
+
   $("#incidentForm").onsubmit = async (ev) => {
     ev.preventDefault();
     const form = ev.target, out = $("#incidentOut"), btn = $("#createBtn");
+    // Guided answers count even if the fill button was never pressed;
+    // composing first means the required-field checks below see them.
+    const guidedRes = applyGuided(form);
+    if (guidedRes.problems.length) {
+      out.innerHTML = errorHtml({ message: "Check the highlighted fields. Your entered data is preserved.", fieldErrors: guidedRes.problems });
+      return;
+    }
     const f = new FormData(form), v = (k) => String(f.get(k) || "").trim();
     const problems = [];
     const need = (k, label) => { if (!v(k)) problems.push({ field: k, message: label + " is required." }); };

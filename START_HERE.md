@@ -9,10 +9,11 @@
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.9819 across 32 categories, top-3 0.9962, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
-> replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, demo video and submission remain pending.
+> replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
+> laptop (see below); genuine Band AI use, demo video and submission
+> remain pending.
 
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith
@@ -27,17 +28,24 @@ structured records (`PROJECT_K_DB_PATH`, default `project-k.db` in the
 repo root; no account needed to run locally), Hindsight server-side only
 as the intended experience-memory core. An earlier Xano design was
 dropped — Xano is not mandatory in the hackathon PDF, and SQLite keeps
-this simple. **Hindsight is not live in this app yet** — no app key,
-deployment or URL. Locally it runs with bannered mock TF-IDF memory
-(`MEMORY_MODE=mock`, NOT Hindsight); SQLite records do persist across
-restarts. Optional Groq LLM layer (`recallops/llm.py`) disabled by
+this simple. **Live Hindsight verification was reported PASSED
+2026-12-17 on Rehan's laptop** (throwaway bank
+`recallops-verify-test-edc006b7`, both synthetic Retains
+`is_hindsight=True`, Recall verified rank 1 / 0.85 and failed rank 3 /
+0.5412, Reflect cited records in 8.43s, fresh-process read-only
+persistence passed, `run.bat` with no mock banner, status "Hindsight
+(configured)", fresh org honestly no relevant history; not run in this
+workspace — `evidence/hindsight-live-2026-12-17.md`). Without the app's
+key configured it can still run locally with bannered mock TF-IDF
+memory (`MEMORY_MODE=mock`, NOT Hindsight); SQLite records persist
+across restarts (structured records only). Optional Groq LLM layer (`recallops/llm.py`) disabled by
 default and not live-tested; Memory Off is a labelled generic runbook;
 the core summary is deterministic local structuring. Simulated data is
 labelled; configured ≠ verified. Outcomes: Suggested → Attempted →
 engineer-confirmed Verified successful/Failed/Inconclusive;
 suggested/attempted are never retained.
 
-**Verified locally:** 180 tests passed, 1 warning (fresh-unzip run), including SQLite restart persistence, tenant
+**Verified locally:** 226 tests, including SQLite restart persistence, tenant
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
@@ -65,8 +73,8 @@ skip ahead: each step unblocks the next.
 
 ### Already done (in this repo)
 
-- [x] All pages, agent/backend, persistent local SQLite (pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories), 26-case caveated benchmark, local test suite (180 passed, 1 warning), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence/ templates (empty)
-- [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py` (UNTESTED LIVE), bannered mock TF-IDF, optional Groq disabled by default
+- [x] All pages, agent/backend, persistent local SQLite (schema v3, 13 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (226 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
+- [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py`; live verification reported PASSED 2026-12-17 on Rehan's laptop (see above; re-run on final build/demo bank before recording), bannered mock TF-IDF fallback, optional Groq disabled by default
 - [x] Architecture, API contract, local-first run/hosting guide (`docs/deployment.md`), stack comparison (`docs/comparison.md`)
 - [x] All submission docs adapted to SQLite + Hindsight
       (`docs/demo-scripts.md`, `pitch-and-slides.md`, `judge-qa.md`,
@@ -77,16 +85,15 @@ skip ahead: each step unblocks the next.
 
 ### Rehan / team, in order
 
-1. **App Hindsight key + verify + seed/thresholds.** Check hackathon
-   credits/rules with the organisers (message below; full list in
-   `docs/organiser-questions.md`). Create the account/key, keep the key
-   in a password manager and the app's `.env` only — never chat, slides
-   or git (`docs/setup-keys.md`). A separate Muse Hindsight connection
-   was checked read-only (0 banks); that is not this app's integration
-   and does not give the app a key. **Exact first live check once the
-   app's own key exists** (`scripts/verify_hindsight.py`, UNTESTED LIVE,
-   only refusal guards tested; key in env only, synthetic data,
-   throwaway bank):
+1. **Re-verify on the final build/demo bank + seed/thresholds.** Live
+   verification already reported PASSED 2026-12-17 on Rehan's laptop
+   (`evidence/hindsight-live-2026-12-17.md`); do not rely on that alone
+   for the recording. Check hackathon credits/rules with the organisers
+   (message below; full list in `docs/organiser-questions.md`). Keep the
+   app's key in a password manager and the app's `.env` only — never
+   chat, slides or git (`docs/setup-keys.md`). **Re-run the exact live
+   check on the final build** (`scripts/verify_hindsight.py`; key in env
+   only, synthetic data, throwaway bank):
 
    ```bash
    HINDSIGHT_BASE_URL=https://api.hindsight.ai HINDSIGHT_API_KEY=<from password manager> \
@@ -99,8 +106,9 @@ skip ahead: each step unblocks the next.
    synthetic verified and a failed experience, recalls a differently
    worded query, reflects, and prints references/timestamps; the fresh
    process only recalls/reflects. Save real, secret-redacted output in
-   `evidence/`. If it fails, record the failure — do not tune it into a
-   pass, and do not present mock as Hindsight. Then, locally with
+   `evidence/` alongside the 2026-12-17 record. If it fails, record the
+   failure — do not tune it into a pass, and do not present mock as
+   Hindsight. Then, locally with
    `MEMORY_MODE=hindsight` in `.env`: sign up the demo organisation, seed
    Hindsight from the laptop (`python -m scripts.seed --hindsight`;
    never live on stage; takes minutes + credits), tune evidence thresholds so the novel incident still says

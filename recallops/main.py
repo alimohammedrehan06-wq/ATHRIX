@@ -847,6 +847,21 @@ def _analysis(incident, diagnosis):
         "llm": reason_about(incident, diagnosis.get("evidence", []))}
 
 
+def _close_provider(provider):
+    """Release provider resources (Hindsight client + worker thread;
+    mock close is a no-op) after an operation. Providers are created per
+    request here, so every call site closes in a finally block. Cleanup
+    is bounded and never masks the operation's result or error: a
+    failure is logged by type only, with no payload or secret."""
+    try:
+        if provider.close(timeout=2.0) is False:
+            _request_logger.warning(
+                "memory provider cleanup did not complete promptly")
+    except Exception as e:  # noqa: BLE001 - cleanup must not mask results
+        _request_logger.warning("memory provider cleanup failed: %s",
+                                type(e).__name__)
+
+
 def _diagnose(incident, memories, org_id):
     # Never recall this incident's own retained outcome back at itself.
     pool = [m for m in memories
@@ -854,11 +869,14 @@ def _diagnose(incident, memories, org_id):
     provider = get_provider(pool, org_id)
     args = (incident["service"], incident["symptoms"],
             incident.get("recent_change", ""), incident.get("logs") or [])
-    diagnosis = diagnose_with_memory(*args, provider=provider)
-    _log_activity(org_id, "recall", provider,
-                  result_count=len(diagnosis.get("evidence", [])),
-                  incident_id=incident.get("id"),
-                  query=f"{incident['service']}: {incident['title']}")
+    try:
+        diagnosis = diagnose_with_memory(*args, provider=provider)
+        _log_activity(org_id, "recall", provider,
+                      result_count=len(diagnosis.get("evidence", [])),
+                      incident_id=incident.get("id"),
+                      query=f"{incident['service']}: {incident['title']}")
+    finally:
+        _close_provider(provider)
     return diagnosis, {"memory_off": diagnose_without_memory(*args),
                        "ml_pattern_model": _ml_summary(),
             "design": "formal-classic",
@@ -1079,16 +1097,19 @@ def outcome(incident_id: str, body: Outcome,
     memory = data["memory"]
     provider = get_provider([memory], data.get("organisation_id"))
     try:
-        retain = provider.retain(memory)
-    except MemoryUnavailable as e:
-        raise MemoryUnavailable(
-            f"Outcome {memory.get('id')} was saved in the data store, but "
-            "Hindsight retain "
-            f"failed: {e} Re-run scripts/seed.py --hindsight once healthy "
-            "(document_id makes it an upsert).",
-            retryable=e.retryable, operation="retain") from e
-    _log_activity(data.get("organisation_id"), "retain", provider,
-                  result_count=1, incident_id=incident_id)
+        try:
+            retain = provider.retain(memory)
+        except MemoryUnavailable as e:
+            raise MemoryUnavailable(
+                f"Outcome {memory.get('id')} was saved in the data store, but "
+                "Hindsight retain "
+                f"failed: {e} Re-run scripts/seed.py --hindsight once healthy "
+                "(document_id makes it an upsert).",
+                retryable=e.retryable, operation="retain") from e
+        _log_activity(data.get("organisation_id"), "retain", provider,
+                      result_count=1, incident_id=incident_id)
+    finally:
+        _close_provider(provider)
     # A duplicate retry re-runs retain deliberately: the stable
     # document_id makes it an upsert (and recovers a retain that failed
     # after the first data write), never a second memory.
@@ -1106,10 +1127,17 @@ def memory_recall(body: Recall, authorization: str = Header(default="")):
     data = _bootstrap(_token(authorization))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
-    query = redact(body.query)
-    hits = provider.recall(query, service=body.service, limit=body.limit)
-    _log_activity(org_id, "recall", provider, result_count=len(hits),
-                  query=query)
+    try:
+        query = redact(body.query)
+        hits = provider.recall(query, service=body.service, limit=body.limit)
+        _log_activity(org_id, "recall", provider, result_count=len(hits),
+                      query=query)
+        return _memory_recall_payload(body, query, provider, data, hits)
+    finally:
+        _close_provider(provider)
+
+
+def _memory_recall_payload(body, query, provider, data, hits):
     return {"query": query, "service": body.service,
             "provider": provider.name, "is_hindsight": provider.is_hindsight,
             "label": ("Hindsight recall" if provider.is_hindsight else
@@ -1165,27 +1193,31 @@ def memory_reflect(body: Reflect, authorization: str = Header(default="")):
     org_id = (data.get("organisation") or {}).get("id")
     memories = data["memories"]
     provider = get_provider(memories, org_id)
-    query = redact(body.query)
-    hits = provider.recall(query, limit=12) if memories else []
-    reflection = provider.reflect(query, hits, mode="patterns")
-    _log_activity(org_id, "reflect", provider,
-                  result_count=len(reflection.get("based_on", [])), query=query)
-    return {
-        "query": query, "provider": provider.name,
-        "is_hindsight": provider.is_hindsight,
-        "memories_in_bank": len(memories),
-        "simulated_memories": sum(1 for m in memories if m.get("simulated")),
-        "observed_patterns": _observed_patterns(memories),
-        "interpretation": {
-            "text": reflection.get("text", ""),
-            "source": reflection.get("source"),
-            "is_hindsight": reflection.get("is_hindsight"),
-            "label": reflection.get("label"),
-            "based_on": reflection.get("based_on", []),
-            "note": ("Provider free text, returned as-is; an interpretation, "
-                     "not verified fact." if provider.is_hindsight else
-                     "Mock mode does not synthesise an interpretation — the "
-                     "text only lists what local retrieval returned.")}}
+    try:
+        query = redact(body.query)
+        hits = provider.recall(query, limit=12) if memories else []
+        reflection = provider.reflect(query, hits, mode="patterns")
+        _log_activity(org_id, "reflect", provider,
+                      result_count=len(reflection.get("based_on", [])),
+                      query=query)
+        return {
+            "query": query, "provider": provider.name,
+            "is_hindsight": provider.is_hindsight,
+            "memories_in_bank": len(memories),
+            "simulated_memories": sum(1 for m in memories if m.get("simulated")),
+            "observed_patterns": _observed_patterns(memories),
+            "interpretation": {
+                "text": reflection.get("text", ""),
+                "source": reflection.get("source"),
+                "is_hindsight": reflection.get("is_hindsight"),
+                "label": reflection.get("label"),
+                "based_on": reflection.get("based_on", []),
+                "note": ("Provider free text, returned as-is; an interpretation, "
+                         "not verified fact." if provider.is_hindsight else
+                         "Mock mode does not synthesise an interpretation — the "
+                         "text only lists what local retrieval returned.")}}
+    finally:
+        _close_provider(provider)
 
 
 @app.post("/api/deploys/risk-check")
@@ -1193,11 +1225,15 @@ def deploy_risk(body: DeployRisk, authorization: str = Header(default="")):
     data = _bootstrap(_token(authorization))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
-    result = deploy_risk_check(body.service, redact(body.change), provider=provider)
-    _log_activity(org_id, "recall", provider,
-                  result_count=len(result.get("evidence", [])),
-                  query=f"deploy risk: {body.service}")
-    return result
+    try:
+        result = deploy_risk_check(body.service, redact(body.change),
+                                   provider=provider)
+        _log_activity(org_id, "recall", provider,
+                      result_count=len(result.get("evidence", [])),
+                      query=f"deploy risk: {body.service}")
+        return result
+    finally:
+        _close_provider(provider)
 
 
 @app.get("/api/benchmark")
@@ -1207,7 +1243,10 @@ def benchmark(authorization: str = Header(default="")):
     data = _bootstrap(_token(authorization))
     provider = get_provider(data["memories"],
                             (data.get("organisation") or {}).get("id"))
-    return run_benchmark(provider, data["memories"])
+    try:
+        return run_benchmark(provider, data["memories"])
+    finally:
+        _close_provider(provider)
 
 
 class MlPredict(Body):

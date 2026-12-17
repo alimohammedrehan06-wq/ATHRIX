@@ -1,16 +1,80 @@
 # Demo scripts — word for word, with clicks
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
-Rules: adapt names/numbers to what this build actually does. Do not read a line the app cannot back up. Memory Off in **this version** is a labelled generic runbook baseline (not an LLM, not a same-model ablation) — the optional LLM layer is disabled by default and is not this baseline, so always say "a generic runbook, no memory consulted". All data is simulated; say so before judges ask. Presenter and driver should be different people if team size allows.
+Rules: adapt names/numbers to what this build actually does. Do not read a line the app cannot back up. Memory Off in **this version** is a labelled generic runbook baseline (not an LLM, not a same-model ablation) — the optional LLM layer is disabled by default and is not this baseline, so always say "a generic runbook, no memory consulted". All demo/seed data is simulated and labelled; say so before judges ask. Mention guided symptom intake when you show intake. Pattern ML, if mentioned, is advisory only at 98.19% synthetic held-out accuracy, caveated — never real-world accuracy. Test count, if mentioned, is "226 tests". Presenter and driver should be different people if team size allows.
 
 Stack truth for every script: **local SQLite** = structured records, auth and tenant isolation on the demo laptop (`project-k.db`, persists across restarts); **FastAPI** serves the API + static UI; **Hindsight** is called server-side only (key never in the browser). The offline fallback is this same repo in bannered mock-memory mode (`MEMORY_MODE=mock`, TF-IDF, NOT Hindsight) plus the recorded run.
 
 **Pace is part of the demo:** click at talking pace and narrate real Hindsight latency instead of hammering Refresh/retry. The UI never polls and bootstrap is reused, so there is no data-service quota to hit; if a Hindsight call is slow or unavailable, say so plainly and use the fallback line below.
 
-Before any script: real Hindsight mode verified on the local demo laptop, mock banner absent, fresh demo organisation + Hindsight bank seeded and warmed, `project-k.db` backed up (app stopped), notifications off, zoom readable, backup video local, this repo in bannered mock-memory mode fallback open on the second laptop.
+Before any script: re-check real Hindsight mode on the local demo laptop that day (live verification was reported PASSED 2026-12-17 on Rehan's laptop — `../evidence/hindsight-live-2026-12-17.md` — but the demo bank/build you show must work on camera), mock banner absent, demo organisation + Hindsight bank seeded and warmed, guided symptom intake reachable, `project-k.db` backed up (app stopped), notifications off, zoom readable, backup video local, this repo in bannered mock-memory mode fallback open on the second laptop, labelled as mock if used.
 
-## 60-second version
+## RECORD NOW — primary demo video script (about 3 minutes 30 seconds)
+
+This is the script to record first. It assumes the final build is
+running locally in real Hindsight mode. Live verification was reported
+PASSED on 2026-12-17 on Rehan's laptop (throwaway bank
+`recallops-verify-test-edc006b7`; see
+`../evidence/hindsight-live-2026-12-17.md`) — still re-check the exact
+flow once, off camera, on the demo organisation/bank you will record,
+because the recording must show what is on screen that day.
+
+**Before pressing record (2 minutes, not narrated):**
+
+- [ ] App started the way you will show it (for example `run.bat`);
+      **no mock banner** visible; status reads "Hindsight (configured)"
+- [ ] Logged in to the demo organisation; simulated-data label visible;
+      guided symptom intake reachable from New incident
+- [ ] Notifications off, no keys/`.env`/private tabs anywhere on screen,
+      browser zoom readable on a phone, cursor visible
+- [ ] One off-camera click-through done; backup copy of `project-k.db`
+      made with the app stopped; this script open on a second screen
+- [ ] If anything on screen differs from a line below, change the line,
+      not the truth. Never call mock TF-IDF "Hindsight".
+
+**Say the quoted lines word for word. Brackets are screen actions —
+do not read them aloud. Pause where a real call is loading; do not cut
+a wait to fake instant results (a disclosed cut is fine).**
+
+| Time | Screen action | Narration (word for word) |
+|---|---|---|
+| 0:00–0:20 | [Title/overview on screen. Point at the simulated-data label and the Hindsight status. No mock banner.] | "Hi, I'm Mohammad Rehan Ali, from PROJECT-K. Dasari Sumith is our team leader, and G. Sree Satvik Reddy is our third member. This is PROJECT-K, our self-learning incident intelligence agent for HackwithHyderabad 4.0. The demo data is simulated, and it is labelled that way on screen." |
+| 0:20–0:45 | [Click New incident. Show the guided symptom intake: move slowly through its prompts — service, symptoms, recent change, impact — using the prepared simulated checkout incident. Do not type secrets or long logs.] | "Every team knows this night. Checkout hangs, a tired engineer applies the obvious fix, and three weeks later a different person repeats the same mistake. Our guided symptom intake asks for the service, the symptoms, the recent change and the impact, so the incident is structured before any memory is consulted." |
+| 0:45–1:10 | [Submit the incident. While it loads, keep the cursor still. If Reflect takes several seconds, use the fill line in the next row and wait.] | "Checkout is timing out, and the database connection pool is saturated. The obvious move is to restart the database. PROJECT-K is now recalling prior experience from Hindsight, and reflecting on what it finds. This can take a few seconds, and I am leaving that wait in." |
+| 1:10–1:40 | [Diagnosis visible. Point first at the evidence/source incidents, then at the red Do-NOT / warning area, then at the outcome labels.] | "It does not just find the old incident. It remembers the outcome. Restarting the database was temporary last time; the failure came back, because the restart only cleared leaked sessions. The verified fix addressed the connection leak in Payments. So the warning is the product: do not repeat a fix that memory shows only hid the problem. Every claim about the past is cited, and a recalled experience is a possible lead, not proof." |
+| 1:40–2:05 | [Show Memory On vs Off / the labelled generic-runbook baseline if visible; otherwise stay on the diagnosis and point at the labels.] | "Without memory, this comparison is a labelled generic runbook, no memory consulted, and the restart is suggested again. With Hindsight memory, the same restart is in the warning area. Memory changed the decision, not just the wording. A human still approves every action; nothing auto-executes." |
+| 2:05–2:35 | [Record the outcome live: Suggested, then Attempted, then engineer-confirmed Verified successful with the prepared evidence text. Submit. Open Memory Centre and show the retained record / reference if displayed.] | "Now it learns in front of you. A suggestion is not verification. We mark the action attempted, then an engineer confirms it verified successful, with evidence. Only then is the experience retained into Hindsight, so the next person on call inherits this night, including what failed before." |
+| 2:35–3:00 | [Submit or open the prepared differently worded related incident, or show Recall in Memory Centre. Point at score/source/outcome label. Then show the fresh/novel incident result if prepared.] | "A differently worded incident can recall that experience, with its source and outcome label shown. And when there is no relevant history, PROJECT-K says so instead of inventing a cause. In an outage, a confident wrong answer is worse than no answer." |
+| 3:00–3:20 | [Show Reflect / Memory Centre patterns with source ids, or the analytics/tools view only if it matches the narration. Do not show a benchmark number unless its caveats are on screen.] | "Reflect then summarises patterns across retained experiences, with source references you can audit. Our pattern model is advisory only: ninety-eight point five percent on a synthetic held-out set, with caveats in the repo. That is not real-world accuracy, and it does not replace Hindsight memory." |
+| 3:20–3:35 | [Back to overview/title. Simulated label still visible. Stop.] | "Formal interface, local SQLite records, Hindsight memory server-side, and one hundred eighty plus tests. We don't remember incidents. We remember which fixes failed. Thank you." |
+
+**If a live call fails while recording:** stop, keep the take, and say
+on the next take: "That live call did not complete, so I am showing
+the recorded run of exactly this flow, labelled as recorded." Never
+switch silently to mock mode. If you must show mock, say: "This is
+bannered mock TF-IDF memory, NOT Hindsight. It shows the workflow; it
+does not prove live Hindsight."
+
+**After recording:** watch the export end to end (no keys, no private
+tabs, simulated label visible, captions proofread), upload, check the
+link in a private window, and keep a local copy as the demo-day backup.
+
+## RECORD NOW — shorter social video script (about 50 seconds)
+
+Vertical or square is fine; captions on; simulated label visible;
+screen-record the same real-mode flow, or film Rehan with the screen
+behind him. Say word for word:
+
+| Time | Screen action | Narration (word for word) |
+|---|---|---|
+| 0:00–0:08 | [Face camera or title + app overview] | "We don't remember incidents. We remember which fixes failed." |
+| 0:08–0:22 | [Guided symptom intake, then submit the simulated checkout incident] | "I'm Rehan, from PROJECT-K at HackwithHyderabad 4.0. Checkout is hanging, and the obvious fix is restarting the database." |
+| 0:22–0:38 | [Diagnosis: evidence, then red warning area] | "PROJECT-K remembers that restart was only temporary. The real cause was a connection leak, so it warns us before we repeat the mistake, with evidence cited." |
+| 0:38–0:50 | [Outcome confirmed, then Memory Centre] | "An engineer confirms the real fix, Hindsight retains it, and the next person inherits the lesson. Simulated demo data, labelled. Links in the description." |
+
+
+## 60-second version (live pitch cut)
 
 **[0:00 — New incident page. Click the simulated scenario: "Checkout is hanging" / the false-fix scenario]**
 "Checkout is down. Payments is timing out and the database connection pool is saturated. A tired engineer, and a normal AI with no memory, would restart the database."
@@ -81,7 +145,7 @@ Transparent prepared synthetic wording — no answers in code, thresholds unchan
 4. Second incident, different wording: "Payments timing out on database pool" / "Payment requests time out waiting for database connections. Idle sessions keep rising until the pool has no connections left." Actual: first memory recalled (top score about 0.57 in probe; exact id is generated). Present it as a possible lead, not proof.
 5. Confirm second outcome with evidence; Memory Centre Reflect: local observed counts (2 verified successful), mock interpretation explicitly does not synthesise insight.
 
-Honest limitation found in QA: a looser paraphrase ("Buyers stuck at payment step… unused open sessions") scored 0.2515 top / 0.0838 arc evidence and stayed below the unchanged 0.18 arc threshold, because one memory is averaged over top-3 slots. Do not promise arbitrary paraphrases in mock TF-IDF; live Hindsight ranking is unverified and thresholds need live tuning. For a real-mode demo, re-verify this exact sequence first and say which mode is on screen.
+Honest limitation found in QA: a looser paraphrase ("Buyers stuck at payment step… unused open sessions") scored 0.2515 top / 0.0838 arc evidence and stayed below the unchanged 0.18 arc threshold, because one memory is averaged over top-3 slots. Do not promise arbitrary paraphrases in mock TF-IDF. Live Hindsight Recall was later reported verified rank 1 (0.85) / failed rank 3 (0.5412) on 2026-12-17 with synthetic data in a throwaway bank; thresholds and paraphrase breadth still need checking on the demo bank. For a real-mode demo, re-verify this exact sequence first and say which mode is on screen.
 
 ## PDF 5-7 minute sequence (Hindsight-focused plan, Section 6)
 
@@ -122,10 +186,10 @@ Hindsight latency, never hammer Refresh (the UI never polls).
 
 Mock: "This is bannered mock TF-IDF memory, NOT Hindsight, over local
 SQLite records. It shows the workflow and guardrails; it does not prove
-live Hindsight ranking or Hindsight persistence." Real (only after the live
-checks in `../START_HERE.md` pass and the results are on screen): name the
-mode, bank and when it was verified. Never say Hindsight is fully
-integrated unless actual Retain, Recall and Reflect calls and their real
-results can be shown; if any operation is incomplete, label it and explain
-the remaining work. The optional Groq LLM is disabled by default; if it is
+live Hindsight ranking or Hindsight persistence." Real: "Live Hindsight
+verification was reported passed on 17 December 2026 on Rehan's laptop,
+with synthetic data in a throwaway bank; what you are seeing now is
+[the demo organisation/bank, re-checked today]." Only say that second
+clause if it is true that day. If any operation is incomplete on
+camera, label it and explain the remaining work. The optional Groq LLM is disabled by default; if it is
 off, say the analysis is deterministic plus retrieved evidence.

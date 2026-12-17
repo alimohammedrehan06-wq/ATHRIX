@@ -108,13 +108,18 @@ def test_schema_real_tables_columns_indexes_and_wal(tmp_path):
             "source_incident_id", "simulated"} <= cols
 
 
-def test_db_path_default_env_and_relative(monkeypatch):
+def test_db_path_default_env_and_relative(monkeypatch, tmp_path):
     monkeypatch.delenv("PROJECT_K_DB_PATH", raising=False)
     assert resolve_db_path() == ROOT / "project-k.db"
     monkeypatch.setenv("PROJECT_K_DB_PATH", "data/mine.db")
     assert resolve_db_path() == ROOT / "data" / "mine.db"  # not the cwd
-    monkeypatch.setenv("PROJECT_K_DB_PATH", "/tmp/elsewhere.db")
-    assert resolve_db_path() == pathlib.Path("/tmp/elsewhere.db")
+    # Absolute path, Windows-neutral: "/tmp/..." is drive-relative on
+    # Windows (not absolute), so build the absolute path from tmp_path,
+    # which is absolute on every platform.
+    elsewhere = tmp_path / "elsewhere.db"
+    assert elsewhere.is_absolute()
+    monkeypatch.setenv("PROJECT_K_DB_PATH", str(elsewhere))
+    assert resolve_db_path() == elsewhere
 
 
 def test_restart_new_instance_session_login_and_mock_recompute(tmp_path):

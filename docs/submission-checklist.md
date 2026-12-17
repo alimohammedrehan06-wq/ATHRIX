@@ -1,8 +1,20 @@
 # Submission checklist
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
-Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop listed required, GitHub + demo video + live demo + Hindsight-use explanation, article + social + video per member, coding agents allowed. **Not in the doc we have: deadline, team rules, submission portal, content-guide link.** Never invent these — get them from organisers and write them here with source and date.
+Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop listed required, GitHub + demo video + live demo + Hindsight-use explanation, article + social + video per member, coding agents allowed. **Not in the doc we have: deadline, team rules, submission portal, content-guide link.** Never invent these — send `organiser-questions.md` and write answers here with source and date.
+
+Status 2026-12-17: live Hindsight verification reported PASSED on
+Rehan's laptop (synthetic data, throwaway bank
+`recallops-verify-test-edc006b7`, both Retains `is_hindsight=True`,
+Recall verified rank 1 score 0.85 + failed rank 3 score 0.5412,
+Reflect cited records in 8.43s, fresh-process read-only persistence
+passed, `run.bat` no mock banner, "Hindsight (configured)", fresh org
+honestly no relevant history; not run in this workspace;
+`../evidence/hindsight-live-2026-12-17.md`). Formal classic UI, local
+SQLite schema v3 (13 tables), guided symptom intake, pattern ML 98.19%
+synthetic held-out (caveated, advisory), 226 tests (final count
+pending), simulated seed labelled.
 
 - Deadline: [CONFIRMED VALUE / SOURCE / DATE]
 - Portal: [CONFIRMED LINK / SOURCE]
@@ -14,15 +26,17 @@ Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop
 
 - [ ] This repo (`project-k-formal`, see `../START_HERE.md`) is the one submitted/demoed, locally first; bannered mock-memory mode kept only as the labelled offline fallback
 - [ ] Local SQLite proven: fresh signup, records still there after an app restart, tenant isolation spot-checked (second org empty, cross-org id 404, unauthenticated calls rejected), `project-k.db` backed up with the app stopped and never committed
-- [ ] Local click-through in real Hindsight mode passed; hosting only if needed, only on a persistent-disk host, and re-checked end to end (`deployment.md`) — no live URL claimed before that
+- [ ] Local click-through in real Hindsight mode re-checked on the final build/demo bank (2026-12-17 laptop verification is recorded, but recording/submission must match the final build); guided symptom intake shown; hosting only if needed, only on a persistent-disk host, and re-checked end to end (`deployment.md`) — no live URL claimed before that
 - [ ] Hindsight called server-side only; Memory Off labelled generic runbook (optional LLM disabled by default; not this baseline)
 - [ ] Demo rehearsed at talking pace (three rehearsals); slow/unavailable Hindsight fallback practised and handled calmly
-- [ ] Real Hindsight tested live; bank ID, seed count, smoke-test results recorded in `hindsight-use.md`
+- [x] Real Hindsight verification reported live 2026-12-17 (bank `recallops-verify-test-edc006b7`, scores/timing in `../evidence/hindsight-live-2026-12-17.md` and `hindsight-use.md`)
+- [ ] Demo-bank seed count + final-build smoke-test results recorded in `hindsight-use.md` / `../evidence/` with redacted primary screenshots/logs
 - [ ] Mock bannered, never demoed/recorded as Hindsight; no silent mock fallback
-- [ ] Novel incident honest in real mode; thresholds tuned and recorded
+- [x] Fresh-org incident honestly showed no relevant history in the reported 2026-12-17 real-mode run
+- [ ] Novel incident re-checked on demo bank; thresholds tuned and recorded
 - [ ] Citations shown and verified; guardrails, redaction, malicious-log test passing
 - [ ] Timeouts/retries/friendly errors; latency measured; loading states honest
-- [ ] Tests pass from a fresh clone; README commands verified by a teammate who did not write them
+- [ ] Tests pass from a fresh clone with final count recorded (226 tests); README commands verified by a teammate who did not write them
 - [ ] Benchmark response saved from the app (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON, with date + mode); `benchmark-report.md` matches it exactly
 - [ ] No secrets in repo, history, screenshots, or video; `.env` git-ignored; rotate if needed
 - [ ] Repo clean: no `project-k.db`/database backups, `.venv`, caches or dead experiments on main; meaningful commits; `START_HERE.md` checklist state accurate
@@ -30,10 +44,10 @@ Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop
 ## Submission items
 
 - [ ] GitHub public (or as rules require), README judge-ready, placeholders filled
-- [ ] Demo video uploaded, captioned, simulated label visible, link checked privately
+- [ ] Demo video recorded from `demo-scripts.md` RECORD NOW script (about 3:35), uploaded, captioned, simulated label visible, no mock banner/keys, link checked privately; 50-second social cut recorded
 - [ ] Live demo ready: local laptop demo (primary), or [LIVE URL, only once a persistent-disk deployment exists and was re-checked] if the confirmed format requires one; bannered mock-memory fallback + backup video ready either way
 - [ ] Hindsight-use explanation (`hindsight-use.md`) true to final code
-- [ ] Article + social + video for **every** member (`content-checklist.md` complete)
+- [ ] Article + social + video for **every** member — Dasari Sumith, Mohammad Rehan Ali, G. Sree Satvik Reddy (`content-checklist.md` complete, links checked privately)
 - [ ] Band AI note genuine and complete
 - [ ] Slides only if required; exported file proofread if used
 - [ ] Team names/roles/accounts correct everywhere
@@ -45,11 +59,15 @@ Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop
 - [ ] Submit with time to spare; screenshot the confirmation; re-check every link in a private window
 - [ ] No first-place, production, market, or unmeasured claims anywhere
 
-Update 2026-12-16:
-- [ ] `../PDF_COMPLIANCE_AUDIT.md` re-checked; every Blocked item either
-      genuinely closed with real evidence or stated honestly
-- [ ] `../evidence/` filled only with real, secret-redacted Hindsight
-      screenshots/logs/references/traceability (templates are empty now)
-- [ ] Local suite re-run from a fresh unzip and recorded exactly; browser screenshot/keyboard/screen-reader pass done
+Update 2026-12-17:
+- [ ] `../PDF_COMPLIANCE_AUDIT.md` re-checked; every remaining Blocked
+      item either genuinely closed with real evidence or stated honestly
+      (live Hindsight verification itself is reported passed — see above)
+- [x] `../evidence/hindsight-live-2026-12-17.md` filed (redacted reported record, no secrets)
+- [ ] `../evidence/` primary redacted screenshots/logs from the final
+      build/demo bank attached; no mock/simulated-provider material
+      labelled as real
+- [ ] Local suite re-run from a fresh unzip and final count recorded exactly (226 tests); browser screenshot/keyboard/screen-reader pass done
+- [ ] Organiser message sent (`organiser-questions.md`) and answers logged with source/date; deadline/portal/content guide/Band AI filled from answers only
 - [ ] No shared credential, local machine path, temporary data or stale
       test/LLM claim in docs or code

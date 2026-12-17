@@ -9,8 +9,11 @@ Design (M3/M4/M8):
   in Hindsight's order and are never discarded for lacking curated
   keywords. The evidence score there is derived from Hindsight rank +
   entity overlap, and the "relevant history?" decision is an aggregate
-  threshold in recallops/agent.py (tune it live once you have keys — see
-  README; it has NOT been tested against real Hindsight yet).
+  threshold in recallops/agent.py. Retain/recall/reflect and
+  fresh-process persistence were live-verified 2026-12-17 on a team
+  laptop against a throwaway bank (scripts/verify_hindsight.py); the
+  rank-based threshold itself is still provisional, not tuned against
+  real organisation data.
 - reflect() returns citations: real `based_on` facts in Hindsight mode,
   clearly-labelled MOCK citations in mock mode. Mock citations are never
   presented as Hindsight.
@@ -25,12 +28,29 @@ Real Hindsight usage follows the official docs (checked 2026-12-16):
 - Reflect: https://hindsight.ai/oss/developer/api/reflect
 - Cloud:   https://hindsight.ai/oss/sdks/python (Hindsight(base_url, api_key, timeout); Cloud base_url https://api.hindsight.ai)
 Response objects are read defensively (getattr / dict-or-object), because
-client versions change. Live Hindsight was NOT tested when was built
-(no API keys were available) — test it with your own keys before the demo.
+client versions change.
+
+Live status: retain/recall/reflect plus fresh-process persistence were
+verified 2026-12-17 on a team laptop (throwaway bank
+recallops-verify-test-edc006b7) via scripts/verify_hindsight.py. That
+proves the integration path, not production tuning: re-run the verify
+script after SDK/server changes, and never point it at an org bank.
+
+Threading/cleanup (live-fix port): every SDK call for one provider runs
+on that provider's single dedicated worker thread (the client is also
+created and closed there), the bank is created/configured on first use
+once per process per (base_url, bank, key), and close() releases the
+client and worker. Callers that create a provider per operation must
+close it afterwards (recallops/main.py does); a read-only caller can
+pass auto_create_bank=False so recall/reflect never write.
 """
+import asyncio
+import hashlib
+import inspect
 import math
 import os
 import re
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -249,6 +269,18 @@ class MockMemory:
     def __init__(self, memories=None, org_id=None):
         self.memories=list(memories or []); self.org_id=org_id
 
+    def close(self, timeout=None):
+        """No client, thread or connection to release. Present so callers
+        can close either provider the same way (main.py finally blocks)."""
+        return True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
     def info(self):
         return {"provider": "mock", "is_hindsight": False,
                 "retrieval": "local TF-IDF cosine over simulated stories (NOT Hindsight)",
@@ -336,7 +368,17 @@ class HindsightMemory:
     evidence_threshold = HINDSIGHT_EVIDENCE_THRESHOLD
     min_top_score = HINDSIGHT_MIN_TOP_SCORE
 
-    def __init__(self, memories=None, org_id=None, bank_id=None):
+    # Banks already created/configured in this process, keyed by
+    # (base_url, bank_id, sha256(api_key)) — never the raw key. Providers
+    # are created per request in main.py, so first-use creation must be
+    # process-wide or every request would re-create the bank. A 404 from
+    # the service drops the entry, so a deleted bank is recreated on the
+    # next use instead of being trusted forever.
+    _ensured_banks = set()
+    _ensured_banks_lock = threading.Lock()
+
+    def __init__(self, memories=None, org_id=None, bank_id=None,
+                 auto_create_bank=True):
         self.memories={m['id']:m for m in (memories or [])}
         # Per-tenant bank; never one shared customer bank. An explicit
         # bank_id is only for the throwaway verify script.
@@ -354,7 +396,19 @@ class HindsightMemory:
         self.api_key = os.getenv("HINDSIGHT_API_KEY") or None
         self.timeout = _env_float("HINDSIGHT_TIMEOUT_SECONDS", 15, 1, 120)
         self.max_retries = _env_int("HINDSIGHT_MAX_RETRIES", 2, 0, 5)
+        # First-use bank creation before retain/recall/reflect, so a new
+        # organisation bank works without a separate setup step.
+        # Read-only callers (verify script persistence check) pass False:
+        # recall/reflect must then never write, even to create the bank.
+        self.auto_create_bank = bool(auto_create_bank)
         self._client = None
+        # One dedicated worker thread per provider: the SDK client is
+        # created, used and closed on that same thread for its whole
+        # life (consistent thread affinity), instead of a fresh pool —
+        # and a fresh thread — per attempt. Created lazily on first use
+        # so constructing a provider spawns nothing.
+        self._executor = None
+        self._executor_lock = threading.Lock()
         self.last_unmapped_count = 0
 
     def info(self):
@@ -387,13 +441,125 @@ class HindsightMemory:
             msg = msg.replace(self.api_key, "[redacted]")
         return msg[:300]
 
-    def _call(self, operation, fn):
-        """Timeout + bounded retry with backoff for transient failures."""
+    # -- worker thread, first-use bank creation, cleanup --
+
+    def _get_executor(self):
+        with self._executor_lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="recallops-hindsight")
+            return self._executor
+
+    def _bank_key(self):
+        return (self.base_url, self.bank_id,
+                hashlib.sha256((self.api_key or "").encode()).hexdigest())
+
+    def _create_bank_on_worker(self):
+        """create_bank with mission+disposition. Runs ONLY on the worker
+        thread (via _call). An already-existing bank (409 / 'already
+        exists') is success — creation is an upsert-style ensure, and a
+        second process may have created it first. Other failures raise
+        raw so _call can classify retryable vs credential errors."""
+        try:
+            result = self.client.create_bank(
+                bank_id=self.bank_id, name="RecallOps",
+                mission="I am the incident memory for a software engineering team. "
+                        "I prioritise root causes, fix outcomes, recurrences, and recent "
+                        "changes. Preventing a repeated mistake matters more than sounding confident.",
+                disposition={"skepticism": 4, "literalism": 4, "empathy": 2})
+        except Exception as e:  # noqa: BLE001 - re-raised unless bank exists
+            status = getattr(e, "status_code", None) or getattr(
+                e, "status", None)
+            if status != 409 and "already exists" not in str(e).lower():
+                raise
+            result = None
+        with HindsightMemory._ensured_banks_lock:
+            HindsightMemory._ensured_banks.add(self._bank_key())
+        return result
+
+    def _ensure_bank_on_worker(self):
+        """First-use creation, once per process per bank. Worker only:
+        checking here (not on the caller thread) keeps create_bank on
+        the same thread as every other SDK call and avoids submitting
+        to the single worker from within itself, which would deadlock."""
+        if not self.auto_create_bank:
+            return
+        with HindsightMemory._ensured_banks_lock:
+            if self._bank_key() in HindsightMemory._ensured_banks:
+                return
+        self._create_bank_on_worker()
+
+    def _forget_ensured_bank(self):
+        with HindsightMemory._ensured_banks_lock:
+            HindsightMemory._ensured_banks.discard(self._bank_key())
+
+    def _close_client_on_worker(self):
+        client, self._client = self._client, None
+        if client is None:
+            return True
+        close = getattr(client, "close", None)
+        if close is None:
+            return True
+        result = close()
+        if inspect.iscoroutine(result):  # async-only client versions
+            asyncio.run(result)
+        return True
+
+    def close(self, timeout=5.0):
+        """Release the SDK client (on the worker thread that created and
+        used it) and stop the worker. Idempotent; safe when never used.
+        Bounded: if a timed-out SDK call is still occupying the worker,
+        cleanup queues behind it and close() returns False after
+        ``timeout`` instead of hanging the caller — the queued cleanup
+        still runs when the worker frees up. Cleanup failures return
+        False rather than raising, so a finally-block close can never
+        mask the operation's own result or error. The provider stays
+        usable afterwards (next use builds a fresh client/worker; the
+        process-wide ensured-bank registry is kept, as the bank still
+        exists server-side)."""
+        with self._executor_lock:
+            executor, self._executor = self._executor, None
+        if executor is None:
+            # Never used (or already closed). A client injected without
+            # any call has no worker affinity to preserve; close it here.
+            try:
+                return self._close_client_on_worker()
+            except Exception:  # noqa: BLE001 - cleanup must not mask errors
+                return False
+        try:
+            future = executor.submit(self._close_client_on_worker)
+            try:
+                return bool(future.result(timeout=timeout))
+            except Exception:  # noqa: BLE001 - timeout or cleanup failure
+                return False
+        finally:
+            executor.shutdown(wait=False)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def _call(self, operation, fn, ensure_bank=True):
+        """Timeout + bounded retry with backoff for transient failures.
+
+        Every attempt runs on this provider's one worker thread, so SDK
+        calls (and first-use bank creation) keep consistent thread
+        affinity across retain/recall/reflect and retries. A timeout
+        reports honestly while the underlying call finishes on the
+        worker; later calls queue behind it on that same thread rather
+        than silently moving the client to a new thread."""
+        def _task():
+            if ensure_bank:
+                self._ensure_bank_on_worker()
+            return fn()
         last = None
         for attempt in range(self.max_retries + 1):
-            pool = ThreadPoolExecutor(max_workers=1)
             try:
-                return pool.submit(fn).result(timeout=self.timeout)
+                return self._get_executor().submit(_task).result(
+                    timeout=self.timeout)
             except FutureTimeout as e:
                 last = MemoryUnavailable(
                     f"Hindsight {operation} timed out after {self.timeout:g}s. "
@@ -416,6 +582,11 @@ class HindsightMemory:
                         "Check the server-side HINDSIGHT_API_KEY and bank "
                         "permissions; no fake memory was substituted.",
                         retryable=False, operation=operation) from e
+                if status == 404:
+                    # Bank may have been deleted since this process
+                    # ensured it; forget that so the next use recreates
+                    # it instead of failing forever on a stale registry.
+                    self._forget_ensured_bank()
                 transient = (status in (429, 500, 502, 503, 504)
                              or bool(_TRANSIENT_STATUS_RE.search(lowered))
                              or any(h in lowered for h in _TRANSIENT_HINTS))
@@ -425,8 +596,6 @@ class HindsightMemory:
                 last.__cause__ = e
                 if not transient:
                     raise last
-            finally:
-                pool.shutdown(wait=False)
             if attempt < self.max_retries:
                 time.sleep(min(0.5 * (2 ** attempt), 4.0))
         raise last
@@ -579,14 +748,15 @@ class HindsightMemory:
 
 
     def ensure_bank(self):
-        """Create/configure bank with mission+disposition (official Python SDK docs).
-        Safe to call in doctor script; errors surface, never swallowed silently."""
-        return self._call("create_bank", lambda: self.client.create_bank(
-            bank_id=self.bank_id, name="RecallOps",
-            mission="I am the incident memory for a software engineering team. "
-                    "I prioritise root causes, fix outcomes, recurrences, and recent "
-                    "changes. Preventing a repeated mistake matters more than sounding confident.",
-            disposition={"skepticism": 4, "literalism": 4, "empathy": 2}))
+        """Explicitly create/configure the bank with mission+disposition
+        (official Python SDK docs), even if this process already ensured
+        it or auto_create_bank is off — an explicit call is a write the
+        caller asked for. Safe in the seed/verify scripts; errors
+        surface, never swallowed silently (an already-existing bank is
+        the one success case, see _create_bank_on_worker). Normal
+        retain/recall/reflect do this automatically on first use."""
+        return self._call("create_bank", self._create_bank_on_worker,
+                          ensure_bank=False)
 
     def observations(self, query="What patterns and corrected beliefs should an "
                      "on-call engineer know?"):

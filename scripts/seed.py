@@ -41,13 +41,16 @@ def main():
         provider = get_provider(SEED_MEMORIES, org_id)
         print(f"Retaining {len(SEED_MEMORIES)} simulated stories into bank "
               f"{provider.bank_id} — minutes and credits, do not do this live.")
-        provider.ensure_bank()
         failures = []
-        for m in SEED_MEMORIES:
-            try:
-                provider.retain(m)
-            except Exception as e:  # noqa: BLE001 - report per item
-                failures.append((m["id"], str(e)[:200]))
+        try:
+            provider.ensure_bank()
+            for m in SEED_MEMORIES:
+                try:
+                    provider.retain(m)
+                except Exception as e:  # noqa: BLE001 - report per item
+                    failures.append((m["id"], str(e)[:200]))
+        finally:
+            provider.close()
         print(f"retained {len(SEED_MEMORIES)-len(failures)}, failed {len(failures)}")
         for f in failures:
             print("  FAILED", *f)

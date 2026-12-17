@@ -1,14 +1,14 @@
 # We built an agent that remembers which fixes failed
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
-*Draft for [PLATFORM]. By [AUTHOR / TEAM NAME], HackwithHyderabad 4.0. Fill placeholders, insert only measured numbers, and check the official content guide when organisers share it — we did not have that link when drafting.*
+*Draft for [PLATFORM]. By [AUTHOR — Dasari Sumith / Mohammad Rehan Ali / G. Sree Satvik Reddy], PROJECT-K, HackwithHyderabad 4.0. Fill placeholders, insert only measured numbers, and check the official content guide when organisers share it — we did not have that link when drafting. Ready to personalise and publish once links/screenshots are final; do not publish a number or screenshot the final build does not support.*
 
 Every engineering team knows this night. Something breaks at 3 a.m. The person on call fixes it, or thinks they did, and goes back to sleep. Three weeks later it breaks again. A different person is on call. They try the obvious fix — the same obvious fix that only hid the problem last time.
 
 The knowledge existed. It was in a ticket, a chat thread, maybe a postmortem. It just was not there when the alert fired.
 
-That is the problem we built PROJECT-K for: an incident-response agent with Hindsight persistent memory. Our one insight is simple. **Do not just remember incidents. Remember which fixes worked, which failed, and which were only temporary.**
+That is the problem we built PROJECT-K for: an incident-response agent with Hindsight persistent memory, a formal classic interface, and guided symptom intake that structures service, symptoms, recent change and impact before memory is consulted. Our one insight is simple. **Do not just remember incidents. Remember which fixes worked, which failed, and which were only temporary.**
 
 [SCREENSHOT: red Do-NOT box, simulated-data label visible]
 
@@ -40,11 +40,35 @@ The stack is deliberately boring: **local SQLite** holds the structured records,
 
 And after every incident, the outcome is retained live. Ask again, and the answer changes. That learning loop is the demo we rehearsed most.
 
+## The day it stopped being a mock
+
+On 17 December 2026, live Hindsight verification was reported passed
+on Rehan's laptop, using synthetic data in a throwaway bank
+(`recallops-verify-test-edc006b7`). Both synthetic Retains — one
+verified experience and one failed experience — returned
+`is_hindsight=True`. A differently worded Recall ranked the verified
+experience first (score 0.85) and still surfaced the failed experience
+third (score 0.5412), which is exactly the behaviour we wanted:
+remember the fix that worked, and do not hide the one that did not.
+Reflect cited the retained records (it took 8.43 seconds — memory is
+not instant, and our demo leaves that wait visible). A fresh process
+could still recall the records read-only, the app ran via `run.bat`
+with no mock banner and status "Hindsight (configured)", and a fresh
+organisation honestly got "no relevant history" instead of an invented
+cause.
+
+We are careful about what that proves. It was synthetic data in a
+throwaway bank, reported from one laptop. It does not prove
+production accuracy. It does prove the Retain → Recall → Reflect loop
+works live, end to end, with outcome labels intact. Mock mode, when
+we use it as an offline fallback, is still bannered TF-IDF and is not
+Hindsight, and our simulated seed data stays labelled simulated.
+
 ## What we measured, and what we did not
 
 We tested held-out simulated incidents that are not in the memory bank, with memory on and off, including novel cases. [INSERT TABLE/NUMBERS ONLY FROM the saved benchmark response (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON), WITH MODE, DATE, BANK SIZE, AND BASELINE LABEL.]
 
-Limitations, plainly: simulated stories, a small bank, cases written by the same team with wording discipline, a generic-runbook baseline, a single local SQLite file (one instance, manual backups), and no production validation. We are not claiming faster real-world recovery. The narrow claim is: [MEASURED CLAIM ONLY — delete if results do not support it].
+Limitations, plainly: simulated stories, a small bank, cases written by the same team with wording discipline, a generic-runbook baseline, a single local SQLite file (schema v3, 13 tables; one instance, manual backups), and no production validation. Our pattern ML model is advisory only, at 98.19% accuracy on a separate synthetic held-out set with caveats in the repo — that is a synthetic number, not real-world accuracy, and it does not replace Hindsight memory. We have 226 tests. We are not claiming faster real-world recovery. The narrow claim is: [MEASURED CLAIM ONLY — delete if results do not support it].
 
 [OPTIONAL TRUE STORY: what broke during the build, what the threshold/latency/extraction problem was, and how you fixed it. Specific beats grand.]
 
@@ -52,6 +76,6 @@ Limitations, plainly: simulated stories, a small bank, cases written by the same
 
 Import a real team's postmortems — that is the adoption path anyway, no production access needed — then pilot with one team and measure repeated incidents. Per-service mental models and real alert import come after that, in that order.
 
-We are PROJECT-K: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Coding agents helped us build, as the hackathon allowed; Band AI desktop use: [GENUINE USE ONLY]. Code: [GITHUB LINK]. Demo: [VIDEO LINK].
+We are PROJECT-K: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Coding agents helped us build, as the hackathon allowed; Band AI desktop use: [GENUINE USE ONLY — delete this clause if there is nothing genuine to report yet]. Code: [GITHUB LINK]. Demo: [VIDEO LINK].
 
 We don't remember incidents. We remember which fixes failed.
