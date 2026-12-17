@@ -10,7 +10,7 @@ quoted number:
 - "steps" is the length of each side's defined step list, not real MTTR.
 """
 from .agent import diagnose_with_memory, diagnose_without_memory
-from .seed_data import BENCHMARK_CASES, SEED_MEMORIES
+from .seed_data import BENCHMARK_CASES
 
 
 def _repeats_failed_fix(recommended, diagnosis):
@@ -73,7 +73,9 @@ def run_benchmark(provider, memories):
 
     novel = [r for r in rows if r["expected_arc"] is None]
     bank_size = len(memories)
-    extra = bank_size - len(SEED_MEMORIES)
+    seed_count = sum(1 for m in memories
+                     if str(m.get("source") or "").startswith("seed"))
+    extra = bank_size - seed_count
     bank_note = (f" Bank currently holds {extra} non-seed memor"
                  f"{'y' if extra == 1 else 'ies'} (e.g. outcomes recorded "
                  "live), which can change novel-case results; use a fresh "
@@ -87,7 +89,7 @@ def run_benchmark(provider, memories):
                 + " Cases were designed around the seed arcs, so treat this "
                   "as a sanity check, not production proof." + bank_note,
         "provider": provider.name, "is_hindsight": provider.is_hindsight,
-        "memories_in_bank": bank_size, "seed_memories": len(SEED_MEMORIES),
+        "memories_in_bank": bank_size, "seed_memories": seed_count,
         "simulated": True,
         "memory_on": summary("memory_on"),
         "memory_off": summary("memory_off"),

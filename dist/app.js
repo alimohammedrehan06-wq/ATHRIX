@@ -44,7 +44,11 @@ function toast(msg, kind) {
   close.onclick = () => t.remove();
   t.appendChild(text); t.appendChild(close);
   $("#toasts").appendChild(t);
-  setTimeout(() => t.remove(), kind === "error" ? 12000 : 6000);
+  setTimeout(() => {
+    const hadFocus = document.activeElement === close;
+    t.remove();
+    if (hadFocus) { const main = $("#main"); if (main) main.focus({ preventScroll: true }); }
+  }, kind === "error" ? 12000 : 6000);
 }
 
 /* One inline-SVG icon set (Role B): same 24px grid, stroke and caps for
@@ -124,6 +128,7 @@ function outcomeBadge(stateId, raw, label) {
 const sevBadge = (s) => `<span class="badge sev-${esc(["critical","high","medium","low"].includes(s) ? s : "unspecified")}">Severity: ${esc(titleCase(s))}</span>`;
 const statusBadge = (s) => `<span class="badge badge-${s === "resolved" ? "resolved" : "open"}">Status: ${esc(titleCase(s))}</span>`;
 const simBadge = (sim) => sim ? `<span class="badge badge-sim">Simulated</span>` : "";
+const isSeedMemory = (m) => String(m.source || "").startsWith("seed");
 const isSimulatedIncident = (i) => i.environment === "simulated" || (i.scenario_id && i.scenario_id !== "custom");
 const incidentLink = (i) => `#/incident/${encodeURIComponent(i.id)}`;
 
@@ -495,7 +500,7 @@ function volumeRows(incidents, from, to) {
   const rows = [];
   if (monthly) {
     let [y, m] = start.slice(0, 7).split("-").map(Number);
-    while (`${y}-${String(m).padStart(2, "0")}` <= end.slice(0, 7) && rows.length < 60) {
+    while (`${y}-${String(m).padStart(2, "0")}` <= end.slice(0, 7)) {
       const k = `${y}-${String(m).padStart(2, "0")}`;
       rows.push({ key: k, label: k, value: c.get(k) || 0 });
       if (++m > 12) { m = 1; y++; }
@@ -644,7 +649,8 @@ function shell(active, title, bodyHtml) {
   };
   $$(".side-nav a").forEach((a) => a.addEventListener("click", () => setNav(false)));
   wireHints();
-  $("#logoutBtn").onclick = () => {
+  $("#logoutBtn").onclick = async () => {
+    try { await PKApi.logout(); } catch (e) { /* local sign-out regardless */ }
     PKApi.clearToken(); state.boot = null; state.analysisCache.clear();
     state.retainEvidence.clear(); state.outcomeRequestIds = {};
     toast("Signed out."); location.hash = "#/login";
@@ -714,7 +720,7 @@ function overviewPage() {
   const b = boot(), inc = b.incidents, mem = b.memories;
   const open = inc.filter((i) => i.status === "open");
   const attention = open.filter((i) => ["critical", "high"].includes(i.severity));
-  const seed = mem.filter((m) => m.simulated), live = mem.filter((m) => !m.simulated);
+  const seed = mem.filter(isSeedMemory), live = mem.filter((m) => !isSeedMemory(m));
   const recent = [...inc].sort((a, z) => String(z.updated_at_text || "").localeCompare(String(a.updated_at_text || ""))).slice(0, 6);
   const act = b.memory_activity || { persistent_retains: [], session: [], note: "" };
   const sev = counts(inc, (i) =>
@@ -780,10 +786,15 @@ const req = ` <span class="req" aria-hidden="true">*</span><span class="hint"> (
 
 async function submitIncident(call, out, seq) {
   const r = await call();
-  if (seq !== state.routeSeq) return null; // stale: user navigated away
+  // Always apply the authoritative write to state, even if the user
+  // navigated away; only navigation/toast are skipped when stale.
   updateIncident(r.incident); pushTimeline(r.timeline_event);
-  state.analysisCache.set(String(r.incident.id),
+  if (r.analysis) state.analysisCache.set(String(r.incident.id),
     { analysis: r.analysis, diagnosis: r.diagnosis, compare: r.compare });
+  if (seq !== state.routeSeq) return r;
+  if (r.diagnosis_error) toast(
+    "Incident #" + r.incident.id + " saved, but memory diagnosis failed — " +
+    "open it and retry analysis.", "error");
   toast((r.duplicate ? "That submission already existed — opening incident #" : "Incident #") +
     r.incident.id + (r.duplicate ? "." : " created and analysed."));
   location.hash = "#/incident/" + encodeURIComponent(r.incident.id);
@@ -866,6 +877,7 @@ function newIncidentPage() {
       return;
     }
     setBusy(btn, true, "Creating, recalling, analysing…");
+    $$("[data-scenario]").forEach((b) => b.disabled = true);
     out.innerHTML = `<p class="loading" role="status">One consolidated call: creating the incident, recalling memory, structuring the analysis…</p>`;
     try {
       await submitIncident(() => PKApi.createIncident({
@@ -877,6 +889,10 @@ function newIncidentPage() {
       state.newRequestId = null; // next form gets a fresh id; retries above reused it
     } catch (e) { // form values stay exactly as typed
       markFieldErrors(form, e.fieldErrors); showError(out, e); setBusy(btn, false);
+      $$("[data-scenario]").forEach((b) => b.disabled = false);
+      // Editing after a failed submit is a new incident, not a retry:
+      form.addEventListener("input", () => { state.newRequestId = null; },
+        { once: true });
     }
   };
 
@@ -884,12 +900,14 @@ function newIncidentPage() {
     const id = btn.dataset.scenario, out = $("#scenarioOut");
     if (!state.scenarioRequestIds[id]) state.scenarioRequestIds[id] = newRequestId();
     $$("[data-scenario]").forEach((b) => b.disabled = true);
+    const createBtn = $("#createBtn"); if (createBtn) createBtn.disabled = true;
     out.innerHTML = `<p class="loading" role="status">Injecting simulated scenario and recalling memory…</p>`;
     try {
       await submitIncident(() => PKApi.inject(
         { scenario_id: id, client_request_id: state.scenarioRequestIds[id] }), out, seq);
       delete state.scenarioRequestIds[id];
-    } catch (e) { showError(out, e); $$("[data-scenario]").forEach((b) => b.disabled = false); }
+    } catch (e) { showError(out, e); $$("[data-scenario]").forEach((b) => b.disabled = false);
+      if (createBtn) createBtn.disabled = false; }
   });
 }
 
@@ -920,8 +938,8 @@ function mlPatternHtml(ml) {
       This incident looks unlike the training patterns, so the model declines to label it rather than guess.</div>`
     : `<dl class="facts">
         <dt>Predicted pattern</dt><dd><b>${esc(ml.label)}</b> <code>${esc(ml.pattern)}</code></dd>
-        <dt>Confidence</dt><dd>${esc(pct(ml.confidence))} (model posterior, synthetic training)</dd>
-        <dt>Temporary-fix risk</dt><dd>${esc(titleCase(risk.level || "unknown"))}${risk.probability != null ? ` · ${esc(pct(risk.probability))}` : ""}</dd>
+        <dt>Confidence</dt><dd>${esc(pct(ml.confidence))} (temperature-scaled model posterior on synthetic training — a ranking signal, not a calibrated probability)</dd>
+        <dt>Temporary-fix risk</dt><dd>${esc(titleCase(risk.level || "unknown"))}${risk.probability != null ? ` · ${esc(pct(risk.probability))}` : ""}${risk.uncertain ? " (tied — uncertain)" : ""} <span class="hint">(${esc(risk.basis_label || risk.basis || "")})</span></dd>
         <dt>Supporting signals</dt><dd>${esc((ml.supporting_signals || []).join(", ") || "none reported")}</dd>
       </dl>
       <div class="table-wrap"><table>
@@ -1131,6 +1149,8 @@ function incidentPage(id) {
           <span><b>I am the engineer confirming this outcome.</b> Who and when are recorded server-side from my signed-in account.</span></label></div>
         <div class="field wide"><label class="check"><input type="checkbox" name="human_approved">
           <span>Separate dangerous-fix approval: a human explicitly approved this fix if it involves a destructive action.</span></label></div>
+        ${inc.status === "resolved" ? `<div class="field wide"><label class="check"><input type="checkbox" name="reopen">
+          <span><b>This incident is resolved.</b> Recording another outcome reopens it — tick to confirm that is intended.</span></label></div>` : ""}
         <div class="wide"><button class="btn btn-primary" type="submit">Review &amp; confirm outcome</button></div>
       </form><div id="outcomeOut" aria-live="polite"></div>
       ${state.retainEvidence.get(String(id))
@@ -1260,6 +1280,7 @@ function incidentPage(id) {
       fix_attempted: v("fix_attempted"), outcome_state: v("outcome_state"),
       root_cause: v("root_cause"), evidence: v("evidence"), recurrence: v("recurrence"),
       engineer_confirmed: true, human_approved: f.has("human_approved"),
+      reopen: f.has("reopen"),
       action_id: v("action_id") ? (isNaN(Number(v("action_id"))) ? v("action_id") : Number(v("action_id"))) : null };
     $("#od-summary").textContent =
       `${outcomeLabel(pending.outcome_state)} — “${pending.fix_attempted}”` +
@@ -1275,11 +1296,11 @@ function incidentPage(id) {
     setBusy(e.currentTarget, true, "Recording and retaining…");
     try {
       const r = await PKApi.outcome(id, pending);
-      if (seq !== state.routeSeq) return;
       dialog.close(); pending = null;
       delete state.outcomeRequestIds[id]; // succeeded (or duplicate recognised): next form is fresh
       upsert("memories", r.memory); upsert("actions", r.action);
       updateIncident(r.incident); pushTimeline(r.timeline_event);
+      if (seq !== state.routeSeq) return; // state applied; skip render
       state.retainEvidence.set(String(id),
         { retain: r.retain || {}, memory: r.memory || {}, duplicate: !!r.duplicate });
       toast(r.duplicate
@@ -1486,8 +1507,8 @@ function historyPage() {
       <div id="historyResults"></div>
     </section>
     <section class="card"><h2>Retained memories (separate population)</h2>
-      <p class="hint">${esc(b.memories.length)} memories — ${esc(b.memories.filter((m) => m.simulated).length)} simulated seed stories,
-      ${esc(b.memories.filter((m) => !m.simulated).length)} live confirmed outcomes. They are not incidents and are not counted above.</p>
+      <p class="hint">${esc(b.memories.length)} memories — ${esc(b.memories.filter(isSeedMemory).length)} simulated seed stories,
+      ${esc(b.memories.filter((m) => !isSeedMemory(m)).length)} live confirmed outcomes. They are not incidents and are not counted above.</p>
       <p class="btn-row"><a class="btn" href="#/memory">Inspect them in the Memory Centre</a></p></section>`);
 
   const draw = () => {
@@ -1592,7 +1613,7 @@ function analyticsPage() {
       ${barChart("Outcome distribution — retained memories", withOther(states.filter((s) =>
         ["verified_successful","failed","inconclusive"].includes(s.id)).map((s) =>
         ({ key: s.id, label: s.label, value: memoryStates.get(s.id) || 0 })), b.memories.length), "memories",
-        `Population: ${b.memories.length} retained memories (${b.memories.filter((m) => m.simulated).length} simulated seed stories). Time range: all loaded memories — the incident date filter is not applied here. Raw "temporary" counts as Failed, never as success. Never blended with actions or incidents.`)}
+        `Population: ${b.memories.length} retained memories (${b.memories.filter(isSeedMemory).length} simulated seed stories). Time range: all loaded memories — the incident date filter is not applied here. Raw "temporary" counts as Failed, never as success. Never blended with actions or incidents.`)}
     </div>
     <section class="card"><h2>Recurring patterns</h2>
       <p>Patterns are shown only from an actual reflection request, with observed counts separated from interpretation.</p>
@@ -1600,8 +1621,9 @@ function analyticsPage() {
   $("#rangeForm").onsubmit = (ev) => {
     ev.preventDefault();
     const f = new FormData(ev.target);
-    an.from = f.get("from") || ""; an.to = f.get("to") || "";
-    if (an.from && an.to && an.from > an.to) { toast("Start date is after end date — range not applied.", "error"); return; }
+    const from = f.get("from") || "", to = f.get("to") || "";
+    if (from && to && from > to) { toast("Start date is after end date — range not applied.", "error"); return; }
+    an.from = from; an.to = to;
     render(true);
   };
   $("#rangeReset").onclick = () => { an.from = ""; an.to = ""; render(true); };
@@ -1634,7 +1656,14 @@ function toolsPage() {
       generated from templates distinct from the 78 seed stories and 26 benchmark cases, and measured on a
       separate held-out set. Advisory only; it is not Hindsight memory.</p>
       <button class="btn btn-primary" id="mlBtn">Show model and held-out metrics</button>
-      <div id="mlOut" aria-live="polite"></div></section>`);
+      <div id="mlOut" aria-live="polite"></div>
+      <form id="mlPredictForm" class="form" novalidate>
+        ${field("ml-text", "Try the pattern model on incident wording",
+          `<textarea id="ml-text" name="text" rows="2" maxlength="5000" placeholder="e.g. vendor endpoint returning 502s while our hosts are healthy"></textarea>`, "", true)}
+        ${field("ml-fix", "Proposed fix (optional, for temporary-fix risk)",
+          `<input id="ml-fix" name="proposed_fix" maxlength="2000" placeholder="e.g. restart it and monitor">`, "", true)}
+        <div class="wide"><button class="btn" type="submit">Predict pattern (advisory)</button></div>
+      </form><div id="mlPredictOut" aria-live="polite"></div></section>`);
 
   $$("[data-example]").forEach((btn) => btn.onclick = () => {
     const e = c.deploy_examples[Number(btn.dataset.example)];
@@ -1659,6 +1688,19 @@ function toolsPage() {
         ${(r.evidence || []).length ? `<h3>Evidence</h3>${r.evidence.map((m) => memoryCard(m)).join("")}` : ""}
         <p class="hint">Decision support only — PROJECT-K never deploys, blocks or rolls back anything.</p>`;
     } catch (e) { showError(out, e); } finally { setBusy(btn, false); }
+  };
+  $("#mlPredictForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target), out = $("#mlPredictOut");
+    const text = String(f.get("text") || "").trim();
+    if (!text) return showError(out, new Error("Enter incident wording first."));
+    out.innerHTML = `<p class="loading" role="status">Predicting…</p>`;
+    try {
+      const r = await PKApi.mlPredict({ text,
+        proposed_fix: String(f.get("proposed_fix") || "").trim() });
+      if (seq !== state.routeSeq) return;
+      out.innerHTML = mlPatternHtml({ ...r, model_version: r.model_version });
+    } catch (e) { showError(out, e); }
   };
   $("#mlBtn").onclick = async (ev) => {
     const out = $("#mlOut"), btn = ev.currentTarget;
@@ -1826,7 +1868,10 @@ function render(preservePlace) {
   const savedFocusId = active && active.id ? active.id : null;
   state.routeSeq++;
   const raw = location.hash.replace(/^#\/?/, "");
-  const [route, arg] = raw.split("/").map((x) => decodeURIComponent(x || ""));
+  let route = "", arg = "";
+  try {
+    [route, arg] = raw.split("/").map((x) => decodeURIComponent(x || ""));
+  } catch (e) { route = "__malformed__"; } // -> not-found page, never a crash
   if (!PKApi.hasToken()) {
     if (route !== "login" && route !== "signup") { location.hash = "#/login"; return; }
     return authPage(route);

@@ -11,9 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from recallops.pattern_ml import (MODEL_VERSION, generate_training_corpus,  # noqa: E402
-                                  leakage_report, train_model)
-from recallops.seed_data import BENCHMARK_CASES, SEED_MEMORIES  # noqa: E402
+from recallops.pattern_ml import (MODEL_VERSION,  # noqa: E402
+                                  generate_evaluation_corpus,
+                                  generate_training_corpus, leakage_report,
+                                  train_model)
+from recallops.seed_data import BENCHMARK_CASES, SCENARIOS, SEED_MEMORIES  # noqa: E402
 from recallops.stores import SQLiteStore  # noqa: E402
 
 
@@ -22,17 +24,27 @@ def main():
     model = train_model()
     metrics = dict(model.metadata.get("metrics") or {})
     train_texts = [e["text"] for e in generate_training_corpus()]
-    external = [f"{m.get('title', '')} {m.get('symptoms', '')}"
+    external = [f"{m.get('title', '')} {m.get('symptoms', '')} "
+                f"{m.get('root_cause', '')} {m.get('fix_attempted', '')}"
                 for m in SEED_MEMORIES]
     external += [f"{c.get('service', '')} {c.get('symptoms', '')}"
                  for c in BENCHMARK_CASES]
+    external += [f"{x.get('service', '')} {x.get('title', '')} "
+                 f"{x.get('symptoms', '')}" for x in SCENARIOS]
+    eval_texts = [e["text"] for e in generate_evaluation_corpus()["examples"]]
     metrics["external_leakage"] = leakage_report(
-        train_texts, [], external_texts=external)
+        train_texts, eval_texts, external_texts=external)
+    if not metrics["external_leakage"].get("passed"):
+        raise SystemExit("Leakage check failed; model not persisted.")
+    metrics["ood_rejection_rate"] = (metrics.get("ood") or {}).get(
+        "rejection_rate")
     metrics["evaluation_examples"] = (metrics.get("leakage") or {}).get("eval_size")
     metrics["max_train_eval_similarity"] = (
-        (metrics.get("leakage") or {}).get("train_eval") or {}).get("max_jaccard"))
+        ((metrics.get("leakage") or {}).get("train_eval") or {})
+        .get("max_jaccard"))
     metrics["max_train_seed_similarity"] = (
-        metrics["external_leakage"].get("train_external") or {}).get("max_jaccard")
+        (metrics["external_leakage"].get("train_external") or {})
+        .get("max_jaccard"))
     record = store.save_ml_model(
         model_key="pattern-ml", version=MODEL_VERSION,
         algorithm=model.metadata.get("algorithm", ""),

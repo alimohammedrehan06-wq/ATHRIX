@@ -90,7 +90,7 @@ Hash-routed SPA (`dist/api.js` central client, `dist/app.js`,
 incident detail, Memory Centre and memory item, history, analytics,
 tools (deploy risk/benchmark), settings, help, not-found. Backend
 endpoints and the Hindsight retain/recall/reflect mapping are in
-`API_CONTRACT.md` (19 routes). Visual layout NOT screenshot-verified (no
+`API_CONTRACT.md` (24 routes). Visual layout NOT screenshot-verified (no
 browser available).
 
 ```mermaid
@@ -118,4 +118,4 @@ or screenshot verification yet; see `../PDF_COMPLIANCE_AUDIT.md`.
 
 ## Formal edition
 
-Formal classic light UI (no neon/gradients), SQLite schema v2 with ML tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
+Formal classic light UI (no neon/gradients), SQLite schema v3 with ML tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.

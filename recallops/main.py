@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -30,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -46,17 +47,19 @@ from .agent import (check_dangerous, deploy_risk_check,  # noqa: E402
                     evidence_payload)
 from .benchmark import run_benchmark  # noqa: E402
 from .llm import llm_status, reason_about  # noqa: E402
-from .memory import MemoryUnavailable, get_provider  # noqa: E402
+from .memory import (MemoryUnavailable, get_provider,  # noqa: E402
+                     validate_memory_config)
 from .pattern_ml import (MODEL_VERSION as ML_MODEL_VERSION, PatternModel,
+                         generate_evaluation_corpus,
                          generate_training_corpus, leakage_report, train_model)
 from .outcomes import (CONFIRMED_STATES, OUTCOME_STATES, STATE_TO_RAW,  # noqa: E402
                        label_for, state_for_raw)
 from .safety import redact, redact_all  # noqa: E402
 from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
-from .stores import SQLiteStore, StoreError, now_iso  # noqa: E402
+from .stores import SQLiteStore, StoreError, now_iso, payload_hash  # noqa: E402
 
-VERSION = "1.2.0-project-k-formal"
+VERSION = "1.3.0-project-k-formal"
 TEAM = [{"name": "Dasari Sumith", "role": "Team Leader"},
         {"name": "Mohammad Rehan Ali", "role": "Team member"},
         {"name": "G. Sree Satvik Reddy", "role": "Team member"}]
@@ -74,6 +77,7 @@ store = SQLiteStore()
 
 _ML_MODEL = None
 _ML_RECORD = None
+_ML_LOCK = threading.Lock()
 
 
 def _ensure_ml_model():
@@ -82,9 +86,18 @@ def _ensure_ml_model():
     generated from pattern templates distinct from the 78 seed stories and
     26 benchmark cases; leakage against both is measured and stored."""
     global _ML_MODEL, _ML_RECORD
+    with _ML_LOCK:
+        return _ensure_ml_model_locked()
+
+
+def _ensure_ml_model_locked():
+    global _ML_MODEL, _ML_RECORD
     if _ML_MODEL is not None:
         return _ML_MODEL, _ML_RECORD
-    existing = store.latest_ml_model()
+    try:
+        existing = store.latest_ml_model()
+    except StoreError:
+        existing = None  # corrupt record: retrain, never serve it
     if existing and existing.get("version") == ML_MODEL_VERSION:
         try:
             _ML_MODEL = PatternModel.from_dict(existing["artifact"])
@@ -95,14 +108,26 @@ def _ensure_ml_model():
     model = train_model()
     metrics = dict(model.metadata.get("metrics") or {})
     train_texts = [e["text"] for e in generate_training_corpus()]
-    external = [f"{m.get('title','')} {m.get('symptoms','')}" for m in SEED_MEMORIES]
-    external += [f"{c.get('service','')} {c.get('symptoms','')}" for c in BENCHMARK_CASES]
-    leak = leakage_report(train_texts, [], external_texts=external)
+    eval_texts = [e["text"] for e in
+                  generate_evaluation_corpus()["examples"]]
+    external = [f"{m.get('title','')} {m.get('symptoms','')} "
+                f"{m.get('root_cause','')} {m.get('fix_attempted','')}"
+                for m in SEED_MEMORIES]
+    external += [f"{c.get('service','')} {c.get('symptoms','')}"
+                 for c in BENCHMARK_CASES]
+    external += [f"{x.get('service','')} {x.get('title','')} "
+                 f"{x.get('symptoms','')}" for x in SCENARIOS]
+    leak = leakage_report(train_texts, eval_texts, external_texts=external)
+    if not leak.get("passed"):
+        raise RuntimeError("Pattern-model leakage check failed; refusing "
+                           "to persist or serve the model.")
     metrics["external_leakage"] = leak
-    metrics["evaluation_examples"] = (metrics.get("leakage") or {}).get("eval_size")
-    metrics["max_train_eval_similarity"] = ((metrics.get("leakage") or {})
-                                            .get("train_eval") or {}).get("max_jaccard")
-    ext = leak.get("train_external") or leak.get("external") or {}
+    metrics["evaluation_examples"] = leak.get("eval_size")
+    metrics["ood_rejection_rate"] = (metrics.get("ood") or {}).get(
+        "rejection_rate")
+    metrics["max_train_eval_similarity"] = (
+        (leak.get("train_eval") or {}).get("max_jaccard"))
+    ext = leak.get("train_external") or {}
     metrics["max_train_seed_similarity"] = ext.get("max_jaccard")
     record = store.save_ml_model(
         model_key="pattern-ml", version=ML_MODEL_VERSION,
@@ -118,9 +143,25 @@ def _ensure_ml_model():
     return _ML_MODEL, _ML_RECORD
 
 
-def _ml_summary():
+def _ml_summary(train=False):
+    """train=False (health/config): read-only — never trains or writes
+    on an unauthenticated request; reports the persisted model or that
+    it trains on first authenticated use."""
     try:
-        model, record = _ensure_ml_model()
+        if train:
+            model, record = _ensure_ml_model()
+        elif _ML_RECORD is not None:
+            record = _ML_RECORD
+        else:
+            try:
+                record = store.latest_ml_model(include_artifact=False)
+            except StoreError:
+                record = None
+            if not record or record.get("version") != ML_MODEL_VERSION:
+                return {"available": False, "version": ML_MODEL_VERSION,
+                        "note": "Pattern model trains on first "
+                                "authenticated use; health/config do not "
+                                "train or write."}
         m = record.get("metrics") or {}
         return {"available": True, "version": ML_MODEL_VERSION,
                 "algorithm": record.get("algorithm"),
@@ -141,16 +182,24 @@ def _ml_summary():
 def _ml_for_incident(token, incident):
     try:
         model, record = _ensure_ml_model()
-        text = " ".join(str(incident.get(k) or "") for k in
-                        ("service", "title", "symptoms", "description",
-                         "recent_change"))
-        logs = " ".join(incident.get("logs") or [])
+        parts = [str(incident.get(k) or "") for k in
+                 ("service", "title", "recent_change")]
+        symptoms = str(incident.get("symptoms") or "")
+        description = str(incident.get("description") or "")
+        parts.append(symptoms)
+        if description and description != symptoms:
+            parts.append(description)
+        text = " ".join(parts)
+        logs = " ".join(list(dict.fromkeys(
+            incident.get("logs") or []))[:50])
         prediction = model.predict(f"{text} {logs}")
         try:
             store.record_ml_prediction(token, incident["id"],
                                        record.get("id"), prediction)
-        except Exception:
-            pass  # advisory signal still returned; persistence is audit
+        except Exception as e:  # advisory still returned; never silent
+            _request_logger.warning(
+                "ml prediction audit persistence failed: %s",
+                type(e).__name__)
         return {**prediction, "model_version": ML_MODEL_VERSION,
                 "advisory_only": True, "auto_execute": False,
                 "note": "Pattern model trained on synthetic templates, "
@@ -194,6 +243,14 @@ async def correlation_and_logging(request: Request, call_next):
         response = await call_next(request)
         status = response.status_code
         response.headers["X-Request-ID"] = rid
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+        if status == 401:
+            response.headers.setdefault("WWW-Authenticate", "Bearer")
         return response
     finally:
         _request_logger.info(json.dumps({
@@ -224,20 +281,41 @@ def _log_activity(org_id, kind, provider=None, result_count=None,
 
 
 class Body(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_except_password(cls, data):
+        # Strip surrounding whitespace from text fields, but never from
+        # passwords: the credential must be exactly what was typed.
+        if isinstance(data, dict):
+            return {k: (v.strip() if isinstance(v, str)
+                        and k != "password" else v)
+                    for k, v in data.items()}
+        return data
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class Signup(Body):
     name: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=3, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _email_shape(cls, v):
+        if not _EMAIL_RE.match(v):
+            raise ValueError("email must look like name@example.com")
+        return v.lower()
     password: str = Field(min_length=8, max_length=200)
     org_name: str = Field(min_length=1, max_length=160)
     seed_demo: bool = True  # 78 simulated stories, one bulk seed
 
 
 class Login(Body):
-    email: str = Field(max_length=254)
-    password: str = Field(max_length=200)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
 
 
 class Inject(Body):
@@ -273,10 +351,15 @@ class CustomIncident(Body):
         if v in (None, ""):
             return None
         try:
-            datetime.fromisoformat(v.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             raise ValueError("occurred_at must be an ISO-8601 date/time, "
                              "e.g. 2026-12-16T10:30:00Z") from None
+        from datetime import timedelta, timezone
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        if parsed > datetime.now(timezone.utc) + timedelta(days=1):
+            raise ValueError("occurred_at cannot be in the future")
         return v
 
     @model_validator(mode="after")
@@ -313,7 +396,15 @@ class Outcome(Body):
     evidence: str = Field(default="", max_length=5000)
     engineer_confirmed: bool = False
     human_approved: bool = False  # dangerous-fix approval (separate thing)
+    reopen: bool = False  # required to outcome a resolved incident
     action_id: int | str | None = None
+
+    @field_validator("action_id", mode="before")
+    @classmethod
+    def _action_id_not_bool(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("action_id must be an id, not a boolean")
+        return v
     # Idempotency: same org + incident + id returns the same memory with
     # duplicate:true instead of retaining a noisy second copy.
     client_request_id: str | None = Field(default=None, min_length=8, max_length=100)
@@ -364,6 +455,20 @@ async def memory_error(request: Request, exc: MemoryUnavailable):
         "request_id": _request_id(request)})
 
 
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+@app.exception_handler(StarletteHTTPException)
+async def starlette_http_error(request: Request,
+                               exc: StarletteHTTPException):
+    # Routing-level 404/405 get the same one error shape as the rest.
+    return JSONResponse(status_code=exc.status_code, content={
+        "detail": exc.detail if isinstance(exc.detail, str) else "Error",
+        "error_type": "http",
+        "retryable": exc.status_code in (429, 502, 503),
+        "request_id": _request_id(request)})
+
+
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={
@@ -404,7 +509,7 @@ def _token(authorization):
 
 
 def _memory_mode():
-    return os.getenv("MEMORY_MODE", "mock").lower()
+    return os.getenv("MEMORY_MODE", "mock").strip().lower()
 
 
 def _service_status():
@@ -412,9 +517,14 @@ def _service_status():
     checked (an unreadable database is an honest 503); no Hindsight or LLM
     call is made, so nothing remote is claimed verified."""
     store.ping()
-    mode = _memory_mode()
+    mode, mode_error = validate_memory_config()
+    database = store.schema_info()
+    db_ok = (database.get("integrity") == "ok"
+             and database.get("foreign_key_violations") == 0
+             and database.get("table_count") == 13)
     return {
-        "ok": True, "product": "PROJECT-K", "codename": "RecallOps",
+        "ok": bool(db_ok and not mode_error),
+        "product": "PROJECT-K", "codename": "RecallOps",
         "version": VERSION, "data_mode": store.mode, "memory_mode": mode,
         "backend": {"status": "up", "verified": True,
                     "note": "This response itself is the check."},
@@ -423,22 +533,39 @@ def _service_status():
                          "this request. Structured records survive a "
                          "backend restart; it is not a substitute for "
                          "Hindsight memory."},
-        "memory": {"mode": mode, "configured": True,
+        "memory": {"mode": mode,
+                   "configured": (not mode_error and (
+                       mode != "hindsight"
+                       or bool(os.getenv("HINDSIGHT_API_KEY"))
+                       or os.getenv("HINDSIGHT_BASE_URL", "")
+                       .startswith("http://localhost"))),
                    "is_hindsight_mode": mode == "hindsight",
-                   "verified": True if mode != "hindsight" else None,
-                   "note": ("Local mock TF-IDF — NOT Hindsight."
-                            if mode != "hindsight" else
-                            "Hindsight is configured but was NOT probed by "
-                            "this request; a successful recall/reflect/"
-                            "retain is the verification.")},
-        "database": store.schema_info(), "ml_pattern_model": _ml_summary(),
+                   "verified": (False if mode_error else
+                                True if mode != "hindsight" else None),
+                   "error": mode_error,
+                   "note": (mode_error or
+                            ("Local mock TF-IDF — NOT Hindsight."
+                             if mode != "hindsight" else
+                             "Hindsight is configured but was NOT probed by "
+                             "this request; a successful recall/reflect/"
+                             "retain is the verification. "
+                             + ("" if os.getenv("HINDSIGHT_API_KEY") else
+                                "No HINDSIGHT_API_KEY is set (local "
+                                "no-key server assumed).")))},
+        "database": database, "ml_pattern_model": _ml_summary(),
         "llm": llm_status()}
 
 
 @app.get("/api/health")
 def health():
-    """Local SQLite check only — safe to hit, never used for polling."""
-    return _service_status()
+    """Cheap liveness: DB schema ping + config validity only. No ML
+    training, no integrity scan, no writes — safe unauthenticated."""
+    store.ping()
+    mode, mode_error = validate_memory_config()
+    return {"ok": not mode_error, "product": "PROJECT-K",
+            "version": VERSION, "data_mode": store.mode,
+            "memory_mode": mode, "memory_config_error": mode_error,
+            "note": "Liveness only; /api/service-status has detail."}
 
 
 @app.get("/api/service-status")
@@ -453,7 +580,11 @@ def config():
     scenarios/services round-trips. Data needs no banner: it is real,
     persistent local SQLite. Mock MEMORY still does."""
     banners = []
-    if _memory_mode() != "hindsight":
+    _mode, _mode_error = validate_memory_config()
+    if _mode_error:
+        banners.append("MEMORY CONFIGURATION ERROR — " + _mode_error +
+                       " Memory operations will fail honestly until fixed.")
+    elif _memory_mode() != "hindsight":
         banners.append("MOCK MEMORY MODE — local TF-IDF recomputed from the stored "
                        "records (simulated stories stay labelled), NOT Hindsight. "
                        "Do not present it as Hindsight.")
@@ -461,7 +592,7 @@ def config():
             "title": "AI-Powered Self-Learning Incident Intelligence Agent",
             "team": TEAM, "version": VERSION, "data_mode": store.mode,
             "memory_mode": _memory_mode(),
-            "is_hindsight": _memory_mode() == "hindsight",
+            "is_hindsight": _memory_mode() == "hindsight" and not _mode_error,
             "service_status": _service_status(), "llm": llm_status(),
             "outcome_states": OUTCOME_STATES,
             "environments": ENVIRONMENTS, "severities": SEVERITIES,
@@ -490,9 +621,39 @@ def signup(body: Signup):
     return result
 
 
+_LOGIN_FAILURES = {}
+_LOGIN_LOCK = threading.Lock()
+
+
 @app.post("/api/auth/login")
-def login(body: Login):
-    return store.login(body.email, body.password)
+def login(body: Login, request: Request):
+    """Throttled: 10 failures per email+IP in 5 minutes -> 429."""
+    key = (body.email.strip().lower(),
+           request.client.host if request.client else "?")
+    now = time.time()
+    with _LOGIN_LOCK:
+        recent = [t for t in _LOGIN_FAILURES.get(key, [])
+                  if now - t < 300]
+        _LOGIN_FAILURES[key] = recent
+        if len(recent) >= 10:
+            raise HTTPException(
+                429, "Too many failed sign-in attempts. Wait a few "
+                     "minutes and try again.")
+    try:
+        result = store.login(body.email, body.password)
+    except StoreError:
+        with _LOGIN_LOCK:
+            _LOGIN_FAILURES.setdefault(key, []).append(now)
+        raise
+    with _LOGIN_LOCK:
+        _LOGIN_FAILURES.pop(key, None)
+    return result
+
+
+@app.post("/api/auth/logout")
+def logout(authorization: str = Header(default="")):
+    """Revoke the current session server-side."""
+    return store.logout(_token(authorization))
 
 
 def _bootstrap(token):
@@ -509,6 +670,7 @@ def bootstrap(authorization: str = Header(default="")):
     all reuse this one payload — no per-page data calls."""
     data = _bootstrap(_token(authorization))
     org_id = (data.get("organisation") or {}).get("id")
+    data["ml_pattern_model"] = _ml_summary(train=True)
     data["observations"] = _observations(data["memories"])
     data["memory_stats"] = {
         "total": len(data["memories"]),
@@ -710,10 +872,31 @@ def _create_and_diagnose(token, incident):
     timeline = {"kind": "incident",
                 "title": f"Incident created: {incident['title']}",
                 "detail": incident["service"], "event_at": now_iso()}
+    mode, mode_error = validate_memory_config()
+    if mode_error:
+        raise MemoryUnavailable(mode_error, operation="config")
+    incident = {**incident, "payload_hash": payload_hash({
+        k: incident.get(k) for k in
+        ("scenario_id", "service", "title", "symptoms", "description",
+         "environment", "severity", "occurred_at", "recent_change",
+         "logs")})}
     data = store.create_incident(token, incident, timeline)
     inc = data["incident"]
-    diagnosis, compare = _diagnose(inc, data["memories"],
-                                   data.get("organisation_id"))
+    try:
+        diagnosis, compare = _diagnose(inc, data["memories"],
+                                       data.get("organisation_id"))
+    except MemoryUnavailable as e:
+        # The incident IS saved; say so and hand it back instead of a
+        # bare 502 that strands the user / invites a duplicate.
+        return {"incident": inc, "duplicate": bool(data.get("duplicate")),
+                "timeline_event": data.get("timeline_event"),
+                "diagnosis": None, "analysis": None,
+                "diagnosis_error": {
+                    "detail": str(e), "error_type": "memory_unavailable",
+                    "retryable": e.retryable,
+                    "note": "Incident saved. Memory diagnosis failed; "
+                            "open the incident and retry analysis."},
+                "compare": {"ml_pattern_model": _ml_summary(train=True)}}
     analysis = _analysis(inc, diagnosis)
     analysis["ml_pattern"] = _ml_for_incident(token, inc)
     return {"incident": inc, "duplicate": bool(data.get("duplicate")),
@@ -724,11 +907,12 @@ def _create_and_diagnose(token, incident):
 
 @app.post("/api/incidents/inject")
 def inject(body: Inject, authorization: str = Header(default="")):
+    token = _token(authorization)  # auth before scenario lookup
     s = next((x for x in SCENARIOS if x["id"] == body.scenario_id), None)
     if not s:
         raise HTTPException(404, "Unknown scenario")
     now = now_iso()
-    return _create_and_diagnose(_token(authorization), {
+    return _create_and_diagnose(token, {
         "scenario_id": s["id"], "arc": s["arc"] or "", "service": s["service"],
         "title": s["title"], "symptoms": s["symptoms"],
         "description": s["symptoms"], "environment": "simulated",
@@ -867,8 +1051,11 @@ def outcome(incident_id: str, body: Outcome,
         raise HTTPException(
             422, "Verified successful requires evidence / a verification "
                  "note (what you checked, and the result).")
+    mode, mode_error = validate_memory_config()
+    if mode_error:
+        raise MemoryUnavailable(mode_error, operation="config")
     raw = body.outcome or STATE_TO_RAW[state]
-    key = f"INC-{uuid.uuid4().hex[:8].upper()}"
+    key = f"INC-{uuid.uuid4().hex[:16].upper()}"
     now = now_iso()
     data = store.record_outcome(_token(authorization), incident_id, {
         "memory_key": key, "fix_attempted": redact(body.fix_attempted),
@@ -876,6 +1063,11 @@ def outcome(incident_id: str, body: Outcome,
         "root_cause": redact(body.root_cause),
         "recurrence": redact(body.recurrence),
         "evidence": redact(body.evidence), "action_id": body.action_id,
+        "reopen": body.reopen,
+        "payload_hash": payload_hash({
+            "fix": body.fix_attempted, "state": state, "raw": raw,
+            "root_cause": body.root_cause, "evidence": body.evidence,
+            "action_id": str(body.action_id)}),
         "client_request_id": body.client_request_id,
         "dangerous": bool(dangers), "confirmed_at": now,
         "human_approved": body.human_approved, "occurred_at": now,
@@ -890,7 +1082,8 @@ def outcome(incident_id: str, body: Outcome,
         retain = provider.retain(memory)
     except MemoryUnavailable as e:
         raise MemoryUnavailable(
-            f"Outcome {key} was saved in the data store, but Hindsight retain "
+            f"Outcome {memory.get('id')} was saved in the data store, but "
+            "Hindsight retain "
             f"failed: {e} Re-run scripts/seed.py --hindsight once healthy "
             "(document_id makes it an upsert).",
             retryable=e.retryable, operation="retain") from e
@@ -922,6 +1115,7 @@ def memory_recall(body: Recall, authorization: str = Header(default="")):
             "label": ("Hindsight recall" if provider.is_hindsight else
                       "Mock recall (local TF-IDF) — NOT Hindsight"),
             "memories_in_bank": len(data["memories"]),
+            "unmapped_results": getattr(provider, "last_unmapped_count", 0),
             "thresholds": {"evidence_threshold": provider.evidence_threshold,
                            "min_top_score": provider.min_top_score,
                            "note": "Diagnosis relevance is an aggregate arc "
@@ -1019,6 +1213,7 @@ def benchmark(authorization: str = Header(default="")):
 class MlPredict(Body):
     text: str = Field(min_length=1, max_length=5000)
     proposed_fix: str = Field(default="", max_length=2000)
+    signals: dict | list | str | None = None
 
 
 @app.get("/api/ml/model")
@@ -1040,23 +1235,28 @@ def ml_model(authorization: str = Header(default="")):
 def ml_predict(body: MlPredict, authorization: str = Header(default="")):
     store.me(_token(authorization))
     model, record = _ensure_ml_model()
-    prediction = model.predict(redact(body.text),
+    prediction = model.predict(redact(body.text), signals=body.signals,
                                proposed_fix=redact(body.proposed_fix) or None)
     return {**prediction, "model_version": ML_MODEL_VERSION,
             "advisory_only": True, "auto_execute": False}
 
 
 @app.get("/api/incidents")
-def incidents_page(limit: int = 50, offset: int = 0, status: str = "",
+def incidents_page(limit: int = Query(default=50, ge=1, le=200),
+                   offset: int = Query(default=0, ge=0),
+                   status: Literal["open", "resolved"] | None = None,
                    authorization: str = Header(default="")):
-    """Paginated incident list (bootstrap remains the consolidated read)."""
+    """Paginated incident list, newest first (bootstrap remains the
+    consolidated read)."""
     return store.list_incidents_page(_token(authorization), limit, offset,
-                                     status or None)
+                                     status)
 
 
 @app.get("/api/memories")
-def memories_page(limit: int = 50, offset: int = 0,
+def memories_page(limit: int = Query(default=50, ge=1, le=200),
+                  offset: int = Query(default=0, ge=0),
                   authorization: str = Header(default="")):
+    """Paginated memories, oldest first."""
     return store.list_memories_page(_token(authorization), limit, offset)
 
 

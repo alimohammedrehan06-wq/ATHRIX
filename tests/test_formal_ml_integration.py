@@ -30,7 +30,7 @@ def test_formal_css_no_neon():
 def test_schema_version_tables_and_backup(tmp_path):
     store = SQLiteStore(tmp_path / "db.sqlite")
     info = store.schema_info()
-    assert info["schema_version"] == 2
+    assert info["schema_version"] == 3
     assert info["integrity"] == "ok"
     assert info["foreign_key_violations"] == 0
     for table in ("organisations", "users", "sessions", "incidents",

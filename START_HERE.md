@@ -3,16 +3,16 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v2,
+> glow or gradients. The database is complete local SQLite (schema v3,
 > 13 tables including ML model/evaluation/prediction records; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.95, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
 > replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, GitHub push, demo video and submission remain pending.
+> AI use, demo video and submission remain pending.
 
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith
@@ -37,7 +37,7 @@ labelled; configured ≠ verified. Outcomes: Suggested → Attempted →
 engineer-confirmed Verified successful/Failed/Inconclusive;
 suggested/attempted are never retained.
 
-**Verified locally:** 160 tests passed, 1 warning (fresh-unzip run), including SQLite restart persistence, tenant
+**Verified locally:** 180 tests passed, 1 warning (fresh-unzip run), including SQLite restart persistence, tenant
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
@@ -65,7 +65,7 @@ skip ahead: each step unblocks the next.
 
 ### Already done (in this repo)
 
-- [x] All pages, agent/backend, persistent local SQLite (pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories), 26-case caveated benchmark, local test suite (160 passed, 1 warning), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence/ templates (empty)
+- [x] All pages, agent/backend, persistent local SQLite (pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories), 26-case caveated benchmark, local test suite (180 passed, 1 warning), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence/ templates (empty)
 - [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py` (UNTESTED LIVE), bannered mock TF-IDF, optional Groq disabled by default
 - [x] Architecture, API contract, local-first run/hosting guide (`docs/deployment.md`), stack comparison (`docs/comparison.md`)
 - [x] All submission docs adapted to SQLite + Hindsight

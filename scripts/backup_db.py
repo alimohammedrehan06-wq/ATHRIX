@@ -11,18 +11,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from recallops.stores import SQLiteStore  # noqa: E402
+from recallops.stores import SQLiteStore, StoreError  # noqa: E402
 
 
 def main(argv):
-    if len(argv) > 1:
-        dest = argv[1]
+    args = [a for a in argv[1:] if a != "--force"]
+    if len(args) > 1 or any(a.startswith("-") for a in args):
+        print("Usage: python scripts/backup_db.py [destination.db] "
+              "[--force]", file=sys.stderr)
+        return 2
+    if args:
+        dest = args[0]
     else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
         dest = f"backups/project-k-{stamp}.db"
-    result = SQLiteStore().backup_to(dest)
-    print(f"Backup written: {result['backup_path']} ({result['bytes']} bytes)")
+    try:
+        result = SQLiteStore().backup_to(dest, force="--force" in argv)
+    except StoreError as e:
+        print(f"Backup failed: {e}", file=sys.stderr)
+        return 1
+    print(f"Backup written: {result['backup_path']} "
+          f"({result['bytes']} bytes, integrity {result['integrity']})")
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    raise SystemExit(main(sys.argv))

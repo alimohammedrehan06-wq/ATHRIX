@@ -65,12 +65,16 @@ class LLMConfig:
         self.invalid_mode = raw_mode if raw_mode not in ("disabled", "groq") else None
         self.mode = "groq" if raw_mode == "groq" else "disabled"
         self.api_key = (env.get("GROQ_API_KEY") or "").strip() or None
-        self.model = (env.get("GROQ_MODEL") or DEFAULT_MODEL).strip()
-        self.base_url = (env.get("GROQ_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+        self.model = (env.get("GROQ_MODEL") or "").strip() or DEFAULT_MODEL
+        self.base_url = ((env.get("GROQ_BASE_URL") or "").strip()
+                         or DEFAULT_BASE_URL).rstrip("/")
         try:
-            self.timeout = float(env.get("LLM_TIMEOUT_SECONDS") or 15)
+            timeout = float(env.get("LLM_TIMEOUT_SECONDS") or 15)
         except ValueError:
-            self.timeout = 15.0
+            timeout = 15.0
+        if timeout != timeout or timeout in (float("inf"), float("-inf")):
+            timeout = 15.0
+        self.timeout = max(1.0, min(60.0, timeout))
         try:
             self.max_retries = max(0, min(2, int(env.get("LLM_MAX_RETRIES") or 1)))
         except ValueError:
@@ -181,9 +185,9 @@ class LLMReasoner:
                                      method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.status, r.read().decode("utf-8", "replace")
+                return r.status, r.read(1_000_000).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            return e.code, e.read().decode("utf-8", "replace")
+            return e.code, e.read(1_000_000).decode("utf-8", "replace")
         # URLError / TimeoutError / OSError propagate to reason(), which
         # degrades honestly without echoing the raw error.
 

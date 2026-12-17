@@ -3,16 +3,16 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v2,
+> glow or gradients. The database is complete local SQLite (schema v3,
 > 13 tables including ML model/evaluation/prediction records; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
 > seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.95, top-3 1.00, OOD rejection 1.00, synthetic caveats
+> set (accuracy 0.985, top-3 1.00, OOD rejection 1.00, synthetic caveats
 > in `docs/ml-pattern-model.md`); it is advisory only and does not
 > replace Hindsight memory. Live Hindsight verification, genuine Band
-> AI use, GitHub push, demo video and submission remain pending.
+> AI use, demo video and submission remain pending.
 
 
 Team: **Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy**.
@@ -143,7 +143,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 160 passed, 1 warning (fresh-unzip run)
+.venv/bin/python -m pytest -q     # 180 passed, 1 warning (fresh-unzip run)
 node --check dist/app.js && node --check dist/api.js
 ```
 

@@ -87,11 +87,12 @@ Hindsight calls happen only in `MEMORY_MODE=hindsight`.
 
 | Route | Auth | Memory | Purpose |
 |---|---|---|---|
-| GET `/api/health` | – | – | status (same body as below) |
+| GET `/api/health` | – | – | cheap liveness only (no ML training, no integrity scan, no writes) |
 | GET `/api/service-status` | – | – | Settings page |
 | GET `/api/config` | – | – | constants, banners, team, states, limits |
 | POST `/api/auth/signup` | – | – | account+org, optional 78 seed |
-| POST `/api/auth/login` | – | – | token |
+| POST `/api/auth/login` | – | – | token (throttled: 10 failures/5 min → 429) |
+| POST `/api/auth/logout` | ✓ | – | revoke current session server-side |
 | GET `/api/bootstrap` | ✓ | – | everything, org-scoped |
 | POST `/api/incidents` | ✓ | recall+reflect | create + diagnosis + compare |
 | POST `/api/incidents/inject` | ✓ | recall+reflect | simulated scenario |
@@ -106,8 +107,12 @@ Hindsight calls happen only in `MEMORY_MODE=hindsight`.
 | POST `/api/deploys/risk-check` | ✓ | recall | proactive risk |
 | GET `/api/benchmark` | ✓ | 26× recall/reflect in Hindsight mode | simulated benchmark |
 | POST `/api/seed-demo` | ✓ | – | idempotent bulk seed |
+| GET `/api/ml/model` | ✓ | – | pattern-model metadata + synthetic metrics |
+| POST `/api/ml/predict` | ✓ | – | advisory pattern prediction |
+| GET `/api/incidents?limit&offset&status` | ✓ | – | paginated, newest first |
+| GET `/api/memories?limit&offset` | ✓ | – | paginated, oldest first |
 
-### GET /api/service-status (also /api/health, and inside /api/config)
+### GET /api/service-status (also inside /api/config; /api/health is cheap liveness only)
 
 Configured ≠ verified. This request really checks the local SQLite file
 (an unreadable database is an honest 503) but probes nothing remote, so
@@ -117,7 +122,7 @@ the verification.
 
 ```json
 {"ok": true, "product": "PROJECT-K", "codename": "RecallOps",
- "version": "1.1.0-project-k", "data_mode": "sqlite", "memory_mode": "mock",
+ "version": "1.3.0-project-k-formal", "data_mode": "sqlite", "memory_mode": "mock",
  "backend": {"status": "up", "verified": true, "note": "This response itself is the check."},
  "data": {"mode": "sqlite", "configured": true, "verified": true,
           "note": "Real persistent local SQLite database, checked by this request. Structured records survive a backend restart; it is not a substitute for Hindsight memory."},
@@ -379,15 +384,14 @@ live memories); scenario incidents are simulated.
 This section is authoritative where it extends the examples above. All
 shapes were checked against `recallops/main.py`, `recallops/llm.py`,
 `recallops/memory.py`, `recallops/stores.py` and the new tests. No new
-routes were added (still 19 backend routes).
+routes were added (still 24 backend routes).
 
 - **Correlation IDs:** every response carries `X-Request-ID` (an incoming
   safe value is echoed, otherwise one is generated); every error body
   carries `request_id`. The structured JSON log line contains
   method/path/status/latency/request_id only — never query strings,
   payloads, tokens or secrets.
-- **Service status / config:** `llm` appears in `/api/service-status`,
-  `/api/health` (same body) and `/api/config`:
+- **Service status / config:** `llm` appears in `/api/service-status` and `/api/config`:
   `{mode, provider, configured, verified, model, note}`. Nothing remote is
   probed by these requests, so a configured LLM is `verified: null`
   (configured is not verified); disabled/unconfigured is `verified: false`.
@@ -449,3 +453,19 @@ routes were added (still 19 backend routes).
 - `GET /api/incidents?limit=&offset=&status=` and `GET /api/memories?limit=&offset=` — paginated lists `{items,total,limit,offset,has_more}`.
 - Incident analysis includes `analysis.ml_pattern` (advisory only).
 - `/api/service-status` includes database schema/integrity and ML summary.
+
+## Audit fix pass 2026-12-17
+
+- Idempotency keys are payload-bound: same `client_request_id` with a
+  different payload is a 409, not a silent duplicate.
+- A resolved incident needs `reopen: true` for another outcome (409
+  otherwise). `action_id` booleans are rejected.
+- Incident create with a failing memory provider returns the saved
+  incident with `diagnosis: null` + `diagnosis_error`, not a bare 502.
+- Invalid `MEMORY_MODE` / numeric Hindsight env is a configuration
+  error reported by health/service-status/config and preflighted
+  before writes; it is never reported as verified mock.
+- Unknown routes/methods return the one error shape. Pagination
+  parameters are strict (422 out of range). Extra body fields are
+  rejected. Signup email shape is validated; passwords are never
+  whitespace-stripped.

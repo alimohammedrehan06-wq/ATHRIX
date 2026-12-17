@@ -35,6 +35,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
@@ -60,9 +61,9 @@ INCIDENT_DEFAULTS = {"description": "", "environment": "unspecified",
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = _REPO_ROOT / "project-k.db"
-PBKDF2_ITERATIONS = 200_000
+PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # one week
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS organisations (
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     severity TEXT NOT NULL DEFAULT 'unspecified',
     occurred_at TEXT,
     client_request_id TEXT,
+    payload_hash TEXT,
     recent_change TEXT NOT NULL DEFAULT '',
     logs_json TEXT NOT NULL DEFAULT '[]',  -- ordered free-text lines; see module docstring
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
@@ -131,6 +133,7 @@ CREATE TABLE IF NOT EXISTS incident_memories (
     confirmed_by_name TEXT, confirmed_by_email TEXT, confirmed_at TEXT,
     source_incident_id INTEGER REFERENCES incidents(id),
     client_request_id TEXT,
+    payload_hash TEXT,
     UNIQUE (organisation_id, memory_key)
 );
 CREATE INDEX IF NOT EXISTS idx_memories_org ON incident_memories(organisation_id);
@@ -201,7 +204,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 CREATE TABLE IF NOT EXISTS ml_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    model_key TEXT NOT NULL UNIQUE,
+    model_key TEXT NOT NULL,  -- one row per retrain; latest wins
     version TEXT NOT NULL,
     algorithm TEXT NOT NULL,
     trained_at TEXT NOT NULL,
@@ -241,6 +244,46 @@ CREATE TABLE IF NOT EXISTS ml_predictions (
 CREATE INDEX IF NOT EXISTS idx_ml_pred_org_incident
     ON ml_predictions(organisation_id, incident_id, id DESC);
 """
+
+
+# Columns added after the base schema; migration adds any that are
+# missing on an older database file (fresh files get them from _SCHEMA).
+_MIGRATION_COLUMNS = {
+    "incidents": {"payload_hash": "TEXT"},
+    "incident_memories": {
+        "payload_hash": "TEXT", "outcome_state": "TEXT",
+        "environment": "TEXT", "evidence": "TEXT",
+        "confirmed_by_name": "TEXT", "confirmed_by_email": "TEXT",
+        "confirmed_at": "TEXT", "source_incident_id": "INTEGER",
+        "client_request_id": "TEXT"},
+    "actions": {"attempted_by_name": "TEXT", "attempted_by_email": "TEXT",
+                "attempted_at": "TEXT", "confirmed_by_name": "TEXT",
+                "confirmed_by_email": "TEXT", "confirmed_at": "TEXT",
+                "evidence": "TEXT NOT NULL DEFAULT ''",
+                "memory_key": "TEXT", "updated_at_text": "TEXT"},
+    "incidents_extra": {},
+}
+_EXPECTED_TABLES = {
+    "organisations", "users", "sessions", "incidents",
+    "incident_memories", "notes", "actions", "timeline", "audit",
+    "schema_migrations", "ml_models", "ml_evaluations", "ml_predictions"}
+
+
+def _canonical_id(value):
+    """Strict id parsing: '01', '+1', ' 1 ', '1_0' are not ids."""
+    if isinstance(value, bool):
+        return -1
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value) \
+            and str(int(value)) == value:
+        return int(value)
+    return -1
+
+
+def payload_hash(payload):
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def now_iso():
@@ -285,6 +328,7 @@ def _memory_from_row(row):
 
 def normalise_incident(row):
     out = {**INCIDENT_DEFAULTS, **dict(row or {})}
+    out.pop("payload_hash", None)  # internal idempotency detail
     if "logs_json" in out:
         try:
             out["logs"] = json.loads(out.pop("logs_json") or "[]")
@@ -334,12 +378,41 @@ class SQLiteStore:
         self.session_ttl_seconds = session_ttl_seconds
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self._connect() as conn:
-                conn.executescript(_SCHEMA)
-                conn.execute(
-                    "INSERT OR IGNORE INTO schema_migrations "
-                    "(version, name, applied_at) VALUES (1, 'base-schema', ?), "
-                    "(2, 'ml-pattern-tables', ?)", (now_iso(), now_iso()))
+            with self._connect(write=True) as conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version > SCHEMA_VERSION:
+                    raise StoreError(
+                        f"Database schema version {version} is newer than "
+                        f"this build supports ({SCHEMA_VERSION}); refusing "
+                        "to downgrade it. Use the newer build or restore "
+                        "a backup.", status=503)
+                # Tables first (no indexes on possibly-missing columns),
+                # then add missing columns, then the full schema script
+                # creates indexes. All inside this write transaction.
+                schema_sql = "\n".join(
+                    line.split("--")[0] for line in _SCHEMA.splitlines())
+                for stmt in schema_sql.split(";"):
+                    if "CREATE TABLE" in stmt:
+                        conn.execute(stmt)
+                for table, columns in _MIGRATION_COLUMNS.items():
+                    if table not in _EXPECTED_TABLES:
+                        continue
+                    have = {r[1] for r in conn.execute(
+                        f"PRAGMA table_info({table})")}
+                    for col, decl in columns.items():
+                        if col not in have:
+                            conn.execute(
+                                f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                for stmt in schema_sql.split(";"):
+                    if "CREATE INDEX" in stmt or "CREATE UNIQUE INDEX" in stmt:
+                        conn.execute(stmt)
+                for v, name in ((1, "base-schema"), (2, "ml-pattern-tables"),
+                                (3, "idempotency-payload-hash")):
+                    if version < v:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO schema_migrations "
+                            "(version, name, applied_at) VALUES (?, ?, ?)",
+                            (v, name, now_iso()))
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         except StoreError:
             raise
@@ -380,8 +453,16 @@ class SQLiteStore:
         """Real local check for /api/health: the file opens and the schema
         is readable. Raises an honest 503 otherwise."""
         with self._connect() as conn:
-            conn.execute("SELECT count(*) FROM sqlite_master "
-                         "WHERE type = 'table'").fetchone()
+            tables = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        missing = _EXPECTED_TABLES - tables
+        if missing or version != SCHEMA_VERSION:
+            raise StoreError(
+                "Local SQLite schema is incomplete "
+                f"(missing tables: {sorted(missing) or 'none'}, "
+                f"schema_version={version}); restore a backup or point "
+                "PROJECT_K_DB_PATH at a new file.", status=503)
         return True
 
     # ---------------- auth ----------------
@@ -446,6 +527,17 @@ class SQLiteStore:
                 raise StoreError("Email or password is incorrect.", status=401)
             conn.execute("DELETE FROM sessions WHERE expires_at <= ?",
                          (now_iso(),))
+            if user["password_iterations"] < PBKDF2_ITERATIONS:
+                salt, digest = _hash_password(password)
+                conn.execute(
+                    "UPDATE users SET password_salt=?, password_hash=?, "
+                    "password_iterations=? WHERE id=?",
+                    (salt, digest, PBKDF2_ITERATIONS, user["id"]))
+            # Cap live sessions per user (oldest revoked first).
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id=? AND id NOT IN "
+                "(SELECT id FROM sessions WHERE user_id=? "
+                "ORDER BY id DESC LIMIT 9)", (user["id"], user["id"]))
             return {"token": self._new_session(conn, user["id"]),
                     "user": self._public_user(user),
                     "organisation": self._org(conn, user["organisation_id"])}
@@ -459,6 +551,13 @@ class SQLiteStore:
         if row is None:  # unknown or expired: same answer either way
             raise StoreError("Not signed in. Sign in again.", status=401)
         return dict(row)
+
+    def logout(self, token):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?",
+                         (_token_hash(token),))
+            return {"ok": True, "user_id": u["id"]}
 
     def me(self, token):
         with self._connect() as conn:
@@ -496,10 +595,7 @@ class SQLiteStore:
 
     @staticmethod
     def _incident(conn, org_id, incident_id):
-        try:
-            iid = int(incident_id)
-        except (TypeError, ValueError):
-            iid = -1
+        iid = _canonical_id(incident_id)
         row = conn.execute(
             "SELECT * FROM incidents WHERE id = ? AND organisation_id = ?",
             (iid, org_id)).fetchone()
@@ -544,6 +640,14 @@ class SQLiteStore:
                     "SELECT * FROM incidents WHERE organisation_id = ? "
                     "AND client_request_id = ?", (oid, crid)).fetchone()
                 if existing:
+                    if (existing["payload_hash"] and incident.get("payload_hash")
+                            and existing["payload_hash"]
+                            != incident["payload_hash"]):
+                        raise StoreError(
+                            "client_request_id was already used with a "
+                            "different incident payload; use a new "
+                            "client_request_id for a different incident.",
+                            status=409)
                     return {"incident": normalise_incident(existing),
                             "timeline_event": None, "organisation_id": oid,
                             "memories": memories, "duplicate": True}
@@ -552,9 +656,10 @@ class SQLiteStore:
                 "INSERT INTO incidents (organisation_id, created_by, "
                 "created_by_name, created_by_email, scenario_id, arc, service, "
                 "title, symptoms, description, environment, severity, "
-                "occurred_at, client_request_id, recent_change, logs_json, "
+                "occurred_at, client_request_id, payload_hash, "
+                "recent_change, logs_json, "
                 "status, created_at_text, updated_at_text) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (oid, u["id"], u["name"], u["email"],
                  incident.get("scenario_id"), incident.get("arc"),
                  incident["service"], incident["title"],
@@ -562,6 +667,7 @@ class SQLiteStore:
                  incident.get("environment", "unspecified"),
                  incident.get("severity", "unspecified"),
                  incident.get("occurred_at"), crid,
+                 incident.get("payload_hash"),
                  incident.get("recent_change", ""),
                  json.dumps(incident.get("logs") or []),
                  incident.get("status", "open"), now,
@@ -626,10 +732,7 @@ class SQLiteStore:
 
     @staticmethod
     def _action(conn, org_id, incident_id, action_id):
-        try:
-            aid = int(action_id)
-        except (TypeError, ValueError):
-            aid = -1
+        aid = _canonical_id(action_id)
         row = conn.execute(
             "SELECT * FROM actions WHERE id = ? AND incident_id = ? "
             "AND organisation_id = ?", (aid, incident_id, org_id)).fetchone()
@@ -669,10 +772,11 @@ class SQLiteStore:
 
     @staticmethod
     def _insert_memory(conn, org_id, memory_key, fields):
-        cols = ["organisation_id", "memory_key", *MEMORY_FIELDS]
+        cols = ["organisation_id", "memory_key", *MEMORY_FIELDS,
+                "payload_hash"]
         values = [org_id, memory_key] + [
             int(bool(fields.get(k))) if k == "simulated" else fields.get(k)
-            for k in MEMORY_FIELDS]
+            for k in MEMORY_FIELDS] + [fields.get("payload_hash")]
         conn.execute(
             f"INSERT INTO incident_memories ({', '.join(cols)}) "
             f"VALUES ({', '.join('?' * len(cols))})", values)
@@ -694,6 +798,13 @@ class SQLiteStore:
                     "AND source_incident_id = ? AND client_request_id = ?",
                     (oid, inc["id"], crid)).fetchone()
                 if existing:
+                    if (existing["payload_hash"] and o.get("payload_hash")
+                            and existing["payload_hash"] != o["payload_hash"]):
+                        raise StoreError(
+                            "client_request_id was already used with a "
+                            "different outcome payload; use a new "
+                            "client_request_id for a different outcome.",
+                            status=409)
                     action = conn.execute(
                         "SELECT * FROM actions WHERE memory_key = ? "
                         "AND organisation_id = ?",
@@ -703,6 +814,11 @@ class SQLiteStore:
                             "action": _normalise_action(action) if action else None,
                             "timeline_event": None, "organisation_id": oid,
                             "duplicate": True}
+            if inc.get("status") == "resolved" and not o.get("reopen"):
+                raise StoreError(
+                    "This incident is resolved. Recording another outcome "
+                    "reopens it; resend with reopen=true to confirm that "
+                    "is intended.", status=409)
             state = o.get("outcome_state") or state_for_raw(o["outcome"])
             action = None
             if o.get("action_id") is not None:
@@ -734,7 +850,8 @@ class SQLiteStore:
                 "occurred_at": o["occurred_at"],
                 "simulated": (inc.get("scenario_id") != "custom"
                               or inc.get("environment") == "simulated"),
-                "source": "live-outcome"})
+                "source": "live-outcome",
+                "payload_hash": o.get("payload_hash")})
             if action is None:  # direct confirmed form: engineer attests attempt+result
                 aid = conn.execute(
                     "INSERT INTO actions (organisation_id, incident_id, "
@@ -789,15 +906,25 @@ class SQLiteStore:
                     "journal_mode": conn.execute(
                         "PRAGMA journal_mode").fetchone()[0]}
 
-    def backup_to(self, destination):
+    def backup_to(self, destination, force=False):
         """Consistent online backup via SQLite backup API. Refuses to
-        overwrite the live file itself."""
+        overwrite the live file or an existing destination (unless
+        force), verifies the copy, and chmods it 0600 (it contains
+        password and session-token hashes)."""
+        if not self.path.exists():
+            raise StoreError("No live database file exists yet; nothing "
+                             "to back up.", status=400)
         dest = Path(destination).expanduser()
         if not dest.is_absolute():
             dest = _REPO_ROOT / dest
-        if dest.resolve() == self.path.resolve():
+        if dest.resolve() == self.path.resolve() or (
+                dest.exists() and os.path.samefile(dest, self.path)):
             raise StoreError("Backup destination must differ from the live "
                              "database file.", status=400)
+        if dest.exists() and not force:
+            raise StoreError("Backup destination already exists; choose a "
+                             "new name or pass force to overwrite it.",
+                             status=409)
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
             src = sqlite3.connect(self.path, timeout=5.0)
@@ -811,7 +938,21 @@ class SQLiteStore:
                 src.close()
         except (sqlite3.Error, OSError) as e:
             raise _db_error(e) from e
-        return {"backup_path": str(dest), "bytes": dest.stat().st_size}
+        try:
+            os.chmod(dest, 0o600)
+            check = sqlite3.connect(f"file:{dest}?mode=ro", uri=True)
+            try:
+                integrity = check.execute(
+                    "PRAGMA integrity_check").fetchone()[0]
+            finally:
+                check.close()
+        except (sqlite3.Error, OSError) as e:
+            raise _db_error(e) from e
+        if integrity != "ok":
+            raise StoreError("Backup copy failed its integrity check; "
+                             "do not rely on it.", status=503)
+        return {"backup_path": str(dest), "bytes": dest.stat().st_size,
+                "integrity": integrity}
 
     def save_ml_model(self, model_key, version, algorithm, artifact,
                       metrics, training_examples, vocabulary_size,
@@ -821,28 +962,26 @@ class SQLiteStore:
                 "INSERT INTO ml_models (model_key, version, algorithm, "
                 "trained_at, training_examples, vocabulary_size, "
                 "categories_json, metrics_json, artifact_json, data_note) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(model_key) DO UPDATE SET version=excluded.version, "
-                "algorithm=excluded.algorithm, trained_at=excluded.trained_at, "
-                "training_examples=excluded.training_examples, "
-                "vocabulary_size=excluded.vocabulary_size, "
-                "categories_json=excluded.categories_json, "
-                "metrics_json=excluded.metrics_json, "
-                "artifact_json=excluded.artifact_json, "
-                "data_note=excluded.data_note",
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (model_key, version, algorithm, now_iso(), training_examples,
                  vocabulary_size, json.dumps(categories), json.dumps(metrics),
                  json.dumps(artifact), data_note))
-            row = conn.execute("SELECT * FROM ml_models WHERE model_key=?",
-                               (model_key,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM ml_models WHERE id = last_insert_rowid()"
+            ).fetchone()
             return self._ml_model_row(row, include_artifact=False)
 
     @staticmethod
     def _ml_model_row(row, include_artifact=True):
         out = dict(row)
-        out["categories"] = json.loads(out.pop("categories_json") or "[]")
-        out["metrics"] = json.loads(out.pop("metrics_json") or "{}")
-        artifact = json.loads(out.pop("artifact_json") or "{}")
+        try:
+            out["categories"] = json.loads(out.pop("categories_json") or "[]")
+            out["metrics"] = json.loads(out.pop("metrics_json") or "{}")
+            artifact = json.loads(out.pop("artifact_json") or "{}")
+        except ValueError as e:
+            raise StoreError("Stored ML model record is corrupt; retrain "
+                             "with scripts/retrain_pattern_model.py.",
+                             status=503) from e
         if include_artifact:
             out["artifact"] = artifact
         return out
@@ -863,7 +1002,8 @@ class SQLiteStore:
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (model_id, now_iso(), metrics.get("evaluation_examples", 0),
                  metrics.get("accuracy"), metrics.get("top3_accuracy"),
-                 metrics.get("ood_rejection_rate"),
+                 metrics.get("ood_rejection_rate",
+                             (metrics.get("ood") or {}).get("rejection_rate")),
                  metrics.get("max_train_eval_similarity"),
                  metrics.get("max_train_seed_similarity"),
                  json.dumps(metrics))).lastrowid
@@ -881,18 +1021,25 @@ class SQLiteStore:
                 (u["organisation_id"], inc["id"], model_id,
                  prediction.get("pattern"), prediction.get("confidence"),
                  int(bool(prediction.get("ood"))),
-                 prediction.get("temporary_fix_risk"),
+                 (prediction.get("temporary_fix_risk") or {}).get("level")
+                 if isinstance(prediction.get("temporary_fix_risk"), dict)
+                 else prediction.get("temporary_fix_risk"),
                  json.dumps(prediction.get("top3") or []),
                  json.dumps(prediction.get("supporting_signals") or []),
                  now_iso())).lastrowid
             return {"id": pid, "incident_id": inc["id"]}
 
     def list_incidents_page(self, token, limit=50, offset=0, status=None):
-        limit = max(1, min(int(limit), 200)); offset = max(0, int(offset))
+        if not (1 <= int(limit) <= 200) or int(offset) < 0:
+            raise StoreError("limit must be 1-200 and offset >= 0.",
+                             status=422)
+        if status not in (None, "open", "resolved"):
+            raise StoreError("status must be open or resolved.", status=422)
+        limit = int(limit); offset = int(offset)
         with self._connect() as conn:
             u = self._user(conn, token); oid = u["organisation_id"]
             where = "organisation_id = ?"; args = [oid]
-            if status in ("open", "resolved"):
+            if status:
                 where += " AND status = ?"; args.append(status)
             total = conn.execute(
                 f"SELECT count(*) FROM incidents WHERE {where}", args).fetchone()[0]
@@ -904,7 +1051,10 @@ class SQLiteStore:
                     "has_more": offset + limit < total}
 
     def list_memories_page(self, token, limit=50, offset=0):
-        limit = max(1, min(int(limit), 200)); offset = max(0, int(offset))
+        if not (1 <= int(limit) <= 200) or int(offset) < 0:
+            raise StoreError("limit must be 1-200 and offset >= 0.",
+                             status=422)
+        limit = int(limit); offset = int(offset)
         with self._connect() as conn:
             u = self._user(conn, token); oid = u["organisation_id"]
             total = conn.execute(

@@ -82,6 +82,50 @@ HINDSIGHT_EVIDENCE_THRESHOLD = 0.45
 HINDSIGHT_MIN_TOP_SCORE = 0.50
 
 
+def _env_float(name, default, lo, hi):
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise MemoryUnavailable(
+            f"{name} must be a number (got a non-numeric value); fix the "
+            "server environment. No memory operation was attempted.",
+            operation="config") from None
+    if value != value or value in (float("inf"), float("-inf")):
+        raise MemoryUnavailable(f"{name} must be finite.",
+                                operation="config")
+    return max(lo, min(hi, value))
+
+
+def _env_int(name, default, lo, hi):
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise MemoryUnavailable(
+            f"{name} must be a whole number; fix the server environment. "
+            "No memory operation was attempted.", operation="config") from None
+    return max(lo, min(hi, value))
+
+
+def validate_memory_config():
+    """Config check without any network call. Returns (mode, error)."""
+    mode = os.getenv("MEMORY_MODE", "mock").strip().lower()
+    if mode not in ("mock", "hindsight"):
+        return mode, (f"MEMORY_MODE={mode!r} is invalid; it must be "
+                      "'mock' or 'hindsight'.")
+    try:
+        _env_float("HINDSIGHT_TIMEOUT_SECONDS", 15, 1, 120)
+        _env_int("HINDSIGHT_MAX_RETRIES", 2, 0, 5)
+    except MemoryUnavailable as e:
+        return mode, str(e)
+    return mode, None
+
+
 class MemoryUnavailable(RuntimeError):
     """Friendly, user-safe memory failure. Never contains secrets."""
 
@@ -282,7 +326,8 @@ class MockMemory:
 
 
 _TRANSIENT_HINTS = ("timeout", "timed out", "connection", "temporarily",
-                    "429", "500", "502", "503", "504", "rate limit", "overloaded")
+                    "rate limit", "overloaded")
+_TRANSIENT_STATUS_RE = re.compile(r"\b(429|500|502|503|504)\b")
 
 
 class HindsightMemory:
@@ -291,16 +336,26 @@ class HindsightMemory:
     evidence_threshold = HINDSIGHT_EVIDENCE_THRESHOLD
     min_top_score = HINDSIGHT_MIN_TOP_SCORE
 
-    def __init__(self, memories=None, org_id=None):
+    def __init__(self, memories=None, org_id=None, bank_id=None):
         self.memories={m['id']:m for m in (memories or [])}
-        # Per-tenant bank; env prefix only, never one shared customer bank.
+        # Per-tenant bank; never one shared customer bank. An explicit
+        # bank_id is only for the throwaway verify script.
         prefix=os.getenv('HINDSIGHT_BANK_PREFIX','recallops')
-        self.bank_id=f"{prefix}-{org_id}" if org_id is not None else prefix
+        if bank_id:
+            self.bank_id = bank_id
+        elif org_id is not None:
+            self.bank_id = f"{prefix}-{org_id}"
+        else:
+            raise MemoryUnavailable(
+                "Hindsight requires an organisation id so memories stay "
+                "in a per-tenant bank; refusing a shared bank.",
+                operation="config")
         self.base_url = os.getenv("HINDSIGHT_BASE_URL", "http://localhost:8888")
         self.api_key = os.getenv("HINDSIGHT_API_KEY") or None
-        self.timeout = float(os.getenv("HINDSIGHT_TIMEOUT_SECONDS", "15"))
-        self.max_retries = int(os.getenv("HINDSIGHT_MAX_RETRIES", "2"))
+        self.timeout = _env_float("HINDSIGHT_TIMEOUT_SECONDS", 15, 1, 120)
+        self.max_retries = _env_int("HINDSIGHT_MAX_RETRIES", 2, 0, 5)
         self._client = None
+        self.last_unmapped_count = 0
 
     def info(self):
         # Deliberately no api_key / base_url credentials here.
@@ -350,16 +405,20 @@ class HindsightMemory:
                 raise
             except Exception as e:  # noqa: BLE001 - surface friendly, never fake
                 lowered = str(e).lower()
-                if any(h in lowered for h in ("401", "403", "unauthorized",
-                                               "unauthenticated", "forbidden",
-                                               "invalid api key",
-                                               "invalid credentials")):
+                status = getattr(e, "status_code", None) or getattr(
+                    e, "status", None)
+                if status in (401, 403) or re.search(
+                        r"\b(401|403)\b|unauthorized|unauthenticated|"
+                        r"forbidden|invalid api key|invalid credentials",
+                        lowered):
                     raise MemoryUnavailable(
                         f"Hindsight {operation} failed: invalid credentials. "
                         "Check the server-side HINDSIGHT_API_KEY and bank "
                         "permissions; no fake memory was substituted.",
                         retryable=False, operation=operation) from e
-                transient = any(h in lowered for h in _TRANSIENT_HINTS)
+                transient = (status in (429, 500, 502, 503, 504)
+                             or bool(_TRANSIENT_STATUS_RE.search(lowered))
+                             or any(h in lowered for h in _TRANSIENT_HINTS))
                 last = MemoryUnavailable(
                     f"Hindsight {operation} failed: {self._safe(e)}",
                     retryable=transient, operation=operation)
@@ -429,9 +488,13 @@ class HindsightMemory:
         response = self._call("recall", _once)
         q_toks = set(tokens(query))
         hits, seen = [], set()
+        self.last_unmapped_count = 0
         for rank, r in enumerate(getattr(response, "results", []) or [], start=1):
             record = self._map_record(r)
-            if record is None or record["id"] in seen:
+            if record is None:
+                self.last_unmapped_count += 1
+                continue
+            if record["id"] in seen:
                 continue
             seen.add(record["id"])
             rank_score = 1.0 / (1.0 + 0.35 * (rank - 1))
@@ -536,8 +599,8 @@ class HindsightMemory:
 
 
 def get_provider(memories=None, org_id=None):
-    mode = os.getenv("MEMORY_MODE", "mock").lower()
-    if mode not in ("mock", "hindsight"):
-        raise RuntimeError("MEMORY_MODE must be mock or hindsight")
+    mode, error = validate_memory_config()
+    if error:
+        raise MemoryUnavailable(error, operation="config")
     return (HindsightMemory(memories, org_id) if mode == "hindsight"
             else MockMemory(memories, org_id))

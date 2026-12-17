@@ -105,6 +105,7 @@
     config: () => get("/api/config"),
     serviceStatus: () => get("/api/service-status"),
     login: (b) => post("/api/auth/login", b),
+    logout: () => post("/api/auth/logout"),
     signup: (b) => post("/api/auth/signup", b),
     bootstrap: () => get("/api/bootstrap"),
     createIncident: (b) => post("/api/incidents", b),
@@ -122,7 +123,7 @@
     seedDemo: () => post("/api/seed-demo"),
     mlModel: () => get("/api/ml/model"),
     mlPredict: (b) => post("/api/ml/predict", b),
-    incidentsPage: (limit, offset) => get("/api/incidents?limit=" + limit + "&offset=" + offset),
-    memoriesPage: (limit, offset) => get("/api/memories?limit=" + limit + "&offset=" + offset),
+    // Paginated /api/incidents and /api/memories are API-only (documented
+    // in docs/API_CONTRACT.md); the UI uses the consolidated bootstrap.
   };
 })();

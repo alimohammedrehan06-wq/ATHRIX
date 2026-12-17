@@ -29,17 +29,26 @@ engineer always decides.
 
 | Measure | Result |
 |---|---|
-| Accuracy | 0.95 (380/400) |
+| Accuracy | 0.985 (394/400) |
 | Top-3 accuracy | 1.00 |
 | OOD rejection | 1.00 (60/60 novel examples rejected) |
-| Max train/eval similarity | 0.2941 (threshold 0.5, no exact matches) |
+| Max train/eval similarity | 0.2927 (threshold 0.5, no exact matches) |
+| Weakest category | dependency_outage recall 0.85 (34/40; 6 confused with network/DNS/TLS); bad_deploy_config recall 1.00 |
+| Temporary-fix risk accuracy | 0.8725 (synthetic labels) |
 | Max train/(seed+benchmark) similarity | measured at train time, stored in DB, asserted ≤ 0.5 in tests |
 
 Caveat: these numbers describe a synthetic held-out set from separate
 templates. They are **not** a measure of real-world incident accuracy;
-real incident text is messier and categories overlap. Main confusion:
-dependency outage vs network/DNS/TLS, and some bad-deploy examples
-rejected as OOD.
+real incident text is messier and categories overlap. The training and
+evaluation templates and the synonym/signal lexicon were co-designed in
+one file, so this is not a blind held-out estimate. Confidence is a
+temperature-scaled posterior (fixed temperature, not fitted on real
+data) — a ranking signal, not a calibrated probability. Main remaining
+confusion: dependency outage vs network/DNS/TLS. Bigrams carry quarter
+weight (they double-count their unigrams) and the OOD gate combines
+unique-token novelty with posterior strength, after a deep audit found
+generic metric-unit bigrams swamping mechanism words and the old OOD
+gate rejecting correctly-classified bad-deploy examples.
 
 ## Persistence and retraining
 

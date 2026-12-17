@@ -42,12 +42,20 @@ import random
 import re
 from collections import Counter, defaultdict
 
-MODEL_VERSION = "pattern-ml-1.0.0"
+MODEL_VERSION = "pattern-ml-1.1.0"
 DEFAULT_SEED = 20261217
 ALPHA = 1.0  # Laplace smoothing
 TEMPERATURE = 6.0  # fixed posterior softening; see module caveats
 UNKNOWN_RATIO_THRESHOLD = 0.60
 MIN_POSTERIOR_THRESHOLD = 0.30
+# Bigrams double-count the same phrase as their unigrams, so they carry
+# quarter weight; generic metric-unit bigrams otherwise swamp mechanism
+# words (root cause of the old dependency_outage confusion).
+BIGRAM_WEIGHT = 0.25
+MAX_FEATURE_COUNT = 3  # repetition must not manufacture certainty
+# A majority posterior overrides vocabulary novelty in the OOD gate:
+# novel wording of a known mechanism is not out-of-distribution.
+OOD_CONFIDENCE_OVERRIDE = 0.50
 LEAKAGE_THRESHOLD = 0.50
 
 CATEGORIES = {
@@ -71,8 +79,8 @@ RISK_LEVELS = ("low", "medium", "high")
 _STOPWORDS = frozenset(
     "a an the and or of to in on for with as at by from is are was were be "
     "been it its this that these those while after before during into over "
-    "under again still just so than then when who whom what which not our "
-    "their we they them us you he she his her plus".split()
+    "under again still just so than then when who whom what which our "
+    "their we they them us you he she his her plus note notes".split()
 )
 
 # Service-type synonyms normalised to one signal feature each, so e.g.
@@ -98,6 +106,7 @@ _ERROR_PATTERNS = [
     (r"\b429\b|too many requests", "http_429"),
     (r"\b401\b|\b403\b|unauthori[sz]ed|invalid_token", "http_auth_error"),
     (r"\b502\b|bad gateway", "http_502"),
+    (r"\b504\b|gateway time-?out", "http_504"),
     (r"\b503\b|service unavailable", "http_503"),
     (r"\b500\b|internal server error", "http_500"),
     (r"enospc|no space left|errno 28", "enospc"),
@@ -166,6 +175,8 @@ def tokenize(text):
         if tok in _STOPWORDS:
             continue
         tok = _stem(tok)
+        if tok in _STOPWORDS:  # e.g. notes -> not must not fake negation
+            continue
         tokens.append(_SYNONYMS.get(tok, tok))
     return tokens
 
@@ -211,10 +222,10 @@ def extract_features(text, signals=None):
     for tok in tokens:
         feats[f"w:{tok}"] += 1
     for first, second in zip(tokens, tokens[1:]):
-        feats[f"b:{first}_{second}"] += 1
+        feats[f"b:{first}_{second}"] += BIGRAM_WEIGHT
     feats.update(_signal_features(text))
     feats.update(_external_signal_features(signals))
-    return feats
+    return Counter({k: min(v, MAX_FEATURE_COUNT) for k, v in feats.items()})
 
 
 def normalized_token_set(text):
@@ -390,6 +401,10 @@ _CATEGORY_SPECS = [
             "external provider status degraded and responses stopped arriving",
             "downstream vendor API timing out across all regions",
             "integration partner rejecting requests with 502 responses",
+            "supplier confirms an incident on their side; our hosts and network are healthy",
+            "nothing changed locally, yet the outside provider stopped answering",
+            "partner status incident declared while internal checks all pass",
+            "requests fail only when they leave us for the third-party platform",
         ],
         "eval_symptoms": [
             "the outside supplier endpoint is down and requests fail upstream",
@@ -398,7 +413,9 @@ _CATEGORY_SPECS = [
             "partner gateway keeps returning bad gateway responses",
         ],
         "train_metrics": ["upstream error share at {n} percent",
-                          "vendor response time beyond {n} seconds"],
+                          "vendor response time beyond {n} seconds",
+                          "upstream failures arriving at {n} a minute",
+                          "provider errors counted {n} each minute"],
         "eval_metrics": ["failed supplier calls numbered {n} per minute",
                          "provider success rate down to {n} percent"],
         "train_errors": ["HTTP 502 Bad Gateway from upstream",
@@ -416,6 +433,10 @@ _CATEGORY_SPECS = [
             "settings change shipped today flipped behaviour for all tenants",
             "new version rejects valid payloads since the rollout",
             "feature toggle misconfigured during this morning release",
+            "only the newly released build is affected; the previous version was fine",
+            "fault appeared with the configuration push and tracks the change window",
+            "reverting the shipped settings restores normal behaviour",
+            "regression arrived with the version bump, not with traffic",
         ],
         "eval_symptoms": [
             "trouble started right after the latest build reached production",
@@ -424,7 +445,9 @@ _CATEGORY_SPECS = [
             "the newly shipped version mishandles requests the old one accepted",
         ],
         "train_metrics": ["error rate jumped to {n} percent post-release",
-                          "failures began {n} minutes after rollout"],
+                          "failures began {n} minutes after rollout",
+                          "new-build rejections arriving at {n} a minute",
+                          "error onset {n} seconds after the change landed"],
         "eval_metrics": ["defect rate reached {n} percent on the new build",
                          "onset aligned with deployment marker {n}"],
         "train_errors": ["config validation failed: unknown key",
@@ -543,6 +566,8 @@ _CATEGORY_SPECS = [
             "certificate name mismatch breaks encrypted connections",
             "resolver timeouts prevent reaching internal endpoints",
             "intermittent packet loss between availability zones",
+            "vendor hostname no longer resolves after their DNS record changed",
+            "partner endpoint reachable by address but its certificate name is wrong",
         ],
         "eval_symptoms": [
             "name resolution errors stop calls before they leave the host",
@@ -814,7 +839,25 @@ class _MultinomialNB:
 
     @classmethod
     def from_dict(cls, data):
-        model = cls(alpha=data["alpha"])
+        if not isinstance(data, dict):
+            raise ValueError("model artifact must be an object")
+        alpha = data.get("alpha")
+        if not isinstance(alpha, (int, float)) or isinstance(alpha, bool) \
+                or not (0 < alpha <= 10):
+            raise ValueError("model artifact alpha out of range")
+        for key in ("class_doc_counts", "class_feature_totals",
+                    "feature_counts", "vocab"):
+            if key not in data:
+                raise ValueError(f"model artifact missing {key}")
+        if not data["class_doc_counts"] or not data["vocab"]:
+            raise ValueError("model artifact is empty")
+        for counts in [data["class_doc_counts"],
+                       data["class_feature_totals"],
+                       *data["feature_counts"].values()]:
+            if any(not isinstance(v, (int, float)) or v < 0
+                   for v in counts.values()):
+                raise ValueError("model artifact has invalid counts")
+        model = cls(alpha=alpha)
         model.class_doc_counts = Counter(data["class_doc_counts"])
         model.class_feature_totals = Counter(data["class_feature_totals"])
         model.feature_counts = defaultdict(
@@ -851,6 +894,7 @@ class PatternModel:
         self.metadata = metadata
         self._category_risk_priors = category_risk_priors
         self._overall_risk_prior = overall_risk_prior
+        self._known_unigrams = None
 
     # -- prediction ---------------------------------------------------------
     def predict(self, text, signals=None, proposed_fix=None):
@@ -861,19 +905,27 @@ class PatternModel:
         posterior of the top candidate), ``top3``, ``supporting_signals``,
         ``ood``, ``temporary_fix_risk`` and an ``advisory`` string.
         """
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
         tokens = tokenize(text)
         feats = extract_features(text, signals)
-        known_unigrams = {f[2:] for f in self._nb.vocab if f.startswith("w:")}
+        if self._known_unigrams is None:
+            self._known_unigrams = {f[2:] for f in self._nb.vocab
+                                    if f.startswith("w:")}
+        unique = set(tokens)
         unknown_ratio = (
-            sum(1 for t in tokens
-                if t not in known_unigrams
-                and t not in _KNOWN_NUMERIC_CODES) / len(tokens)
-            if tokens else 1.0)
+            len([t for t in unique
+                 if t not in self._known_unigrams
+                 and t not in _KNOWN_NUMERIC_CODES]) / len(unique)
+            if unique else 1.0)
         posterior = _softmax(self._nb.log_scores(feats), self.temperature)
         ranked = sorted(posterior.items(), key=lambda kv: -kv[1])
         top_label, top_prob = ranked[0]
-        ood = (not tokens or unknown_ratio > UNKNOWN_RATIO_THRESHOLD
-               or top_prob < MIN_POSTERIOR_THRESHOLD)
+        # Combined gate: vocabulary novelty alone does not reject a
+        # majority-posterior mechanism match; weak posterior always does.
+        ood = (not tokens or top_prob < MIN_POSTERIOR_THRESHOLD
+               or (unknown_ratio > UNKNOWN_RATIO_THRESHOLD
+                   and top_prob < OOD_CONFIDENCE_OVERRIDE))
         runner_up = ranked[1][0] if len(ranked) > 1 else top_label
         contributions = []
         for feat, count in feats.items():
@@ -883,17 +935,18 @@ class PatternModel:
                      - self._nb.feature_log_prob(runner_up, feat))
             if delta > 0:
                 contributions.append((count * delta, feat))
-        supporting = list(dict.fromkeys(
+        generic = {"error", "every", "all", "num", "percent", "per minute"}
+        supporting = [x for x in dict.fromkeys(
             _humanise_feature(f) for _, f in
-            sorted(contributions, reverse=True)))[:5]
+            sorted(contributions, reverse=True)) if x not in generic][:5]
         pattern = None if ood else top_label
         return {
             "pattern": pattern,
             "label": ("Unknown (out of distribution)" if ood
                       else CATEGORIES[top_label]),
-            "confidence": round(top_prob, 4),
+            "confidence": round(min(top_prob, 0.99), 4),
             "top3": [{"pattern": label, "label": CATEGORIES[label],
-                      "confidence": round(prob, 4)}
+                      "confidence": round(min(prob, 0.99), 4)}
                      for label, prob in ranked[:3]],
             "supporting_signals": supporting,
             "ood": ood,
@@ -911,17 +964,24 @@ class PatternModel:
         if proposed_fix:
             feats = extract_features(proposed_fix)
             feats[f"pattern={pattern or 'unknown'}"] += 1
-            posterior = _softmax(self._risk_nb.log_scores(feats))
+            posterior = _softmax(self._risk_nb.log_scores(feats),
+                                 temperature=3.0)
             basis = "proposed_fix_model"
         else:
             posterior = dict(self._category_risk_priors.get(
                 pattern, self._overall_risk_prior))
             basis = "category_prior"
-        distribution = {level: round(posterior.get(level, 0.0), 4)
+        distribution = {level: round(min(posterior.get(level, 0.0), 0.99), 4)
                         for level in RISK_LEVELS}
         level = max(distribution, key=distribution.get)
+        tied = [k for k, v in distribution.items()
+                if v == distribution[level]]
         return {"level": level, "probability": distribution[level],
-                "distribution": distribution, "basis": basis}
+                "distribution": distribution, "basis": basis,
+                "uncertain": len(tied) > 1,
+                "basis_label": ("category prior only — no proposed fix was "
+                                "assessed" if basis == "category_prior"
+                                else "proposed-fix model")}
 
     # -- serialisation --------------------------------------------------------
     def to_dict(self):
@@ -938,11 +998,18 @@ class PatternModel:
 
     @classmethod
     def from_dict(cls, data):
-        if data.get("version") != MODEL_VERSION:
-            raise ValueError(
-                f"unsupported pattern model version: {data.get('version')!r}")
+        if not isinstance(data, dict) or data.get("version") != MODEL_VERSION:
+            raise ValueError("unsupported pattern model version")
+        temp = data.get("temperature")
+        if not isinstance(temp, (int, float)) or isinstance(temp, bool) \
+                or not (0.1 <= temp <= 100):
+            raise ValueError("model artifact temperature out of range")
+        nb = _MultinomialNB.from_dict(data["nb"])
+        unknown = set(nb.labels) - set(CATEGORIES)
+        if unknown:
+            raise ValueError(f"model artifact has unknown labels {unknown}")
         return cls(
-            nb=_MultinomialNB.from_dict(data["nb"]),
+            nb=nb,
             risk_nb=_MultinomialNB.from_dict(data["risk_nb"]),
             temperature=data["temperature"],
             metadata=data["metadata"],
@@ -1010,10 +1077,11 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
     train/eval leakage. Numbers describe this synthetic set only."""
     if model is None:
         model = train_model(seed=seed)
+    seed = (model.metadata or {}).get("seed", seed)
     held_out = generate_evaluation_corpus(
         seed=seed, per_category=per_category, ood_count=ood_count)
     examples, ood_texts = held_out["examples"], held_out["ood_texts"]
-    correct = top3_correct = risk_correct = 0
+    correct = top3_correct = top3_accepted = accepted = risk_correct = 0
     predicted_counts, support, true_positives = Counter(), Counter(), Counter()
     confusions = Counter()
     for ex in examples:
@@ -1030,6 +1098,10 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
             predicted_counts[result["pattern"]] += 1
         if ex["label"] in [c["pattern"] for c in result["top3"]]:
             top3_correct += 1
+            if result["pattern"] is not None:
+                top3_accepted += 1
+        if result["pattern"] is not None:
+            accepted += 1
         if result["temporary_fix_risk"]["level"] == ex["temporary_fix_risk"]:
             risk_correct += 1
     per_category_metrics = {}
@@ -1049,6 +1121,10 @@ def evaluate(model=None, seed=DEFAULT_SEED, per_category=40, ood_count=60):
     return {
         "accuracy": round(correct / total, 4) if total else 0.0,
         "top3_accuracy": round(top3_correct / total, 4) if total else 0.0,
+        "top3_accuracy_accepted": (round(top3_accepted / accepted, 4)
+                                   if accepted else 0.0),
+        "accepted": accepted,
+        "rejected": total - accepted,
         "correct": correct,
         "total": total,
         "per_category": per_category_metrics,

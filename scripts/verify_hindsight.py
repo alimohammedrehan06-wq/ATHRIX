@@ -74,8 +74,7 @@ SYNTHETIC = [
 
 
 def _provider(bank_id, env):
-    provider = HindsightMemory(SYNTHETIC, org_id=None)
-    provider.bank_id = bank_id  # throwaway test bank, never an org bank
+    provider = HindsightMemory(SYNTHETIC, bank_id=bank_id)
     provider.base_url = env["HINDSIGHT_BASE_URL"].strip()
     provider.api_key = env["HINDSIGHT_API_KEY"].strip()
     return provider
@@ -121,7 +120,8 @@ def main(argv=None, environ=None):
     if args.check_persistence and not args.bank_id:
         sys.exit("Refusing: --check-persistence needs --bank-id from the "
                  "first run.")
-    if args.bank_id and "-verify-test-" not in args.bank_id:
+    if args.bank_id and not __import__("re").fullmatch(
+            r"[A-Za-z0-9_-]+-verify-test-[A-Za-z0-9_-]+", args.bank_id):
         sys.exit("Refusing: --bank-id must be a throwaway '-verify-test-' "
                  "bank, never an organisation bank.")
 
