@@ -1,11 +1,11 @@
 # Keys — Hindsight (and optional Groq)
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
 
 No key in this repo, in `dist/`, in chat, in slides, or in git. Ever.
 
 **Structured data needs no key and no account.** The only structured
-store is local SQLite (`PROJECT_K_DB_PATH`, default `project-k.db` in
+store is local SQLite (`ATHRIX_DB_PATH`, default `athrix.db` in
 the repo root). Protect the file itself: it holds pbkdf2 password hashes
 and hashed session tokens, so never commit it, share it, or put it in a
 screenshot. Backup/reset: stop the app first (`deployment.md`).

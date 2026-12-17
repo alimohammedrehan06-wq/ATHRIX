@@ -1,18 +1,18 @@
 # Pitch and slides
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Demo first; slides only if required. One idea per slide, big type, no invented market numbers, no wall of logos. A Markdown slide deck is below (one `---` per slide, usable in common Markdown slide tools). No .pptx/.pdf was forced: check tooling and export only if it renders cleanly, then proof every slide.
 
 ## 30-second pitch
 
-"PROJECT-K is an incident-response agent with Hindsight memory. Most tools remember that an outage happened. We remember which fixes were engineer-verified, which failed, and which only hid the problem — so when checkout hangs again, it doesn't just find the old incident, it warns you: do not restart the database, that lasted two hours last time, the real cause was a connection leak in Payments. It cites its evidence, learns from every outcome, warns before risky deploys, and when it has no history, it says so."
+"ATHRIX is an incident-response agent with Hindsight memory. Most tools remember that an outage happened. We remember which fixes were engineer-verified, which failed, and which only hid the problem — so when checkout hangs again, it doesn't just find the old incident, it warns you: do not restart the database, that lasted two hours last time, the real cause was a connection leak in Payments. It cites its evidence, learns from every outcome, warns before risky deploys, and when it has no history, it says so."
 
 ## 60-second pitch
 
 "Every engineering team repeats outages, not because people are careless, but because the knowledge leaves with the last person on call. Tickets and postmortems exist, but at 3 a.m. nobody finds the one sentence that matters: we tried that, it failed.
 
-PROJECT-K retains the full incident story in Hindsight — symptoms, recent changes, fix attempted, outcome, recurrence, root cause — plus corrections when a belief turns out wrong. On a new incident it recalls incidents and deploys, reflects with citations, and returns a diagnosis with a red do-not-do box. Our guardrail code checks every recommendation against recorded outcomes, and a human approves every action.
+ATHRIX retains the full incident story in Hindsight — symptoms, recent changes, fix attempted, outcome, recurrence, root cause — plus corrections when a belief turns out wrong. On a new incident it recalls incidents and deploys, reflects with citations, and returns a diagnosis with a red do-not-do box. Our guardrail code checks every recommendation against recorded outcomes, and a human approves every action.
 
 We show the difference with memory on and off, both sides labelled, and with held-out simulated cases including novel ones where the correct answer is 'no relevant history.' Postmortem import is future work, not built yet. We don't remember incidents. We remember which fixes failed."
 
@@ -20,10 +20,10 @@ We show the difference with memory on and off, both sides labelled, and with hel
 
 ---
 
-# PROJECT-K
+# ATHRIX
 ### The incident agent that remembers which fixes failed
 [Red Do-NOT box screenshot — real mode, simulated-data label visible]
-PROJECT-K · HackwithHyderabad 4.0
+ATHRIX · HackwithHyderabad 4.0
 
 ---
 

@@ -14,7 +14,7 @@ CSS = (DIST / "styles.css").read_text()
 
 def test_shell_loads_central_client_then_app():
     assert HTML.index("/api.js") < HTML.index("/app.js")
-    assert "PROJECT-K" in HTML and 'lang="en"' in HTML
+    assert "ATHRIX" in HTML and 'lang="en"' in HTML
     assert APP.count("fetch(") == 0  # one central API client only
     assert API.count("fetch(") == 1
 

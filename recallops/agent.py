@@ -56,7 +56,7 @@ def guardrail_for(recommended_fix):
         "warnings": [f"Recommended fix involves {d}; a human must explicitly "
                      "approve it and it must never be the first step."
                      for d in dangers],
-        "note": "PROJECT-K recommends and warns; a human approves every action.",
+        "note": "ATHRIX recommends and warns; a human approves every action.",
     }
 
 

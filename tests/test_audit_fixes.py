@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROJECT_K_DB_PATH", str(tmp_path / "db.sqlite"))
+    monkeypatch.setenv("ATHRIX_DB_PATH", str(tmp_path / "db.sqlite"))
     monkeypatch.setenv("MEMORY_MODE", "mock")
     import recallops.main as main
     from recallops.stores import SQLiteStore
@@ -67,7 +67,7 @@ def test_ml_prediction_audit_row_is_persisted(client):
 
 
 def test_retrain_script_runs(tmp_path):
-    env = {**os.environ, "PROJECT_K_DB_PATH": str(tmp_path / "r.db")}
+    env = {**os.environ, "ATHRIX_DB_PATH": str(tmp_path / "r.db")}
     out = subprocess.run(
         [sys.executable, "scripts/retrain_pattern_model.py"],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
@@ -172,7 +172,7 @@ def test_logout_revokes_session(client):
 
 def test_login_throttling(client, monkeypatch):
     from recallops import main as _main
-    monkeypatch.setenv("PROJECT_K_RATE_LOGIN_PER_5MIN", "10")
+    monkeypatch.setenv("ATHRIX_RATE_LOGIN_PER_5MIN", "10")
     _main._LOGIN_FAILURES.clear()
     c, _ = client
     signup(c)

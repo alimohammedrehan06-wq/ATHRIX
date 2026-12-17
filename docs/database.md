@@ -1,6 +1,6 @@
 # Database — complete local SQLite schema
 
-One persistent SQLite file (`PROJECT_K_DB_PATH`, default `project-k.db`
+One persistent SQLite file (`ATHRIX_DB_PATH`, default `athrix.db`
 in the repo root). No account, no network service, standard library
 only. Xano was dropped because it is not mandatory in the hackathon PDF.
 SQLite holds structured records only; it is **not** a substitute for
@@ -35,7 +35,7 @@ organisation's record is a 404, never a 403.
 ## Backup
 
 ```bash
-python scripts/backup_db.py            # backups/project-k-<timestamp>.db
+python scripts/backup_db.py            # backups/athrix-<timestamp>.db
 python scripts/backup_db.py my.db      # explicit destination
 ```
 

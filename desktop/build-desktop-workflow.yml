@@ -1,4 +1,4 @@
-name: Build PROJECT-K desktop (Windows)
+name: Build ATHRIX desktop (Windows)
 on:
   workflow_dispatch:
   push:
@@ -22,21 +22,21 @@ jobs:
         run: python desktop/make_icon.py
       - name: Run tests
         run: python -m pytest tests -q
-      - name: Build PROJECT-K.exe (PyInstaller)
-        run: python -m PyInstaller --noconfirm --clean --distpath dist-desktop desktop\PROJECT-K.spec
+      - name: Build ATHRIX.exe (PyInstaller)
+        run: python -m PyInstaller --noconfirm --clean --distpath dist-desktop desktop\ATHRIX.spec
       - name: Smoke-test the exe
         shell: pwsh
         run: |
-          $env:PROJECT_K_DATA_DIR = "$env:RUNNER_TEMP\project-k-data"
-          $env:PROJECT_K_PORT = "8765"
-          $p = Start-Process -FilePath "dist-desktop\PROJECT-K\PROJECT-K.exe" -ArgumentList "--no-browser" -PassThru
+          $env:ATHRIX_DATA_DIR = "$env:RUNNER_TEMP\athrix-data"
+          $env:ATHRIX_PORT = "8765"
+          $p = Start-Process -FilePath "dist-desktop\ATHRIX\ATHRIX.exe" -ArgumentList "--no-browser" -PassThru
           $ok = $false
           foreach ($i in 1..60) {
             try { $r = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/health" -TimeoutSec 2; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
             Start-Sleep -Seconds 1
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { throw "PROJECT-K.exe did not answer /api/health" }
+          if (-not $ok) { throw "ATHRIX.exe did not answer /api/health" }
           Write-Host "Exe smoke test passed"
       - name: Build installer (Inno Setup)
         shell: pwsh
@@ -44,23 +44,23 @@ jobs:
           choco install innosetup -y --no-progress
           New-Item -ItemType Directory -Force release | Out-Null
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" desktop\installer.iss
-          Compress-Archive -Path dist-desktop\PROJECT-K -DestinationPath release\PROJECT-K-portable.zip -Force
+          Compress-Archive -Path dist-desktop\ATHRIX -DestinationPath release\ATHRIX-portable.zip -Force
           Get-ChildItem release
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PROJECT-K-desktop-windows
+          name: ATHRIX-desktop-windows
           path: release/*
       - name: Publish downloadable release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-build-${{ github.run_number }}
-          name: PROJECT-K desktop build ${{ github.run_number }}
+          name: ATHRIX desktop build ${{ github.run_number }}
           prerelease: true
           body: |
-            PROJECT-K desktop for Windows. Download PROJECT-K-Setup.exe, double-click, install, then launch PROJECT-K from the Desktop shortcut.
+            ATHRIX desktop for Windows. Download ATHRIX-Setup.exe, double-click, install, then launch ATHRIX from the Desktop shortcut.
             Unsigned build: Windows SmartScreen may warn - click More info, then Run anyway.
-            Data/settings: %LOCALAPPDATA%\PROJECT-K (settings.env holds your API keys; never share it).
+            Data/settings: %LOCALAPPDATA%\ATHRIX (settings.env holds your API keys; never share it).
           files: |
-            release/PROJECT-K-Setup.exe
-            release/PROJECT-K-portable.zip
+            release/ATHRIX-Setup.exe
+            release/ATHRIX-portable.zip

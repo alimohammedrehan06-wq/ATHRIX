@@ -11,7 +11,7 @@ import sqlite3
 import time
 import urllib.parse
 
-os.environ.setdefault("PROJECT_K_RATE_MFA_PER_5MIN", "100000")
+os.environ.setdefault("ATHRIX_RATE_MFA_PER_5MIN", "100000")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -249,12 +249,12 @@ def make_id_token(claims, alg="RS256", kid="test-key"):
 def fake_idp(monkeypatch):
     n, e, d = rsa_key()
     state = {"claims": {}, "nonce": None, "verifier_ok": None}
-    monkeypatch.setenv("PROJECT_K_SSO_ISSUER", ISSUER)
-    monkeypatch.setenv("PROJECT_K_SSO_CLIENT_ID", "projectk-client")
-    monkeypatch.setenv("PROJECT_K_SSO_CLIENT_SECRET", "test-secret")
-    monkeypatch.setenv("PROJECT_K_SSO_REDIRECT_URI",
+    monkeypatch.setenv("ATHRIX_SSO_ISSUER", ISSUER)
+    monkeypatch.setenv("ATHRIX_SSO_CLIENT_ID", "projectk-client")
+    monkeypatch.setenv("ATHRIX_SSO_CLIENT_SECRET", "test-secret")
+    monkeypatch.setenv("ATHRIX_SSO_REDIRECT_URI",
                        "https://app.example.test/api/auth/sso/callback")
-    monkeypatch.setenv("PROJECT_K_SSO_PROVIDER_NAME", "Example SSO")
+    monkeypatch.setenv("ATHRIX_SSO_PROVIDER_NAME", "Example SSO")
     sso._cache.update(discovery=(0.0, None), jwks=(0.0, None))
 
     def fake_fetch(url, data=None, headers=None):
@@ -305,9 +305,9 @@ def sso_flow(c, state):
 
 
 def test_sso_disabled_by_default(monkeypatch):
-    for var in ("PROJECT_K_SSO_ISSUER", "PROJECT_K_SSO_CLIENT_ID",
-                "PROJECT_K_SSO_CLIENT_SECRET",
-                "PROJECT_K_SSO_REDIRECT_URI"):
+    for var in ("ATHRIX_SSO_ISSUER", "ATHRIX_SSO_CLIENT_ID",
+                "ATHRIX_SSO_CLIENT_SECRET",
+                "ATHRIX_SSO_REDIRECT_URI"):
         monkeypatch.delenv(var, raising=False)
     c = client()
     assert c.get("/api/auth/sso/login").status_code == 404
@@ -315,8 +315,8 @@ def test_sso_disabled_by_default(monkeypatch):
 
 
 def test_sso_auto_provision_allowed_domain(fake_idp, monkeypatch):
-    monkeypatch.setenv("PROJECT_K_SSO_AUTO_PROVISION", "1")
-    monkeypatch.setenv("PROJECT_K_SSO_ALLOWED_DOMAINS", "corp.test")
+    monkeypatch.setenv("ATHRIX_SSO_AUTO_PROVISION", "1")
+    monkeypatch.setenv("ATHRIX_SSO_ALLOWED_DOMAINS", "corp.test")
     c = client()
     cb, _ = sso_flow(c, fake_idp)
     assert cb.status_code == 302 and cb.headers["location"] == "/#/"
@@ -329,13 +329,13 @@ def test_sso_auto_provision_allowed_domain(fake_idp, monkeypatch):
 
 
 def test_sso_rejects_unprovisioned_and_wrong_domain(fake_idp, monkeypatch):
-    monkeypatch.delenv("PROJECT_K_SSO_AUTO_PROVISION", raising=False)
+    monkeypatch.delenv("ATHRIX_SSO_AUTO_PROVISION", raising=False)
     fake_idp["claims"] = {"sub": "subject-unprovisioned",
                           "email": "new@corp.test"}
     cb, _ = sso_flow(client(), fake_idp)
     assert "sso_error" in cb.headers["location"]
-    monkeypatch.setenv("PROJECT_K_SSO_AUTO_PROVISION", "1")
-    monkeypatch.setenv("PROJECT_K_SSO_ALLOWED_DOMAINS", "other.test")
+    monkeypatch.setenv("ATHRIX_SSO_AUTO_PROVISION", "1")
+    monkeypatch.setenv("ATHRIX_SSO_ALLOWED_DOMAINS", "other.test")
     fake_idp["claims"] = {"sub": "subject-2",
                           "email": "outsider@corp.test"}
     cb, _ = sso_flow(client(), fake_idp)
@@ -344,12 +344,12 @@ def test_sso_rejects_unprovisioned_and_wrong_domain(fake_idp, monkeypatch):
 
 def test_sso_no_silent_email_linking(fake_idp, monkeypatch):
     c, email, h = signup()
-    monkeypatch.setenv("PROJECT_K_SSO_AUTO_PROVISION", "1")
-    monkeypatch.delenv("PROJECT_K_SSO_LINK_BY_EMAIL", raising=False)
+    monkeypatch.setenv("ATHRIX_SSO_AUTO_PROVISION", "1")
+    monkeypatch.delenv("ATHRIX_SSO_LINK_BY_EMAIL", raising=False)
     fake_idp["claims"] = {"sub": "subject-3", "email": email}
     cb, _ = sso_flow(client(), fake_idp)
     assert "sso_error" in cb.headers["location"]  # takeover guard
-    monkeypatch.setenv("PROJECT_K_SSO_LINK_BY_EMAIL", "1")
+    monkeypatch.setenv("ATHRIX_SSO_LINK_BY_EMAIL", "1")
     cb, _ = sso_flow(client(), fake_idp)
     assert cb.headers["location"] == "/#/"  # verified-email link opted in
 
@@ -362,7 +362,7 @@ def test_sso_no_silent_email_linking(fake_idp, monkeypatch):
     ({}, "none"),
 ])
 def test_sso_rejects_bad_id_tokens(fake_idp, monkeypatch, claims, alg):
-    monkeypatch.setenv("PROJECT_K_SSO_AUTO_PROVISION", "1")
+    monkeypatch.setenv("ATHRIX_SSO_AUTO_PROVISION", "1")
     fake_idp["claims"] = {"sub": "subject-bad",
                           "email": "bad@corp.test", **claims}
     fake_idp["alg"] = alg
@@ -372,7 +372,7 @@ def test_sso_rejects_bad_id_tokens(fake_idp, monkeypatch, claims, alg):
 
 
 def test_sso_state_single_use(fake_idp, monkeypatch):
-    monkeypatch.setenv("PROJECT_K_SSO_AUTO_PROVISION", "1")
+    monkeypatch.setenv("ATHRIX_SSO_AUTO_PROVISION", "1")
     c = client()
     cb, state = sso_flow(c, fake_idp)
     assert cb.headers["location"] == "/#/"

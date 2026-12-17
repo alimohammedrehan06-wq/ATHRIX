@@ -1,4 +1,4 @@
-# PROJECT-K API contract (backend phase, Role C)
+# ATHRIX API contract (backend phase, Role C)
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith —
 Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename RecallOps;
@@ -7,7 +7,7 @@ bank/document ids and docs for no benefit).
 
 Examples below were captured from the actual code and trimmed; the
 structured store is persistent local SQLite (`data_mode: "sqlite"`,
-`PROJECT_K_DB_PATH`, default `project-k.db`) and memory examples are
+`ATHRIX_DB_PATH`, default `athrix.db`) and memory examples are
 bannered mock TF-IDF unless stated. **No live Hindsight or Groq call has
 ever been made from this repo/app** — Hindsight is wired and fake-tested
 but unverified live. Mock is never Hindsight. Check `banner`,
@@ -131,8 +131,8 @@ never render that as "connected". A successful recall/reflect/retain is
 the verification.
 
 ```json
-{"ok": true, "product": "PROJECT-K", "codename": "RecallOps",
- "version": "1.3.0-project-k-formal", "data_mode": "sqlite", "memory_mode": "mock",
+{"ok": true, "product": "ATHRIX", "codename": "RecallOps",
+ "version": "1.3.0-athrix-formal", "data_mode": "sqlite", "memory_mode": "mock",
  "backend": {"status": "up", "verified": true, "note": "This response itself is the check."},
  "data": {"mode": "sqlite", "configured": true, "verified": true,
           "note": "Real persistent local SQLite database, checked by this request. Structured records survive a backend restart; it is not a substitute for Hindsight memory."},

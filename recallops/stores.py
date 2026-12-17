@@ -2,8 +2,8 @@
 
 This is the ONLY structured store. No account, no network service and no
 extra dependency: the database is one file on the machine running the app
-(``PROJECT_K_DB_PATH``, default ``project-k.db`` in the repo root), so the
-primary way to run PROJECT-K is simply on a laptop. Structured records
+(``ATHRIX_DB_PATH``, default ``athrix.db`` in the repo root), so the
+primary way to run ATHRIX is simply on a laptop. Structured records
 survive a backend restart. A serverless host with an ephemeral filesystem
 would NOT give that file persistence, and this code claims nothing else.
 
@@ -49,7 +49,7 @@ MEMORY_FIELDS = ["arc", "service", "title", "symptoms", "recent_change",
                  "fix_attempted", "outcome", "recurrence", "root_cause",
                  "recommended_fix", "first_check", "severity", "occurred_at",
                  "simulated", "source",
-                 # PROJECT-K additions (null on seed rows, derived on read)
+                 # ATHRIX additions (null on seed rows, derived on read)
                  "outcome_state", "environment", "evidence",
                  "confirmed_by_name", "confirmed_by_email", "confirmed_at",
                  "source_incident_id", "client_request_id"]
@@ -61,7 +61,10 @@ INCIDENT_DEFAULTS = {"description": "", "environment": "unspecified",
                      "recent_change": "", "logs": [], "status": "open"}
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB_PATH = _REPO_ROOT / "project-k.db"
+DEFAULT_DB_PATH = _REPO_ROOT / "athrix.db"
+# Pre-rename database file: honoured when it exists and athrix.db does not,
+# so existing installs keep their data after the rename.
+_LEGACY_DB_PATH = _REPO_ROOT / "project-k.db"
 PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
 SESSION_TTL_SECONDS = 24 * 60 * 60  # 24h absolute expiry (was 7 days)
 SCHEMA_VERSION = 4
@@ -349,10 +352,10 @@ def _db_error(exc):
             or "corrupt" in text or "disk image" in text):
         return StoreError("The local SQLite database file is corrupt or is "
                           "not a database. Restore a backup or point "
-                          "PROJECT_K_DB_PATH at a new file; nothing was "
+                          "ATHRIX_DB_PATH at a new file; nothing was "
                           "invented in its place.", status=503)
     return StoreError(f"The local SQLite database is unavailable "
-                      f"({type(exc).__name__}). Check PROJECT_K_DB_PATH and "
+                      f"({type(exc).__name__}). Check ATHRIX_DB_PATH and "
                       "file permissions; nothing was invented.", status=503)
 
 
@@ -400,10 +403,13 @@ def _token_hash(token):
 
 
 def resolve_db_path(path=None):
-    """Explicit arg, else $PROJECT_K_DB_PATH, else repo-root project-k.db.
+    """Explicit arg, else $ATHRIX_DB_PATH, else repo-root athrix.db.
     A relative path is resolved against the repo root, not the cwd, so the
     app opens the same file however it was launched."""
-    raw = path or os.getenv("PROJECT_K_DB_PATH") or DEFAULT_DB_PATH
+    raw = path or os.getenv("ATHRIX_DB_PATH")
+    if not raw:
+        raw = (DEFAULT_DB_PATH if DEFAULT_DB_PATH.exists()
+               or not _LEGACY_DB_PATH.exists() else _LEGACY_DB_PATH)
     p = Path(raw).expanduser()
     return p if p.is_absolute() else _REPO_ROOT / p
 
@@ -513,7 +519,7 @@ class SQLiteStore:
                 "Local SQLite schema is incomplete "
                 f"(missing tables: {sorted(missing) or 'none'}, "
                 f"schema_version={version}); restore a backup or point "
-                "PROJECT_K_DB_PATH at a new file.", status=503)
+                "ATHRIX_DB_PATH at a new file.", status=503)
         return True
 
     # ---------------- auth ----------------
@@ -874,7 +880,7 @@ class SQLiteStore:
                         and domain not in cfg["allowed_domains"]):
                     raise StoreError(
                         "This SSO account is not authorised for "
-                        "PROJECT-K. Ask an administrator to provision "
+                        "ATHRIX. Ask an administrator to provision "
                         "access.", status=403)
                 if cfg.get("org_id"):
                     org = conn.execute(

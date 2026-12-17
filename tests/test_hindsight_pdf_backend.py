@@ -1,4 +1,4 @@
-"""PROJECT-K PDF Phases 2-4 + Section 5 backend tests.
+"""ATHRIX PDF Phases 2-4 + Section 5 backend tests.
 
 Temp local SQLite, fake Hindsight client and fake Groq transport ONLY. No
 test here makes a live Hindsight or Groq call, creates a bank, or uses a

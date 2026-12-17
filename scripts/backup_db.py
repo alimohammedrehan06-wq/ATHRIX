@@ -1,7 +1,7 @@
-"""Back up the local PROJECT-K SQLite database safely.
+"""Back up the local ATHRIX SQLite database safely.
 
 Usage:  python scripts/backup_db.py [destination.db]
-Default destination: backups/project-k-YYYYMMDD-HHMMSS.db in the repo root.
+Default destination: backups/athrix-YYYYMMDD-HHMMSS.db in the repo root.
 Uses SQLite's online backup API, so it is consistent even while the app
 runs. Never overwrites the live database file.
 """
@@ -24,7 +24,7 @@ def main(argv):
         dest = args[0]
     else:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-        dest = f"backups/project-k-{stamp}.db"
+        dest = f"backups/athrix-{stamp}.db"
     try:
         result = SQLiteStore().backup_to(dest, force="--force" in argv)
     except StoreError as e:

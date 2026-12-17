@@ -2,8 +2,8 @@
 asked, retain them into Hindsight.
 
   SEED_EMAIL=... SEED_PASSWORD=... python -m scripts.seed
-      # log in to the local SQLite database (PROJECT_K_DB_PATH, default
-      # project-k.db) and bulk-seed the 78 simulated stories (idempotent)
+      # log in to the local SQLite database (ATHRIX_DB_PATH, default
+      # athrix.db) and bulk-seed the 78 simulated stories (idempotent)
   ... MEMORY_MODE=hindsight HINDSIGHT_API_KEY=... \
       python -m scripts.seed --hindsight  # + retain into the org bank
 

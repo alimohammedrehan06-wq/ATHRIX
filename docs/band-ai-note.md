@@ -1,6 +1,6 @@
 # Band AI desktop — compliance note
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 ## What we know
 
@@ -13,12 +13,12 @@ Do not invent an integration. Do not claim runtime use if it was only used while
 - Downloaded / installed: [WHO, WHEN, VERSION IF SHOWN]
 - Used for: [SPECIFIC TASKS — e.g. planning, code help, debugging, documentation, rehearsal. Delete anything that did not happen.]
 - Files or decisions it helped with: [ ]
-- What it did **not** do: [e.g. PROJECT-K does not call Band AI at runtime — keep only if true]
+- What it did **not** do: [e.g. ATHRIX does not call Band AI at runtime — keep only if true]
 - Evidence kept, if organisers ask: [SCREENSHOTS / EXPORTS / ACCOUNT, with no secrets visible]
 
 ## Coding agents generally
 
-Coding agents were allowed per the official doc and were used while building PROJECT-K. Team members reviewed the code and should be able to explain what they present. [ADD TRUE DETAIL: which tools, for what, if the submission asks.]
+Coding agents were allowed per the official doc and were used while building ATHRIX. Team members reviewed the code and should be able to explain what they present. [ADD TRUE DETAIL: which tools, for what, if the submission asks.]
 
 ## Before submitting
 

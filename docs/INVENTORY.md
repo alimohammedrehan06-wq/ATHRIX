@@ -1,6 +1,6 @@
-# PROJECT-K inventory (Role C backend phase, 2026-12-16; current status in final 2026-12-17 update)
+# ATHRIX inventory (Role C backend phase, 2026-12-16; current status in final 2026-12-17 update)
 
-Brief: `PROJECT_K_Frontend_Complete_BAND_Instructions.pdf`, read in full
+Brief: `ATHRIX_Frontend_Complete_BAND_Instructions.pdf`, read in full
 (Sections 0,1,4,5,7,9,10,11,12 in particular). Repo inspected before
 editing; existing tests run first: **13 passed** (system Python has no
 pytest — an existing local venv with the pinned deps was used; a fresh
@@ -45,7 +45,7 @@ verification was later reported 2026-12-17 — see final update.)
 | 4.7 service status | basic health | enriched health + `/api/service-status`, configured vs verified |
 | 7/9 error consistency | mixed | one shape; 401/404/409/422/502 + timeouts |
 | 12 API documentation | scattered | `docs/API_CONTRACT.md`, this file |
-| Branding | RecallOps | PROJECT-K title/config/team; package name kept |
+| Branding | RecallOps | ATHRIX title/config/team; package name kept |
 
 ## Broken
 
@@ -83,7 +83,7 @@ verification was later reported 2026-12-17 — see final update.)
 ## Tests
 
 `python -m pytest -q` → **25 passed** (13 existing + 12 new in
-`tests/test_project_k.py`): fields/idempotency/analysis, seed mapping,
+`tests/test_athrix.py`): fields/idempotency/analysis, seed mapping,
 validation + error shape, notes/actions lifecycle + confirmation,
 failed/inconclusive/temporary, dangerous guardrail, tenant isolation on
 new routes, mock recall/reflect + novel, empty org + XSS-as-data.
@@ -129,7 +129,7 @@ and tests (exact current result in `../PDF_COMPLIANCE_AUDIT.md`):
 ## Update — simplified to local SQLite
 
 The only structured store is now persistent local SQLite
-(`PROJECT_K_DB_PATH`, default `project-k.db` in the repo root; no account
+(`ATHRIX_DB_PATH`, default `athrix.db` in the repo root; no account
 needed locally): organisations, users, sessions, incidents, notes,
 actions, structured memories, timeline and audit fields; pbkdf2
 passwords, hashed session tokens, tenant isolation, incident/outcome

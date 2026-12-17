@@ -1,5 +1,5 @@
 """Persistent local SQLite store tests (temp databases only, never the
-repo's project-k.db). No live Hindsight or Groq call anywhere: mock TF-IDF
+repo's athrix.db). No live Hindsight or Groq call anywhere: mock TF-IDF
 recomputes from stored records and is never presented as Hindsight."""
 import hashlib
 import json
@@ -27,7 +27,7 @@ PASSWORD = "correct-horse-123"
 
 
 def store(tmp_path, **kw):
-    return SQLiteStore(tmp_path / "project-k.db", **kw)
+    return SQLiteStore(tmp_path / "athrix.db", **kw)
 
 
 def signup(s, email="a@example.com", org="Org A"):
@@ -109,16 +109,16 @@ def test_schema_real_tables_columns_indexes_and_wal(tmp_path):
 
 
 def test_db_path_default_env_and_relative(monkeypatch, tmp_path):
-    monkeypatch.delenv("PROJECT_K_DB_PATH", raising=False)
-    assert resolve_db_path() == ROOT / "project-k.db"
-    monkeypatch.setenv("PROJECT_K_DB_PATH", "data/mine.db")
+    monkeypatch.delenv("ATHRIX_DB_PATH", raising=False)
+    assert resolve_db_path() == ROOT / "athrix.db"
+    monkeypatch.setenv("ATHRIX_DB_PATH", "data/mine.db")
     assert resolve_db_path() == ROOT / "data" / "mine.db"  # not the cwd
     # Absolute path, Windows-neutral: "/tmp/..." is drive-relative on
     # Windows (not absolute), so build the absolute path from tmp_path,
     # which is absolute on every platform.
     elsewhere = tmp_path / "elsewhere.db"
     assert elsewhere.is_absolute()
-    monkeypatch.setenv("PROJECT_K_DB_PATH", str(elsewhere))
+    monkeypatch.setenv("ATHRIX_DB_PATH", str(elsewhere))
     assert resolve_db_path() == elsewhere
 
 
@@ -183,7 +183,7 @@ def test_structured_records_survive_a_fresh_process(tmp_path):
         " 'logs': b['incidents'][0]['logs'],"
         " 'memories': [m['outcome_state'] for m in b['memories']],"
         " 'timeline': len(b['timeline'])}))\n")
-    env = {**os.environ, "PROJECT_K_DB_PATH": str(s.path),
+    env = {**os.environ, "ATHRIX_DB_PATH": str(s.path),
            "MEMORY_MODE": "mock"}
     env.pop("LLM_MODE", None)
     r = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env,
@@ -330,7 +330,7 @@ def test_corrupt_and_unavailable_database_are_honest_503s(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("a file where a directory should be")
     with pytest.raises(StoreError) as e:
-        SQLiteStore(blocker / "db" / "project-k.db")
+        SQLiteStore(blocker / "db" / "athrix.db")
     assert e.value.status == 503
 
 
@@ -350,7 +350,7 @@ def test_api_sqlite_mode_and_removed_rate_limit_fields():
     c = TestClient(main.app)
     cfg = c.get("/api/config").json()
     assert cfg["data_mode"] == "sqlite" and "xano_free_limit" not in cfg
-    assert main.store.path != ROOT / "project-k.db"  # tests use a temp DB
+    assert main.store.path != ROOT / "athrix.db"  # tests use a temp DB
     email = f"sqlite-{uuid.uuid4().hex[:10]}@example.com"
     tok = c.post("/api/auth/signup", json={
         "name": "A", "email": email, "password": PASSWORD,
@@ -377,7 +377,7 @@ def test_seed_script_logs_in_to_local_sqlite_and_is_idempotent(tmp_path,
     from scripts import seed
     s = store(tmp_path)
     a = signup(s)
-    monkeypatch.setenv("PROJECT_K_DB_PATH", str(s.path))
+    monkeypatch.setenv("ATHRIX_DB_PATH", str(s.path))
     monkeypatch.setenv("SEED_EMAIL", "a@example.com")
     monkeypatch.setenv("SEED_PASSWORD", PASSWORD)
     monkeypatch.setattr(sys, "argv", ["seed"])  # no --hindsight: nothing live

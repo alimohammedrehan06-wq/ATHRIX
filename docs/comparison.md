@@ -1,13 +1,13 @@
 # Local SQLite now vs a production database later
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
 
 Plain comparison. The right column is **future work, not implemented**:
 there is no Postgres or `DATABASE_URL` support in this repo.
 
 | | This version (FastAPI + local SQLite) | A production version (later) |
 |---|---|---|
-| Data + auth | One SQLite file (`PROJECT_K_DB_PATH`, default `project-k.db`); pbkdf2 passwords, hashed session tokens, organisation-scoped queries | Managed database, migrations, roles/invites, password reset |
+| Data + auth | One SQLite file (`ATHRIX_DB_PATH`, default `athrix.db`); pbkdf2 passwords, hashed session tokens, organisation-scoped queries | Managed database, migrations, roles/invites, password reset |
 | Hosting | Local laptop first; optionally one instance on a persistent-disk host (untested, `deployment.md`) | Multiple instances, backups, monitoring, TLS |
 | Cost to start | $0 and zero accounts locally | A server + managed database, or free tiers with their own caps |
 | The catch | One file, one instance, demo-scale concurrency; you must back the file up yourself | Your ops time: backups, upgrades, monitoring |

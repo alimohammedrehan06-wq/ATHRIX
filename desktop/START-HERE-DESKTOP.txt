@@ -1,17 +1,17 @@
-PROJECT-K desktop for Windows
+ATHRIX desktop for Windows
 =============================
-1. Double-click "Install-PROJECT-K.bat" (one time; downloads Python runtime
+1. Double-click "Install-ATHRIX.bat" (one time; downloads Python runtime
    and components, needs internet once). No VS Code needed.
-2. Double-click the PROJECT-K shortcut created on your Desktop.
+2. Double-click the ATHRIX shortcut created on your Desktop.
 3. Your browser opens the app. Sign up and start.
    Keep the small console window open; close it to stop the app.
 
-API keys / live Hindsight: edit %LOCALAPPDATA%\PROJECT-K\settings.env
+API keys / live Hindsight: edit %LOCALAPPDATA%\ATHRIX\settings.env
 (set MEMORY_MODE=hindsight and HINDSIGHT_API_KEY=your-key), save, restart.
 Never share that file. No keys are included in this download.
 
-Prefer a real installer? Download PROJECT-K-Setup.exe from
+Prefer a real installer? Download ATHRIX-Setup.exe from
 https://github.com/alimohammedrehan06-wq/ATHRIX/releases
 (Unsigned: SmartScreen -> More info -> Run anyway.)
-Uninstall: delete %LOCALAPPDATA%\Programs\PROJECT-K and the shortcut.
-Your data stays in %LOCALAPPDATA%\PROJECT-K until you delete it.
+Uninstall: delete %LOCALAPPDATA%\Programs\ATHRIX and the shortcut.
+Your data stays in %LOCALAPPDATA%\ATHRIX until you delete it.

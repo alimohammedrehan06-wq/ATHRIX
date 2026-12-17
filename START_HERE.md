@@ -1,4 +1,4 @@
-# START HERE — PROJECT-K
+# START HERE — ATHRIX
 
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
@@ -18,13 +18,13 @@
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith
 (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename RecallOps;
-Python package `recallops`. This `project-k-formal` repo is the complete
+Python package `recallops`. This `athrix-formal` repo is the complete
 current version: all SPA pages (login/signup, overview, new incident,
 incident detail, Memory Centre/item, history, analytics, tools, settings,
 help), backend, tests and submission docs. Read `HANDOFF_REPORT.md` next.
 
 **Stack truth:** FastAPI + static UI, **persistent local SQLite** for
-structured records (`PROJECT_K_DB_PATH`, default `project-k.db` in the
+structured records (`ATHRIX_DB_PATH`, default `athrix.db` in the
 repo root; no account needed to run locally), Hindsight server-side only
 as the intended experience-memory core. An earlier Xano design was
 dropped — Xano is not mandatory in the hackathon PDF, and SQLite keeps
@@ -49,22 +49,22 @@ suggested/attempted are never retained.
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
-keyboard pass before demo day. Earlier RecallOps/PROJECT-K zips are
+keyboard pass before demo day. Earlier RecallOps/ATHRIX zips are
 superseded — do not submit them as this version.
 
 ## Run it
 
 ```bash
-unzip project-k-formal.zip
-cd project-k-formal
+unzip athrix-formal.zip
+cd athrix-formal
 ./run.sh        # http://127.0.0.1:8000   (Windows: run.bat)
 ```
 
 Sign up a fresh organisation (optional 78 simulated seed stories); there
-is no shared account. Data persists in `project-k.db`. Backup: stop the
-app, copy `project-k.db`. Safe reset: stop the app first, then delete or
-move `project-k.db` and start again for a fresh empty database. Never
-commit `project-k.db` or `.env`. Details: `docs/deployment.md`.
+is no shared account. Data persists in `athrix.db`. Backup: stop the
+app, copy `athrix.db`. Safe reset: stop the app first, then delete or
+move `athrix.db` and start again for a fresh empty database. Never
+commit `athrix.db` or `.env`. Details: `docs/deployment.md`.
 
 ## Ordered checklist: now → submission
 
@@ -133,7 +133,7 @@ skip ahead: each step unblocks the next.
    demo needs a persistent disk for SQLite (`docs/deployment.md`).
 5. **Rehearse.** Minimum three rehearsals (`docs/demo-day-plan.md`):
    flow, hostile Q&A (`docs/judge-qa.md`), broken-network fallback.
-   Back up `project-k.db` (app stopped) before demo day, keep a second
+   Back up `athrix.db` (app stopped) before demo day, keep a second
    laptop with this repo, and make sure every member can explain
    retain/recall/reflect, the guardrails, and what is simulated/mock.
 6. **Record the demo video.** Follow `docs/demo-video-storyboard.md` in
@@ -158,7 +158,7 @@ skip ahead: each step unblocks the next.
 Fill the brackets, send as-is:
 
 ```text
-Hello, we're PROJECT-K, building PROJECT-K for the Engineering & DevOps
+Hello, we're ATHRIX, building ATHRIX for the Engineering & DevOps
 Incident Response Agent idea at HackwithHyderabad 4.0. Could you please
 confirm a few things we could not find in the doc we have?
 
@@ -170,10 +170,10 @@ confirm a few things we could not find in the doc we have?
 3. What must Band AI desktop be used for, and how is compliance checked?
 4. What are the team-size and eligibility rules?
 5. Are the 15 suggested ideas mandatory choices, or examples we can
-   build beyond? (PROJECT-K fits the Incident Response Agent idea
+   build beyond? (ATHRIX fits the Incident Response Agent idea
    either way.)
 
-Thank you — [NAME], PROJECT-K, [CONTACT]
+Thank you — [NAME], ATHRIX, [CONTACT]
 ```
 
 Longer version (demo format, Hindsight credits, repo rules, live-URL

@@ -1,5 +1,5 @@
 "use strict";
-/* PROJECT-K central API client — the ONLY place network requests are made.
+/* ATHRIX central API client — the ONLY place network requests are made.
    Callers load /api/config + one consolidated /api/bootstrap and reuse it;
    no polling, no parallel data calls. The session token lives ONLY in
    an HttpOnly cookie set by the backend — JavaScript can never read it,
@@ -63,7 +63,7 @@
           { errorType: "timeout", retryable: true });
       }
       throw new ApiError(
-        "Could not reach the PROJECT-K backend (offline or server down). Your entered data is still on this page.",
+        "Could not reach the ATHRIX backend (offline or server down). Your entered data is still on this page.",
         { errorType: "offline", retryable: true });
     }
     clearTimeout(timer);

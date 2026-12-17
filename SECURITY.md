@@ -1,4 +1,4 @@
-# Security — PROJECT-K
+# Security — ATHRIX
 
 **Honest headline: no system is unhackable.** This document describes
 the defence-in-depth that is implemented and tested, the residual risks,
@@ -26,7 +26,7 @@ insider with server access, supply-chain compromise of pinned packages.
   other sessions and rotates the current one. "Sign out everywhere"
   revokes every session.
 - Browser session token lives **only in an `HttpOnly; SameSite=Strict`
-  cookie** (`Secure` in production / `PROJECT_K_COOKIE_SECURE=1`) —
+  cookie** (`Secure` in production / `ATHRIX_COOKIE_SECURE=1`) —
   JavaScript can never read it, so XSS cannot exfiltrate it. Mutations
   require a CSRF double-submit header. Non-browser API clients may use
   `Authorization: Bearer` and must store that token like a password.
@@ -36,7 +36,7 @@ insider with server access, supply-chain compromise of pinned packages.
 - Login throttling with reserved attempts (parallel guesses count):
   per email+IP, per-email-global and per-IP-global buckets. Signup and
   expensive endpoints (recall/reflect/analysis/benchmark) are
-  rate-limited; signup can be closed with `PROJECT_K_ALLOW_SIGNUP=0`.
+  rate-limited; signup can be closed with `ATHRIX_ALLOW_SIGNUP=0`.
 - Duplicate-signup response is generic (no account enumeration message).
 - **MFA (TOTP)**: optional per user, Settings enrolment with password
   confirmation, RFC 6238 codes with replay guard (accepted counter
@@ -45,7 +45,7 @@ insider with server access, supply-chain compromise of pinned packages.
   sessions revoked on enrol/disable, MFA code required to change
   password / disable / regenerate codes. TOTP secrets are stored
   encrypted (encrypt-then-MAC, HMAC-SHA256), keyed from
-  `PROJECT_K_MFA_ENCRYPTION_KEY` or an owner-only key file beside the
+  `ATHRIX_MFA_ENCRYPTION_KEY` or an owner-only key file beside the
   database — set the env key from a secrets manager in production and
   back it up separately from the DB.
 - **SSO (OIDC)**: optional, off by default, generic authorization-code
@@ -121,13 +121,13 @@ build environment, so CVE status is unverified, not clean.
 ## Production deployment checklist (human actions)
 
 1. **HTTPS only**, behind a reverse proxy with TLS; set
-   `PROJECT_K_ENV=production` (disables `/docs` + OpenAPI, forces
+   `ATHRIX_ENV=production` (disables `/docs` + OpenAPI, forces
    Secure cookies + HSTS). Never serve sessions/passwords over HTTP.
 2. Secrets in the host's secret manager / server env only — never in
    git, chat, slides or the browser. Least-privilege keys; rotate on
    any suspicion. **Any key ever pasted into chat or a ticket must be
    revoked and replaced** (it is compromised by definition).
-3. Close or gate signup (`PROJECT_K_ALLOW_SIGNUP=0`) once accounts
+3. Close or gate signup (`ATHRIX_ALLOW_SIGNUP=0`) once accounts
    exist; open signup + Hindsight/Groq = credit-burning abuse.
 4. One app instance only (single SQLite file); persistent disk;
    database + backups on encrypted storage, owner-only permissions;
@@ -143,7 +143,7 @@ build environment, so CVE status is unverified, not clean.
    test (an internal independent-style pass is recorded in
    `evidence/penetration-test-2026-12-17.md`), enable MFA for all
    users and/or SSO with your tenant (verify live first), set
-   `PROJECT_K_MFA_ENCRYPTION_KEY` from a secrets manager, audit-log
+   `ATHRIX_MFA_ENCRYPTION_KEY` from a secrets manager, audit-log
    review UI, data-retention/deletion policy, and legal/privacy
    review.
 

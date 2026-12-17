@@ -1,4 +1,4 @@
-# PROJECT-K — PDF compliance audit
+# ATHRIX — PDF compliance audit
 
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
@@ -18,7 +18,7 @@
 
 AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith —
 Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy. Date: 2026-12-16.
-Source: `PROJECT_K_Complete_Development_Plan_Hindsight_Focused` PDF, read in
+Source: `ATHRIX_Complete_Development_Plan_Hindsight_Focused` PDF, read in
 full. Method: repository inspected first (code read-only, docs, tests);
 working components kept; only verified gaps were closed by the backend and
 frontend workers; this audit re-checked their reports against code/tests and
@@ -73,7 +73,7 @@ Missing / Blocked**.
   `recallops/stores.py`, `recallops/outcomes.py`,
   `tests/test_hindsight_pdf_backend.py`, `docs/API_CONTRACT.md`.
 - Structured data: **Already implemented** — persistent local SQLite
-  (`PROJECT_K_DB_PATH`, default `project-k.db`; no account needed),
+  (`ATHRIX_DB_PATH`, default `athrix.db`; no account needed),
   pbkdf2 passwords, hashed session tokens, tenant isolation,
   incident/outcome idempotency, five outcome states, audit fields, and
   tested restart persistence (`tests/test_sqlite_store.py`, including a

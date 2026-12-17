@@ -2,7 +2,7 @@
 
 No browser is available in this environment, so these are rigorous static
 and geometry checks, NOT screenshot verification: WCAG contrast is computed
-from the actual --pk-* tokens, tap targets / breakpoints / overflow rules
+from the actual --ax-* tokens, tap targets / breakpoints / overflow rules
 are asserted in the stylesheet, and the chart builders are executed in
 Node against zero, missing, long-label, sparse and dense data.
 """
@@ -17,7 +17,7 @@ DIST = Path(__file__).resolve().parent.parent / "dist"
 CSS = (DIST / "styles.css").read_text()
 APP = (DIST / "app.js").read_text()
 HTML = (DIST / "index.html").read_text()
-TOKENS = dict(re.findall(r"(--pk-[a-z0-9-]+)\s*:\s*(#[0-9a-f]{6})", CSS))
+TOKENS = dict(re.findall(r"(--ax-[a-z0-9-]+)\s*:\s*(#[0-9a-f]{6})", CSS))
 
 
 def _luminance(hex_colour):
@@ -35,33 +35,33 @@ def contrast(fg, bg):
 
 # Every foreground/background pairing the UI actually renders text in.
 TEXT_PAIRS = [
-    ("--pk-text", "--pk-bg"), ("--pk-text", "--pk-surface"),
-    ("--pk-text", "--pk-surface-2"), ("--pk-text", "--pk-elevated"),
-    ("--pk-text", "--pk-input"), ("--pk-text", "--pk-code-bg"),
-    ("--pk-text-2", "--pk-bg"), ("--pk-text-2", "--pk-surface"),
-    ("--pk-text-2", "--pk-surface-2"), ("--pk-text-2", "--pk-elevated"),
-    ("--pk-text-3", "--pk-surface"), ("--pk-text-3", "--pk-surface-2"),
-    ("--pk-placeholder", "--pk-input"),
-    ("--pk-accent", "--pk-bg"), ("--pk-accent", "--pk-surface"),
-    ("--pk-accent", "--pk-surface-2"), ("--pk-accent-ink", "--pk-accent"),
-    ("--pk-accent-ink", "--pk-accent-hover"), ("--pk-info", "--pk-input"),
-    ("--pk-success", "--pk-success-bg"), ("--pk-danger", "--pk-danger-bg"),
-    ("--pk-warning", "--pk-warning-bg"), ("--pk-info", "--pk-info-bg"),
-    ("--pk-violet", "--pk-violet-bg"), ("--pk-neutral", "--pk-surface-2"),
-    ("--pk-unspecified", "--pk-surface-2"),
-    ("--pk-success-ink", "--pk-success-bg"),
-    ("--pk-danger-ink", "--pk-danger-bg"),
-    ("--pk-warning-ink", "--pk-warning-bg"),
-    ("--pk-danger", "--pk-code-bg"), ("--pk-warning", "--pk-code-bg"),
+    ("--ax-text", "--ax-bg"), ("--ax-text", "--ax-surface"),
+    ("--ax-text", "--ax-surface-2"), ("--ax-text", "--ax-elevated"),
+    ("--ax-text", "--ax-input"), ("--ax-text", "--ax-code-bg"),
+    ("--ax-text-2", "--ax-bg"), ("--ax-text-2", "--ax-surface"),
+    ("--ax-text-2", "--ax-surface-2"), ("--ax-text-2", "--ax-elevated"),
+    ("--ax-text-3", "--ax-surface"), ("--ax-text-3", "--ax-surface-2"),
+    ("--ax-placeholder", "--ax-input"),
+    ("--ax-accent", "--ax-bg"), ("--ax-accent", "--ax-surface"),
+    ("--ax-accent", "--ax-surface-2"), ("--ax-accent-ink", "--ax-accent"),
+    ("--ax-accent-ink", "--ax-accent-hover"), ("--ax-info", "--ax-input"),
+    ("--ax-success", "--ax-success-bg"), ("--ax-danger", "--ax-danger-bg"),
+    ("--ax-warning", "--ax-warning-bg"), ("--ax-info", "--ax-info-bg"),
+    ("--ax-violet", "--ax-violet-bg"), ("--ax-neutral", "--ax-surface-2"),
+    ("--ax-unspecified", "--ax-surface-2"),
+    ("--ax-success-ink", "--ax-success-bg"),
+    ("--ax-danger-ink", "--ax-danger-bg"),
+    ("--ax-warning-ink", "--ax-warning-bg"),
+    ("--ax-danger", "--ax-code-bg"), ("--ax-warning", "--ax-code-bg"),
     # formal palette: navy primary actions, burgundy accent, ledger rows
-    ("--pk-accent-ink", "--pk-accent-2"),
-    ("--pk-accent-ink", "--pk-accent-2-hover"),
-    ("--pk-accent-2", "--pk-bg"), ("--pk-accent-2", "--pk-surface"),
-    ("--pk-accent-2", "--pk-surface-2"), ("--pk-accent", "--pk-accent-bg"),
-    ("--pk-text", "--pk-accent-bg"), ("--pk-text", "--pk-info-bg"),
-    ("--pk-text-3", "--pk-bg"), ("--pk-danger", "--pk-surface"),
-    ("--pk-danger", "--pk-bg"), ("--pk-neutral", "--pk-bg"),
-    ("--pk-unspecified", "--pk-bg"),
+    ("--ax-accent-ink", "--ax-accent-2"),
+    ("--ax-accent-ink", "--ax-accent-2-hover"),
+    ("--ax-accent-2", "--ax-bg"), ("--ax-accent-2", "--ax-surface"),
+    ("--ax-accent-2", "--ax-surface-2"), ("--ax-accent", "--ax-accent-bg"),
+    ("--ax-text", "--ax-accent-bg"), ("--ax-text", "--ax-info-bg"),
+    ("--ax-text-3", "--ax-bg"), ("--ax-danger", "--ax-surface"),
+    ("--ax-danger", "--ax-bg"), ("--ax-neutral", "--ax-bg"),
+    ("--ax-unspecified", "--ax-bg"),
 ]
 
 
@@ -71,14 +71,14 @@ def test_text_contrast_at_least_aa(fg, bg):
 
 
 def test_operable_borders_focus_and_bars_at_least_3_to_1():
-    for bg in ("--pk-bg", "--pk-surface", "--pk-surface-2", "--pk-input"):
-        assert contrast("--pk-border-strong", bg) >= 3.0, bg
-        assert contrast("--pk-focus", bg) >= 3.0, bg
-    for bar in ("--pk-accent", "--pk-accent-2", "--pk-info", "--pk-success",
-                "--pk-danger", "--pk-warning", "--pk-violet", "--pk-neutral",
-                "--pk-unspecified"):
-        assert contrast(bar, "--pk-surface") >= 3.0, bar
-        assert contrast(bar, "--pk-track") >= 3.0, bar
+    for bg in ("--ax-bg", "--ax-surface", "--ax-surface-2", "--ax-input"):
+        assert contrast("--ax-border-strong", bg) >= 3.0, bg
+        assert contrast("--ax-focus", bg) >= 3.0, bg
+    for bar in ("--ax-accent", "--ax-accent-2", "--ax-info", "--ax-success",
+                "--ax-danger", "--ax-warning", "--ax-violet", "--ax-neutral",
+                "--ax-unspecified"):
+        assert contrast(bar, "--ax-surface") >= 3.0, bar
+        assert contrast(bar, "--ax-track") >= 3.0, bar
 
 
 def test_outcome_states_are_visually_distinct_and_text_labelled():
@@ -86,7 +86,7 @@ def test_outcome_states_are_visually_distinct_and_text_labelled():
     for state in ("suggested", "attempted", "verified_successful",
                   "failed", "inconclusive"):
         rule = re.search(rf"\.outcome-{state}\{{([^}}]+)\}}", CSS).group(1)
-        hues.add(re.search(r"color:var\((--pk-[a-z-]+)\)", rule).group(1))
+        hues.add(re.search(r"color:var\((--ax-[a-z-]+)\)", rule).group(1))
     assert len(hues) == 5  # inconclusive is not a shade of success/failure
     assert "outcome-sym" in APP and "outcomeLabel" in APP  # symbol + text
 
@@ -102,21 +102,21 @@ def test_no_external_fonts_cdn_or_decorative_charts():
 def test_formal_classic_light_palette():
     # Light warm paper, not a dark theme: background luminance is high and
     # the browser chrome colour matches it exactly.
-    assert _luminance(TOKENS["--pk-bg"]) > 0.8
-    assert _luminance(TOKENS["--pk-surface"]) > 0.85
-    assert f'content="{TOKENS["--pk-bg"]}"' in HTML  # theme-color
+    assert _luminance(TOKENS["--ax-bg"]) > 0.8
+    assert _luminance(TOKENS["--ax-surface"]) > 0.85
+    assert f'content="{TOKENS["--ax-bg"]}"' in HTML  # theme-color
     # Deep navy carries primary actions/headings; muted burgundy is the
     # sparing accent. Channel order pins the hues, not just the hexes.
-    navy = TOKENS["--pk-accent-2"].lstrip("#")
-    burgundy = TOKENS["--pk-accent"].lstrip("#")
+    navy = TOKENS["--ax-accent-2"].lstrip("#")
+    burgundy = TOKENS["--ax-accent"].lstrip("#")
     assert int(navy[4:6], 16) > int(navy[0:2], 16)       # blue-dominant
     assert int(burgundy[0:2], 16) > int(burgundy[4:6], 16)  # red-dominant
-    assert _luminance(TOKENS["--pk-accent"]) < 0.1       # muted, not bright
+    assert _luminance(TOKENS["--ax-accent"]) < 0.1       # muted, not bright
     # Serif display headings over the system sans body.
     assert 'Georgia,"Times New Roman"' in CSS
     for heading in ("h1", "h2", "h3"):
         rule = re.search(rf"(?m)^{heading}\{{([^}}]+)\}}", CSS).group(1)
-        assert "font-family:var(--pk-font-serif)" in rule, heading
+        assert "font-family:var(--ax-font-serif)" in rule, heading
     assert "system-ui" in CSS
     # Flat colour only: no gradient fills, glow, neon or blurred panels
     # anywhere in the stylesheet or the chart code.
@@ -124,23 +124,23 @@ def test_formal_classic_light_palette():
                    "blur(", "cyan", "electric"):
         assert banned not in (CSS + APP).lower(), banned
     # Small formal radii (2-4px) on every radius token.
-    for token in ("--pk-radius", "--pk-radius-sm", "--pk-radius-xs"):
+    for token in ("--ax-radius", "--ax-radius-sm", "--ax-radius-xs"):
         value = int(re.search(rf"{token}:(\d+)px", CSS).group(1))
         assert 2 <= value <= 4, token
     # The mock/simulated banner stays unmissable but formal: cream ground,
     # dark ochre ink (contrast-checked above), ruled top and bottom.
     banner = re.search(r"\.banner\{([^}]+)\}", CSS).group(1)
-    assert "background:var(--pk-warning-bg)" in banner
-    assert "color:var(--pk-warning-ink)" in banner
+    assert "background:var(--ax-warning-bg)" in banner
+    assert "color:var(--ax-warning-ink)" in banner
     assert "double" in banner
 
 
 def test_responsive_tap_targets_and_overflow_rules():
     for bp in ("1180px", "1080px", "860px", "700px", "560px"):
         assert f"max-width:{bp}" in CSS, bp
-    assert "--pk-tap:44px" in CSS
-    assert CSS.count("min-height:var(--pk-tap)") >= 8
-    assert "density-compact" in CSS and "--pk-tap:3" not in CSS  # compact keeps 44px
+    assert "--ax-tap:44px" in CSS
+    assert CSS.count("min-height:var(--ax-tap)") >= 8
+    assert "density-compact" in CSS and "--ax-tap:3" not in CSS  # compact keeps 44px
     assert "overflow-x:auto" in CSS          # tables and time series scroll
     assert "overflow-wrap:anywhere" in CSS   # long titles/logs/IDs wrap
     assert "visibility:hidden" in CSS        # closed mobile nav is unfocusable
@@ -213,7 +213,7 @@ ok(withOther([{key:'a',label:'A',value:2}], 5)[1].value === 3, 'unknown records 
 ok(withOther([{key:'a',label:'A',value:5}], 5).length === 1, 'no phantom other row');
 ok(new Set(['suggested','attempted','verified_successful','failed','inconclusive']
   .map(k => BAR_COLOURS[k])).size === 5, 'five distinct outcome hues');
-ok(Object.values(BAR_COLOURS).every(v => v.startsWith('var(--pk-')), 'chart colours are tokens');
+ok(Object.values(BAR_COLOURS).every(v => v.startsWith('var(--ax-')), 'chart colours are tokens');
 ok(outcomeBadge('failed','temporary').includes('Failed (raw: temporary)'), 'temporary stays failed');
 
 // time series: gaps kept, integer axis, bounded height

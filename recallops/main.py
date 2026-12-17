@@ -1,4 +1,4 @@
-"""PROJECT-K (codename RecallOps) — local FastAPI app + SQLite + Hindsight.
+"""ATHRIX (codename RecallOps) — local FastAPI app + SQLite + Hindsight.
 
 AI-Powered Self-Learning Incident Intelligence Agent.
 Team: Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy.
@@ -62,7 +62,7 @@ from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
 from .stores import SQLiteStore, StoreError, now_iso, payload_hash  # noqa: E402
 
-VERSION = "1.3.0-project-k-formal"
+VERSION = "1.3.0-athrix-formal"
 TEAM = [{"name": "Dasari Sumith", "role": "Team Leader"},
         {"name": "Mohammad Rehan Ali", "role": "Team member"},
         {"name": "G. Sree Satvik Reddy", "role": "Team member"}]
@@ -74,8 +74,8 @@ LIMITS = {"title": 200, "service": 100, "description_or_symptoms": 5000,
           "log_excerpt": 20000, "note": 5000, "action_text": 2000,
           "evidence": 5000, "query": 2000, "client_request_id": 100}
 
-# The only structured store: persistent local SQLite (PROJECT_K_DB_PATH,
-# default project-k.db in the repo root). Real data, no account needed.
+# The only structured store: persistent local SQLite (ATHRIX_DB_PATH,
+# default athrix.db in the repo root). Real data, no account needed.
 store = SQLiteStore()
 
 _ML_MODEL = None
@@ -215,8 +215,8 @@ def _ml_for_incident(token, incident):
 # No hard-coded account: users sign up fresh; seed_demo on signup
 # (or POST /api/seed-demo) loads the simulated stories into their org.
 
-_PRODUCTION = os.getenv("PROJECT_K_ENV", "").strip().lower() == "production"
-app = FastAPI(title="PROJECT-K — AI-Powered Self-Learning Incident "
+_PRODUCTION = os.getenv("ATHRIX_ENV", "").strip().lower() == "production"
+app = FastAPI(title="ATHRIX — AI-Powered Self-Learning Incident "
                     "Intelligence Agent (codename RecallOps)", version=VERSION,
               docs_url=None if _PRODUCTION else "/docs",
               redoc_url=None if _PRODUCTION else "/redoc",
@@ -253,7 +253,7 @@ _MAX_BODY = 256 * 1024  # largest legit payload is ~50 KB
 
 def _secure_cookies():
     return (_PRODUCTION
-            or os.getenv("PROJECT_K_COOKIE_SECURE", "").strip() == "1")
+            or os.getenv("ATHRIX_COOKIE_SECURE", "").strip() == "1")
 
 
 class _SecurityMiddleware:
@@ -371,7 +371,7 @@ async def correlation_and_logging(request: Request, call_next):
     try:
         if request.url.path.startswith("/api/"):
             _check_rate(request, "api",
-                        _limit_env("PROJECT_K_RATE_API_PER_MIN", 600))
+                        _limit_env("ATHRIX_RATE_API_PER_MIN", 600))
         response = await call_next(request)
         status = response.status_code
         response.headers["X-Request-ID"] = rid
@@ -655,7 +655,7 @@ def _set_session_cookies(response, token):
     """Browser sessions live in an HttpOnly cookie (JS can never read
     the token, so XSS cannot exfiltrate it) + a readable CSRF cookie
     for double-submit checks. SameSite=Strict; Secure in production /
-    PROJECT_K_COOKIE_SECURE=1 (local http://127.0.0.1 demo still works).
+    ATHRIX_COOKIE_SECURE=1 (local http://127.0.0.1 demo still works).
     The token is also returned in JSON for non-browser API clients,
     which must store it like a password; the web UI ignores it."""
     response.set_cookie(SESSION_COOKIE, token, httponly=True,
@@ -718,7 +718,7 @@ def _service_status():
              and database.get("table_count") == 16)
     return {
         "ok": bool(db_ok and not mode_error),
-        "product": "PROJECT-K", "codename": "RecallOps",
+        "product": "ATHRIX", "codename": "RecallOps",
         "version": VERSION, "data_mode": store.mode, "memory_mode": mode,
         "backend": {"status": "up", "verified": True,
                     "note": "This response itself is the check."},
@@ -756,7 +756,7 @@ def health():
     training, no integrity scan, no writes — safe unauthenticated."""
     store.ping()
     mode, mode_error = validate_memory_config()
-    return {"ok": not mode_error, "product": "PROJECT-K",
+    return {"ok": not mode_error, "product": "ATHRIX",
             "version": VERSION, "data_mode": store.mode,
             "memory_mode": mode, "memory_config_error": mode_error,
             "note": "Liveness only; /api/service-status has detail."}
@@ -782,7 +782,7 @@ def config():
         banners.append("MOCK MEMORY MODE — local TF-IDF recomputed from the stored "
                        "records (simulated stories stay labelled), NOT Hindsight. "
                        "Do not present it as Hindsight.")
-    return {"product": "PROJECT-K", "codename": "RecallOps",
+    return {"product": "ATHRIX", "codename": "RecallOps",
             "title": "AI-Powered Self-Learning Incident Intelligence Agent",
             "team": TEAM, "version": VERSION, "data_mode": store.mode,
             "memory_mode": _memory_mode(),
@@ -804,11 +804,11 @@ def config():
 @app.post("/api/auth/signup")
 def signup(body: Signup, request: Request, response: Response):
     """Create the organisation (+ bulk seed if seed_demo)."""
-    if os.getenv("PROJECT_K_ALLOW_SIGNUP", "1").strip() == "0":
+    if os.getenv("ATHRIX_ALLOW_SIGNUP", "1").strip() == "0":
         raise HTTPException(403, "Sign-up is closed on this deployment. "
                                  "Ask your administrator for an account.")
     _check_rate(request, "signup",
-                _limit_env("PROJECT_K_RATE_SIGNUP_PER_HOUR", 20), 3600)
+                _limit_env("ATHRIX_RATE_SIGNUP_PER_HOUR", 20), 3600)
     result = store.signup(redact(body.name), body.email, body.password,
                           redact(body.org_name))
     if body.seed_demo:
@@ -836,11 +836,11 @@ def login(body: Login, request: Request, response: Response):
     ip = (request.client.host if request is not None and request.client
           else "?")
     buckets = [(f"login:{email}:{ip}",
-                _limit_env("PROJECT_K_RATE_LOGIN_PER_5MIN", 10)),
+                _limit_env("ATHRIX_RATE_LOGIN_PER_5MIN", 10)),
                (f"login-email:{email}",
-                _limit_env("PROJECT_K_RATE_LOGIN_EMAIL_PER_5MIN", 20)),
+                _limit_env("ATHRIX_RATE_LOGIN_EMAIL_PER_5MIN", 20)),
                (f"login-ip:{ip}",
-                _limit_env("PROJECT_K_RATE_LOGIN_IP_PER_5MIN", 50))]
+                _limit_env("ATHRIX_RATE_LOGIN_IP_PER_5MIN", 50))]
     now = time.time()
     with _LOGIN_LOCK:
         for key, limit in buckets:
@@ -939,7 +939,7 @@ def mfa_verify(body: MfaVerify, request: Request, response: Response):
     """Second factor for password/SSO login. Rate-limited; the
     challenge itself also caps attempts and expires in 5 minutes."""
     _check_rate(request, "mfa-verify",
-                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+                _limit_env("ATHRIX_RATE_MFA_PER_5MIN", 20), 300)
     challenge = body.challenge_token or request.cookies.get(
         "projectk_mfa_challenge", "")
     if not challenge:
@@ -962,7 +962,7 @@ def mfa_status(authorization: str = Header(default=""),
 def mfa_enroll(body: MfaPassword, request: Request,
                authorization: str = Header(default="")):
     _check_rate(request, "mfa-enroll",
-                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+                _limit_env("ATHRIX_RATE_MFA_PER_5MIN", 20), 300)
     return store.mfa_enroll(_token(authorization, request), body.password)
 
 
@@ -970,7 +970,7 @@ def mfa_enroll(body: MfaPassword, request: Request,
 def mfa_confirm(body: MfaCode, request: Request,
                 authorization: str = Header(default="")):
     _check_rate(request, "mfa-confirm",
-                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+                _limit_env("ATHRIX_RATE_MFA_PER_5MIN", 20), 300)
     return store.mfa_confirm(_token(authorization, request), body.code)
 
 
@@ -978,7 +978,7 @@ def mfa_confirm(body: MfaCode, request: Request,
 def mfa_disable(body: MfaPasswordCode, request: Request,
                 authorization: str = Header(default="")):
     _check_rate(request, "mfa-disable",
-                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+                _limit_env("ATHRIX_RATE_MFA_PER_5MIN", 20), 300)
     return store.mfa_disable(_token(authorization, request),
                              body.password, body.code)
 
@@ -987,7 +987,7 @@ def mfa_disable(body: MfaPasswordCode, request: Request,
 def mfa_recovery_codes(body: MfaPasswordCode, request: Request,
                        authorization: str = Header(default="")):
     _check_rate(request, "mfa-recovery",
-                _limit_env("PROJECT_K_RATE_MFA_PER_5MIN", 20), 300)
+                _limit_env("ATHRIX_RATE_MFA_PER_5MIN", 20), 300)
     return store.mfa_regenerate_recovery(
         _token(authorization, request), body.password, body.code)
 
@@ -999,7 +999,7 @@ def sso_login(request: Request):
         raise HTTPException(404, "SSO is not configured on this "
                                  "deployment.")
     _check_rate(request, "sso-login",
-                _limit_env("PROJECT_K_RATE_SSO_PER_5MIN", 30), 300)
+                _limit_env("ATHRIX_RATE_SSO_PER_5MIN", 30), 300)
     try:
         url, state, nonce, verifier = _sso.begin_login(cfg)
     except _sso.SsoError as e:
@@ -1022,7 +1022,7 @@ def sso_callback(request: Request, code: str = "", state: str = "",
         raise HTTPException(404, "SSO is not configured on this "
                                  "deployment.")
     _check_rate(request, "sso-callback",
-                _limit_env("PROJECT_K_RATE_SSO_PER_5MIN", 30), 300)
+                _limit_env("ATHRIX_RATE_SSO_PER_5MIN", 30), 300)
     try:
         cookie_state = request.cookies.get("projectk_sso_state", "")
         if error or not code or not state or not cookie_state or \
@@ -1388,7 +1388,7 @@ def incident_analysis(incident_id: str,
                       authorization: str = Header(default=""), request: Request = None):
     """Diagnosis on demand for an existing incident: one bootstrap read,
     then recall+reflect through the backend provider."""
-    _check_rate(request, "analysis", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    _check_rate(request, "analysis", _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
     data = _bootstrap(_token(authorization, request))
     inc = _find_incident(data, incident_id)
     org_id = (data.get("organisation") or {}).get("id")
@@ -1523,7 +1523,7 @@ def memory_recall(body: Recall, authorization: str = Header(default=""), request
     """Memory Centre recall: one bootstrap read + provider recall. Ranked
     candidates with actual score components — not all are relevant, and
     no relevance narrative is invented."""
-    _check_rate(request, "recall", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    _check_rate(request, "recall", _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
     data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
@@ -1589,7 +1589,7 @@ def memory_reflect(body: Reflect, authorization: str = Header(default=""), reque
     """Memory Centre reflect: one bootstrap read + provider recall/reflect.
     Observed patterns are counts derived from stored memories (labelled);
     the provider text is the interpretation, never parsed into fake facts."""
-    _check_rate(request, "reflect", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    _check_rate(request, "reflect", _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
     data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     memories = data["memories"]
@@ -1623,7 +1623,7 @@ def memory_reflect(body: Reflect, authorization: str = Header(default=""), reque
 
 @app.post("/api/deploys/risk-check")
 def deploy_risk(body: DeployRisk, authorization: str = Header(default=""), request: Request = None):
-    _check_rate(request, "deploy-risk", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    _check_rate(request, "deploy-risk", _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
     data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
@@ -1642,7 +1642,7 @@ def deploy_risk(body: DeployRisk, authorization: str = Header(default=""), reque
 def benchmark(authorization: str = Header(default=""), request: Request = None):
     """26 cases, one bootstrap read. (Hindsight mode still makes recall
     calls to Hindsight per case.)"""
-    _check_rate(request, "benchmark", _limit_env("PROJECT_K_RATE_BENCHMARK_PER_MIN", 6))
+    _check_rate(request, "benchmark", _limit_env("ATHRIX_RATE_BENCHMARK_PER_MIN", 6))
     data = _bootstrap(_token(authorization, request))
     provider = get_provider(data["memories"],
                             (data.get("organisation") or {}).get("id"))

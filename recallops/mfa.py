@@ -7,7 +7,7 @@
 - The TOTP secret must be recoverable server-side (unlike a password),
   so it is stored ENCRYPTED, never in plaintext: encrypt-then-MAC with
   an HMAC-SHA256 keystream (counter mode) and an HMAC tag, keyed from
-  ``PROJECT_K_MFA_ENCRYPTION_KEY`` when set, else from a random key file
+  ``ATHRIX_MFA_ENCRYPTION_KEY`` when set, else from a random key file
   created owner-only (0600) beside the database. A database-only leak
   therefore does not reveal MFA secrets; losing BOTH the database and
   the key means users re-enrol (recovery codes still work). In
@@ -28,7 +28,7 @@ from urllib.parse import quote
 
 STEP_SECONDS = 30
 DIGITS = 6
-ISSUER = "PROJECT-K"
+ISSUER = "ATHRIX"
 
 
 def new_secret():
@@ -76,7 +76,7 @@ def otpauth_uri(secret_b32, account):
 # ---------------- secret encryption at rest ----------------
 
 def _key(db_path):
-    env = os.getenv("PROJECT_K_MFA_ENCRYPTION_KEY", "").strip()
+    env = os.getenv("ATHRIX_MFA_ENCRYPTION_KEY", "").strip()
     if env:
         # Any passphrase works; production should use a long random value
         # from a secrets manager. Hashed to a 256-bit key.

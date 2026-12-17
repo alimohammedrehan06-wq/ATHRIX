@@ -112,7 +112,7 @@ def test_guided_styles_are_flat_and_classic():
     block = CSS[CSS.index(".guided{"):CSS.index(".filters{")]
     for banned in ("gradient", "glow", "neon", "box-shadow", "backdrop-filter"):
         assert banned not in block, banned
-    assert "var(--pk-border-strong)" in block
+    assert "var(--ax-border-strong)" in block
     assert ".form,.guided-grid{grid-template-columns:1fr}" in CSS
 
 

@@ -1,8 +1,8 @@
 """Generic OpenID Connect single sign-on (authorization code + PKCE).
 
 Disabled by default; enabled only when ALL of these are set:
-``PROJECT_K_SSO_ISSUER``, ``PROJECT_K_SSO_CLIENT_ID``,
-``PROJECT_K_SSO_CLIENT_SECRET``, ``PROJECT_K_SSO_REDIRECT_URI``.
+``ATHRIX_SSO_ISSUER``, ``ATHRIX_SSO_CLIENT_ID``,
+``ATHRIX_SSO_CLIENT_SECRET``, ``ATHRIX_SSO_REDIRECT_URI``.
 Works with any standards-compliant provider (Google, Microsoft Entra
 ID, Okta, Keycloak, ...); setup notes in docs/sso-setup.md.
 
@@ -18,9 +18,9 @@ Security properties, all enforced here / in the store:
 - Account rules live in the store: an existing (issuer, subject) logs
   in; an email that already has a password account is NOT silently
   linked (account-takeover guard) unless the operator explicitly sets
-  PROJECT_K_SSO_LINK_BY_EMAIL=1 and the IdP asserts a verified email;
+  ATHRIX_SSO_LINK_BY_EMAIL=1 and the IdP asserts a verified email;
   new users are provisioned only for allow-listed email domains when
-  PROJECT_K_SSO_AUTO_PROVISION=1.
+  ATHRIX_SSO_AUTO_PROVISION=1.
 
 Honest status: implemented and fake-IdP tested; NOT verified against a
 live Google/Microsoft tenant from this repo (no tenant credentials).
@@ -50,21 +50,21 @@ class SsoError(RuntimeError):
 
 def sso_config():
     cfg = {
-        "issuer": os.getenv("PROJECT_K_SSO_ISSUER", "").strip().rstrip("/"),
-        "client_id": os.getenv("PROJECT_K_SSO_CLIENT_ID", "").strip(),
-        "client_secret": os.getenv("PROJECT_K_SSO_CLIENT_SECRET", ""),
-        "redirect_uri": os.getenv("PROJECT_K_SSO_REDIRECT_URI", "").strip(),
-        "provider_name": os.getenv("PROJECT_K_SSO_PROVIDER_NAME",
+        "issuer": os.getenv("ATHRIX_SSO_ISSUER", "").strip().rstrip("/"),
+        "client_id": os.getenv("ATHRIX_SSO_CLIENT_ID", "").strip(),
+        "client_secret": os.getenv("ATHRIX_SSO_CLIENT_SECRET", ""),
+        "redirect_uri": os.getenv("ATHRIX_SSO_REDIRECT_URI", "").strip(),
+        "provider_name": os.getenv("ATHRIX_SSO_PROVIDER_NAME",
                                    "your organisation").strip()
         or "your organisation",
         "allowed_domains": [d.strip().lower().lstrip("@") for d in
-                            os.getenv("PROJECT_K_SSO_ALLOWED_DOMAINS", "")
+                            os.getenv("ATHRIX_SSO_ALLOWED_DOMAINS", "")
                             .split(",") if d.strip()],
-        "auto_provision": os.getenv("PROJECT_K_SSO_AUTO_PROVISION", "")
+        "auto_provision": os.getenv("ATHRIX_SSO_AUTO_PROVISION", "")
         .strip() == "1",
-        "link_by_email": os.getenv("PROJECT_K_SSO_LINK_BY_EMAIL", "")
+        "link_by_email": os.getenv("ATHRIX_SSO_LINK_BY_EMAIL", "")
         .strip() == "1",
-        "org_id": os.getenv("PROJECT_K_SSO_ORG_ID", "").strip(),
+        "org_id": os.getenv("ATHRIX_SSO_ORG_ID", "").strip(),
     }
     cfg["enabled"] = bool(cfg["issuer"] and cfg["client_id"]
                           and cfg["client_secret"] and cfg["redirect_uri"])

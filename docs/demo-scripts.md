@@ -1,14 +1,14 @@
 # Demo scripts — word for word, with clicks
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Rules: adapt names/numbers to what this build actually does. Do not read a line the app cannot back up. Memory Off in **this version** is a labelled generic runbook baseline (not an LLM, not a same-model ablation) — the optional LLM layer is disabled by default and is not this baseline, so always say "a generic runbook, no memory consulted". All demo/seed data is simulated and labelled; say so before judges ask. Mention guided symptom intake when you show intake. Pattern ML, if mentioned, is advisory only at 98.19% synthetic held-out accuracy, caveated — never real-world accuracy. Test count, if mentioned, is "284 tests". Presenter and driver should be different people if team size allows.
 
-Stack truth for every script: **local SQLite** = structured records, auth and tenant isolation on the demo laptop (`project-k.db`, persists across restarts); **FastAPI** serves the API + static UI; **Hindsight** is called server-side only (key never in the browser). The offline fallback is this same repo in bannered mock-memory mode (`MEMORY_MODE=mock`, TF-IDF, NOT Hindsight) plus the recorded run.
+Stack truth for every script: **local SQLite** = structured records, auth and tenant isolation on the demo laptop (`athrix.db`, persists across restarts); **FastAPI** serves the API + static UI; **Hindsight** is called server-side only (key never in the browser). The offline fallback is this same repo in bannered mock-memory mode (`MEMORY_MODE=mock`, TF-IDF, NOT Hindsight) plus the recorded run.
 
 **Pace is part of the demo:** click at talking pace and narrate real Hindsight latency instead of hammering Refresh/retry. The UI never polls and bootstrap is reused, so there is no data-service quota to hit; if a Hindsight call is slow or unavailable, say so plainly and use the fallback line below.
 
-Before any script: re-check real Hindsight mode on the local demo laptop that day (live verification was reported PASSED 2026-12-17 on Rehan's laptop — `../evidence/hindsight-live-2026-12-17.md` — but the demo bank/build you show must work on camera), mock banner absent, demo organisation + Hindsight bank seeded and warmed, guided symptom intake reachable, `project-k.db` backed up (app stopped), notifications off, zoom readable, backup video local, this repo in bannered mock-memory mode fallback open on the second laptop, labelled as mock if used.
+Before any script: re-check real Hindsight mode on the local demo laptop that day (live verification was reported PASSED 2026-12-17 on Rehan's laptop — `../evidence/hindsight-live-2026-12-17.md` — but the demo bank/build you show must work on camera), mock banner absent, demo organisation + Hindsight bank seeded and warmed, guided symptom intake reachable, `athrix.db` backed up (app stopped), notifications off, zoom readable, backup video local, this repo in bannered mock-memory mode fallback open on the second laptop, labelled as mock if used.
 
 ## RECORD NOW — primary demo video script (about 3 minutes 30 seconds)
 
@@ -28,7 +28,7 @@ because the recording must show what is on screen that day.
       guided symptom intake reachable from New incident
 - [ ] Notifications off, no keys/`.env`/private tabs anywhere on screen,
       browser zoom readable on a phone, cursor visible
-- [ ] One off-camera click-through done; backup copy of `project-k.db`
+- [ ] One off-camera click-through done; backup copy of `athrix.db`
       made with the app stopped; this script open on a second screen
 - [ ] If anything on screen differs from a line below, change the line,
       not the truth. Never call mock TF-IDF "Hindsight".
@@ -39,13 +39,13 @@ a wait to fake instant results (a disclosed cut is fine).**
 
 | Time | Screen action | Narration (word for word) |
 |---|---|---|
-| 0:00–0:20 | [Title/overview on screen. Point at the simulated-data label and the Hindsight status. No mock banner.] | "Hi, I'm Mohammad Rehan Ali, from PROJECT-K. Dasari Sumith is our team leader, and G. Sree Satvik Reddy is our third member. This is PROJECT-K, our self-learning incident intelligence agent for HackwithHyderabad 4.0. The demo data is simulated, and it is labelled that way on screen." |
+| 0:00–0:20 | [Title/overview on screen. Point at the simulated-data label and the Hindsight status. No mock banner.] | "Hi, I'm Mohammad Rehan Ali, from ATHRIX. Dasari Sumith is our team leader, and G. Sree Satvik Reddy is our third member. This is ATHRIX, our self-learning incident intelligence agent for HackwithHyderabad 4.0. The demo data is simulated, and it is labelled that way on screen." |
 | 0:20–0:45 | [Click New incident. Show the guided symptom intake: move slowly through its prompts — service, symptoms, recent change, impact — using the prepared simulated checkout incident. Do not type secrets or long logs.] | "Every team knows this night. Checkout hangs, a tired engineer applies the obvious fix, and three weeks later a different person repeats the same mistake. Our guided symptom intake asks for the service, the symptoms, the recent change and the impact, so the incident is structured before any memory is consulted." |
-| 0:45–1:10 | [Submit the incident. While it loads, keep the cursor still. If Reflect takes several seconds, use the fill line in the next row and wait.] | "Checkout is timing out, and the database connection pool is saturated. The obvious move is to restart the database. PROJECT-K is now recalling prior experience from Hindsight, and reflecting on what it finds. This can take a few seconds, and I am leaving that wait in." |
+| 0:45–1:10 | [Submit the incident. While it loads, keep the cursor still. If Reflect takes several seconds, use the fill line in the next row and wait.] | "Checkout is timing out, and the database connection pool is saturated. The obvious move is to restart the database. ATHRIX is now recalling prior experience from Hindsight, and reflecting on what it finds. This can take a few seconds, and I am leaving that wait in." |
 | 1:10–1:40 | [Diagnosis visible. Point first at the evidence/source incidents, then at the red Do-NOT / warning area, then at the outcome labels.] | "It does not just find the old incident. It remembers the outcome. Restarting the database was temporary last time; the failure came back, because the restart only cleared leaked sessions. The verified fix addressed the connection leak in Payments. So the warning is the product: do not repeat a fix that memory shows only hid the problem. Every claim about the past is cited, and a recalled experience is a possible lead, not proof." |
 | 1:40–2:05 | [Show Memory On vs Off / the labelled generic-runbook baseline if visible; otherwise stay on the diagnosis and point at the labels.] | "Without memory, this comparison is a labelled generic runbook, no memory consulted, and the restart is suggested again. With Hindsight memory, the same restart is in the warning area. Memory changed the decision, not just the wording. A human still approves every action; nothing auto-executes." |
 | 2:05–2:35 | [Record the outcome live: Suggested, then Attempted, then engineer-confirmed Verified successful with the prepared evidence text. Submit. Open Memory Centre and show the retained record / reference if displayed.] | "Now it learns in front of you. A suggestion is not verification. We mark the action attempted, then an engineer confirms it verified successful, with evidence. Only then is the experience retained into Hindsight, so the next person on call inherits this night, including what failed before." |
-| 2:35–3:00 | [Submit or open the prepared differently worded related incident, or show Recall in Memory Centre. Point at score/source/outcome label. Then show the fresh/novel incident result if prepared.] | "A differently worded incident can recall that experience, with its source and outcome label shown. And when there is no relevant history, PROJECT-K says so instead of inventing a cause. In an outage, a confident wrong answer is worse than no answer." |
+| 2:35–3:00 | [Submit or open the prepared differently worded related incident, or show Recall in Memory Centre. Point at score/source/outcome label. Then show the fresh/novel incident result if prepared.] | "A differently worded incident can recall that experience, with its source and outcome label shown. And when there is no relevant history, ATHRIX says so instead of inventing a cause. In an outage, a confident wrong answer is worse than no answer." |
 | 3:00–3:20 | [Show Reflect / Memory Centre patterns with source ids, or the analytics/tools view only if it matches the narration. Do not show a benchmark number unless its caveats are on screen.] | "Reflect then summarises patterns across retained experiences, with source references you can audit. Our pattern model is advisory only: ninety-eight point five percent on a synthetic held-out set, with caveats in the repo. That is not real-world accuracy, and it does not replace Hindsight memory." |
 | 3:20–3:35 | [Back to overview/title. Simulated label still visible. Stop.] | "Formal interface, local SQLite records, Hindsight memory server-side, and one hundred eighty plus tests. We don't remember incidents. We remember which fixes failed. Thank you." |
 
@@ -69,8 +69,8 @@ behind him. Say word for word:
 | Time | Screen action | Narration (word for word) |
 |---|---|---|
 | 0:00–0:08 | [Face camera or title + app overview] | "We don't remember incidents. We remember which fixes failed." |
-| 0:08–0:22 | [Guided symptom intake, then submit the simulated checkout incident] | "I'm Rehan, from PROJECT-K at HackwithHyderabad 4.0. Checkout is hanging, and the obvious fix is restarting the database." |
-| 0:22–0:38 | [Diagnosis: evidence, then red warning area] | "PROJECT-K remembers that restart was only temporary. The real cause was a connection leak, so it warns us before we repeat the mistake, with evidence cited." |
+| 0:08–0:22 | [Guided symptom intake, then submit the simulated checkout incident] | "I'm Rehan, from ATHRIX at HackwithHyderabad 4.0. Checkout is hanging, and the obvious fix is restarting the database." |
+| 0:22–0:38 | [Diagnosis: evidence, then red warning area] | "ATHRIX remembers that restart was only temporary. The real cause was a connection leak, so it warns us before we repeat the mistake, with evidence cited." |
 | 0:38–0:50 | [Outcome confirmed, then Memory Centre] | "An engineer confirms the real fix, Hindsight retains it, and the next person inherits the lesson. Simulated demo data, labelled. Links in the description." |
 
 
@@ -79,8 +79,8 @@ behind him. Say word for word:
 **[0:00 — New incident page. Click the simulated scenario: "Checkout is hanging" / the false-fix scenario]**
 "Checkout is down. Payments is timing out and the database connection pool is saturated. A tired engineer, and a normal AI with no memory, would restart the database."
 
-**[0:15 — Diagnosis loads. If slow, fill: "PROJECT-K is recalling past incidents and recent changes from Hindsight, then reflecting on what it found."]**
-"PROJECT-K remembers what happened last time. Likely cause: a connection leak in Payments, with evidence — INC-1001 and INC-1002. And this red box is the product: do not restart the database. We tried that in INC-1001. It was temporary. The failure came back in two hours, because the restart only cleared the leaked sessions."
+**[0:15 — Diagnosis loads. If slow, fill: "ATHRIX is recalling past incidents and recent changes from Hindsight, then reflecting on what it found."]**
+"ATHRIX remembers what happened last time. Likely cause: a connection leak in Payments, with evidence — INC-1001 and INC-1002. And this red box is the product: do not restart the database. We tried that in INC-1001. It was temporary. The failure came back in two hours, because the restart only cleared the leaked sessions."
 
 **[0:40 — Incident detail: Memory on vs off section]**
 "Same incident. Without Hindsight memory — a generic runbook, no memory consulted — the restart is suggested again. With Hindsight, it is in the red box. The data is simulated and labelled; the memory behaviour is the point."
@@ -91,7 +91,7 @@ behind him. Say word for word:
 ## 3-minute version
 
 **[0:00 — Overview, then New incident]**
-"Hi, we're PROJECT-K, and this is PROJECT-K. Every engineering team has had this night: something breaks, the person on call fixes it at 3 a.m., and three weeks later it breaks again — and a different person makes the exact same mistake. The knowledge existed. It just wasn't there when it mattered. PROJECT-K is an incident agent with Hindsight memory, and the important part is what it remembers: not just incidents, but which fixes were engineer-verified, which failed, and which only hid the problem. All the data you'll see is simulated, and it's labelled that way."
+"Hi, we're ATHRIX, and this is ATHRIX. Every engineering team has had this night: something breaks, the person on call fixes it at 3 a.m., and three weeks later it breaks again — and a different person makes the exact same mistake. The knowledge existed. It just wasn't there when it mattered. ATHRIX is an incident agent with Hindsight memory, and the important part is what it remembers: not just incidents, but which fixes were engineer-verified, which failed, and which only hid the problem. All the data you'll see is simulated, and it's labelled that way."
 
 **[0:30 — Click: inject the false-fix scenario]**
 "Checkout is hanging. Payments is timing out, the database connection pool is saturated, idle sessions are climbing. [While it loads: The agent is recalling past incidents and recent changes from Hindsight — semantic, keyword, graph, and temporal search together — and then reflecting on what it found.]"
@@ -106,7 +106,7 @@ behind him. Say word for word:
 "Now it learns in front of you. We apply the real fix, confirm Verified successful with evidence (Suggested → Attempted → confirmed; no auto-conversion), and retain the outcome into Hindsight. [Click: Memory Centre.] That memory, and the correction to the old belief that a restart fixes this, are now part of the bank. The next person on call inherits this night."
 
 **[2:20 — Click: Deploy Risk. Pre-filled http-lib upgrade for Orders. Run check]**
-"And it doesn't only react. Before we deploy an http-lib upgrade to Orders, we ask PROJECT-K. It remembers this dependency caused trouble before, and which response made it worse. It warns us before the outage, not after." [Only keep the middle sentence if the final seed/UI shows exactly that.]
+"And it doesn't only react. Before we deploy an http-lib upgrade to Orders, we ask ATHRIX. It remembers this dependency caused trouble before, and which response made it worse. It warns us before the outage, not after." [Only keep the middle sentence if the final seed/UI shows exactly that.]
 
 **[2:45 — Close]**
 "When it has no relevant history, it says so instead of inventing a cause — we can show you that too. A future import could start from postmortems a team already has (not built yet), no production access needed, and a human approves every action. We don't remember incidents. We remember which fixes failed. Thank you — happy to take questions, or you can pick the next failure yourselves."
@@ -155,7 +155,7 @@ Hindsight latency, never hammer Refresh (the UI never polls).
 
 | Time | Action | Say / show |
 |---|---|---|
-| 0:00-0:40 | Introduce PROJECT-K and repeated incidents | "Teams repeatedly investigate similar failures. PROJECT-K turns verified investigations into reusable experience. Data is synthetic and labelled." |
+| 0:00-0:40 | Introduce ATHRIX and repeated incidents | "Teams repeatedly investigate similar failures. ATHRIX turns verified investigations into reusable experience. Data is synthetic and labelled." |
 | 0:40-1:30 | Submit first synthetic database incident | Structured facts vs hypotheses; initially empty/low-relevance memory, said plainly |
 | 1:30-2:20 | Suggested -> Attempted -> engineer-confirmed outcome with evidence | AI suggestion is not verification; a human confirms |
 | 2:20-3:00 | Retain; open Memory Centre | Retain panel: reference, timestamp, provider |

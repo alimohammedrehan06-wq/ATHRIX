@@ -1,6 +1,6 @@
-# Suitable open-source repositories — evaluated for PROJECT-K
+# Suitable open-source repositories — evaluated for ATHRIX
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent
 > (RecallOps). Stack today: FastAPI + local SQLite + static JS, Hindsight
 > memory, stdlib Naive Bayes pattern ML, guided symptom intake.
 > `requirements.txt` is deliberately tiny (FastAPI/uvicorn/pydantic/
@@ -41,7 +41,7 @@ no judged requirement. What *is* integrated now is reference-level:
    attribution, do not paste text wholesale).
 3. **A concrete, stdlib-only webhook design** (see "Monitoring
    webhooks" below) — Grafana/Alertmanager/Sentry all POST JSON, so
-   PROJECT-K needs no vendor SDK to receive alerts later; it needs an
+   ATHRIX needs no vendor SDK to receive alerts later; it needs an
    authenticated endpoint design, which is a deliberate next step, not
    a dependency.
 
@@ -64,21 +64,21 @@ the reason in the table.
 | [logpai/Drain3](https://github.com/logpai/Drain3) | MIT (`LICENSE.txt`, IBM + Drain3 contributors) | 920 stars, updated 2026-12-17 | Streaming log-template mining: turn pasted raw logs into templates ("connection to `<*>` timed out") before pattern ML / recall. Small Python library; verified `pyproject.toml` deps are `jsonpickle` + `cachetools` (redis/kafka optional). Still two new pinned deps + persistence-state design (where templates live per org) to test on Windows. | **Defer — first code candidate after the demo.** Spike: pin, template a pasted log in intake, keep advisory-only |
 | [logpai/logparser](https://github.com/logpai/logparser) | Per-parser licences in `LICENSE.md` (e.g. Drain, AEL, IPLoM, LFA, LKE: Apache-2.0) — check each parser before use | 2,002 stars, updated 2026-12-17 | Research toolkit of many log parsers; useful to *compare* Drain against alternatives offline. Heavier and more research-grade than Drain3; mixed per-component licensing needs care. | **Defer** — offline comparison only; Drain3 is the product-shaped option |
 | [scikit-learn/scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause (`COPYING`) | 68,557 stars, updated 2026-12-17 | Proper ML (TF-IDF, calibrated classifiers, metrics) to replace/benchmark the stdlib Naive Bayes. Pulls numpy/scipy compiled wheels — a big jump from the current zero-ML-dependency install, and the parallel pattern-ML work must not be destabilised now. | **Defer** — benchmark offline against the stdlib model first; adopt only if it clearly wins |
-| [yzhao062/pyod](https://github.com/yzhao062/pyod) | BSD-2-Clause (`LICENSE`) | 10,129 stars, updated 2026-12-17 | 60+ anomaly detectors for metric/log-volume series. PROJECT-K has no time-series ingestion today, so there is nothing real to detect anomalies *in* yet; also a heavy scientific stack. | **Reject for this build** — revisit only if metric ingestion exists |
+| [yzhao062/pyod](https://github.com/yzhao062/pyod) | BSD-2-Clause (`LICENSE`) | 10,129 stars, updated 2026-12-17 | 60+ anomaly detectors for metric/log-volume series. ATHRIX has no time-series ingestion today, so there is nothing real to detect anomalies *in* yet; also a heavy scientific stack. | **Reject for this build** — revisit only if metric ingestion exists |
 
 ## 3. Runbooks, alert management and error tracking (whole platforms)
 
-These are platforms PROJECT-K would integrate *with* or learn from —
+These are platforms ATHRIX would integrate *with* or learn from —
 not libraries to embed. Running any of them beside the demo adds a
 second service, database and login for judges to trip over.
 
 | Repository | Licence (verified) | Signal 2026-12-17 | What it would add · cost/risk | Verdict |
 |---|---|---|---|---|
-| [keephq/keep](https://github.com/keephq/keep) | MIT outside `ee/`; `ee/` under its own licence (`LICENSE` states both) | 12,633 stars, updated 2026-12-17 | Open-source AIOps/alert-management platform — the closest "competitor/reference" for alert deduplication and workflow ideas. A full platform; embedding it would swallow PROJECT-K. | **Defer** — study alert-dedup/workflow design; do not embed |
-| [getsentry/sentry](https://github.com/getsentry/sentry) | **FSL-1.1-Apache-2.0** (Functional Source License, `LICENSE.md`) — source-available, *not* a permissive open-source licence | 46,004 stars, updated 2026-12-17 | The error-tracking platform itself. Self-hosting is heavy, and the licence restricts competing use — do not copy code. PROJECT-K should *receive* Sentry webhooks (below), not become Sentry. | **Reject** as code/platform; integrate via webhook instead |
-| [getsentry/sentry-python](https://github.com/getsentry/sentry-python) | MIT (`LICENSE`, Functional Software, Inc. dba Sentry) | 2,226 stars, updated 2026-12-15 | Official SDK to report PROJECT-K's *own* crashes to a Sentry account. Lightweight and licence-clean, but needs an account/DSN, sends error data off-laptop (privacy/redaction review), and adds nothing judges asked for. | **Defer** — optional post-demo ops choice, off by default like Groq |
-| [errbit/errbit](https://github.com/errbit/errbit) | MIT-style permission notice (`LICENSE`, © 2010–2026 Errbit Team) | 4,267 stars, updated 2026-12-16 | Self-hosted, Airbrake-compatible error catcher (Ruby). A second stack/service to run; PROJECT-K is an incident-memory agent, not an error catcher. | **Reject for this build** |
-| [louislam/uptime-kuma](https://github.com/louislam/uptime-kuma) | MIT (`LICENSE`) | 95,651 stars, updated 2026-12-17 | Self-hosted uptime monitoring; could *generate* demo alerts that PROJECT-K ingests via webhook. Another service to install/demo; synthetic fixture incidents already cover the demo. | **Defer** — possible demo alert source later, never a dependency |
+| [keephq/keep](https://github.com/keephq/keep) | MIT outside `ee/`; `ee/` under its own licence (`LICENSE` states both) | 12,633 stars, updated 2026-12-17 | Open-source AIOps/alert-management platform — the closest "competitor/reference" for alert deduplication and workflow ideas. A full platform; embedding it would swallow ATHRIX. | **Defer** — study alert-dedup/workflow design; do not embed |
+| [getsentry/sentry](https://github.com/getsentry/sentry) | **FSL-1.1-Apache-2.0** (Functional Source License, `LICENSE.md`) — source-available, *not* a permissive open-source licence | 46,004 stars, updated 2026-12-17 | The error-tracking platform itself. Self-hosting is heavy, and the licence restricts competing use — do not copy code. ATHRIX should *receive* Sentry webhooks (below), not become Sentry. | **Reject** as code/platform; integrate via webhook instead |
+| [getsentry/sentry-python](https://github.com/getsentry/sentry-python) | MIT (`LICENSE`, Functional Software, Inc. dba Sentry) | 2,226 stars, updated 2026-12-15 | Official SDK to report ATHRIX's *own* crashes to a Sentry account. Lightweight and licence-clean, but needs an account/DSN, sends error data off-laptop (privacy/redaction review), and adds nothing judges asked for. | **Defer** — optional post-demo ops choice, off by default like Groq |
+| [errbit/errbit](https://github.com/errbit/errbit) | MIT-style permission notice (`LICENSE`, © 2010–2026 Errbit Team) | 4,267 stars, updated 2026-12-16 | Self-hosted, Airbrake-compatible error catcher (Ruby). A second stack/service to run; ATHRIX is an incident-memory agent, not an error catcher. | **Reject for this build** |
+| [louislam/uptime-kuma](https://github.com/louislam/uptime-kuma) | MIT (`LICENSE`) | 95,651 stars, updated 2026-12-17 | Self-hosted uptime monitoring; could *generate* demo alerts that ATHRIX ingests via webhook. Another service to install/demo; synthetic fixture incidents already cover the demo. | **Defer** — possible demo alert source later, never a dependency |
 
 *Checked and excluded:* `GlitchTip/GlitchTip` on GitHub is only a
 readme-config repo (3 stars, updated 2026-08-02), not the product
@@ -87,7 +87,7 @@ codebase, so no licence/fit claim is made for it here.
 ## 4. Monitoring webhooks (Sentry / Grafana / Prometheus)
 
 No repository needs to be adopted for this — it is an endpoint
-PROJECT-K should build itself with stdlib/FastAPI, because all three
+ATHRIX should build itself with stdlib/FastAPI, because all three
 senders POST JSON:
 
 - **Grafana** ([grafana/grafana](https://github.com/grafana/grafana),
@@ -112,7 +112,7 @@ senders POST JSON:
 
 **Verdict: defer the endpoint, design is ready.** The blocker is not
 code weight, it is tenancy and secrets: a webhook has no logged-in
-user, so PROJECT-K first needs a per-organisation webhook secret
+user, so ATHRIX first needs a per-organisation webhook secret
 (hashed at rest like session tokens), an org-mapping rule, replay/
 dedupe keys (Grafana/Alertmanager fingerprint + `groupKey`; Sentry
 event/issue id), a payload-size cap, and redaction before anything is
@@ -146,7 +146,7 @@ labelled honestly and never be the only path. Not implemented today.
 
 ## 7. Embeddings / search
 
-Hindsight already owns semantic memory for PROJECT-K; a second vector
+Hindsight already owns semantic memory for ATHRIX; a second vector
 store would compete with the judged core and invite "which memory is
 real?" confusion. These are therefore all defer/reject *for the demo*,
 however good they are.
@@ -169,7 +169,7 @@ however good they are.
   platform code or claim it as an open-source component.
 - **Copyleft:** Grafana is AGPL-3.0. Receiving its documented webhook
   JSON is fine; embedding/copying its code would impose AGPL
-  obligations on PROJECT-K.
+  obligations on ATHRIX.
 - **Split licensing:** Keep is MIT outside `ee/`; logparser licences
   vary per parser. Check the specific directory/component before any
   reuse, and keep the copyright/licence notice with any adapted code.

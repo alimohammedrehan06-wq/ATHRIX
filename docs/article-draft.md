@@ -1,14 +1,14 @@
 # We built an agent that remembers which fixes failed
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
-*Draft for [PLATFORM]. By [AUTHOR — Dasari Sumith / Mohammad Rehan Ali / G. Sree Satvik Reddy], PROJECT-K, HackwithHyderabad 4.0. Fill placeholders, insert only measured numbers, and check the official content guide when organisers share it — we did not have that link when drafting. Ready to personalise and publish once links/screenshots are final; do not publish a number or screenshot the final build does not support.*
+*Draft for [PLATFORM]. By [AUTHOR — Dasari Sumith / Mohammad Rehan Ali / G. Sree Satvik Reddy], ATHRIX, HackwithHyderabad 4.0. Fill placeholders, insert only measured numbers, and check the official content guide when organisers share it — we did not have that link when drafting. Ready to personalise and publish once links/screenshots are final; do not publish a number or screenshot the final build does not support.*
 
 Every engineering team knows this night. Something breaks at 3 a.m. The person on call fixes it, or thinks they did, and goes back to sleep. Three weeks later it breaks again. A different person is on call. They try the obvious fix — the same obvious fix that only hid the problem last time.
 
 The knowledge existed. It was in a ticket, a chat thread, maybe a postmortem. It just was not there when the alert fired.
 
-That is the problem we built PROJECT-K for: an incident-response agent with Hindsight persistent memory, a formal classic interface, and guided symptom intake that structures service, symptoms, recent change and impact before memory is consulted. Our one insight is simple. **Do not just remember incidents. Remember which fixes worked, which failed, and which were only temporary.**
+That is the problem we built ATHRIX for: an incident-response agent with Hindsight persistent memory, a formal classic interface, and guided symptom intake that structures service, symptoms, recent change and impact before memory is consulted. Our one insight is simple. **Do not just remember incidents. Remember which fixes worked, which failed, and which were only temporary.**
 
 [SCREENSHOT: red Do-NOT box, simulated-data label visible]
 
@@ -16,7 +16,7 @@ That is the problem we built PROJECT-K for: an incident-response agent with Hind
 
 Checkout is hanging. Payments is timing out, the database connection pool is saturated. The obvious move is to restart the database.
 
-PROJECT-K says no. It remembers INC-1001, where that restart was temporary — the failure returned in two hours, because the restart only cleared leaked sessions. It remembers INC-1002, where the real cause was found: a connection leak in Payments, on failed checkout paths that never closed database connections. So the diagnosis comes with evidence cards, confidence with reasons, and a red box: **Do NOT do this.**
+ATHRIX says no. It remembers INC-1001, where that restart was temporary — the failure returned in two hours, because the restart only cleared leaked sessions. It remembers INC-1002, where the real cause was found: a connection leak in Payments, on failed checkout paths that never closed database connections. So the diagnosis comes with evidence cards, confidence with reasons, and a red box: **Do NOT do this.**
 
 All of our demo data is simulated and labelled that way. We will keep saying that, because honesty is part of the product.
 
@@ -36,7 +36,7 @@ The stack is deliberately boring: **local SQLite** holds the structured records,
 
 1. **Reactive, but specific.** A known failure gets a possible cause needing verification, evidence, and the fix to avoid.
 2. **Honest when ignorant.** A novel incident gets "no relevant history", not a confident guess. That sentence took real work: an evidence threshold with scores shown, and tests to protect it.
-3. **Proactive.** Before a risky deploy, you can ask PROJECT-K what memory says. Warning before the outage beats explaining after it.
+3. **Proactive.** Before a risky deploy, you can ask ATHRIX what memory says. Warning before the outage beats explaining after it.
 
 And after every incident, the outcome is retained live. Ask again, and the answer changes. That learning loop is the demo we rehearsed most.
 
@@ -76,6 +76,6 @@ Limitations, plainly: simulated stories, a small bank, cases written by the same
 
 Import a real team's postmortems — that is the adoption path anyway, no production access needed — then pilot with one team and measure repeated incidents. Per-service mental models and real alert import come after that, in that order.
 
-We are PROJECT-K: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Coding agents helped us build, as the hackathon allowed; Band AI desktop use: [GENUINE USE ONLY — delete this clause if there is nothing genuine to report yet]. Code: [GITHUB LINK]. Demo: [VIDEO LINK].
+We are ATHRIX: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Coding agents helped us build, as the hackathon allowed; Band AI desktop use: [GENUINE USE ONLY — delete this clause if there is nothing genuine to report yet]. Code: [GITHUB LINK]. Demo: [VIDEO LINK].
 
 We don't remember incidents. We remember which fixes failed.

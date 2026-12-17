@@ -1,5 +1,5 @@
 "use strict";
-/* PROJECT-K SPA (Role A) — hash routing, so refresh/back work with no
+/* ATHRIX SPA (Role A) — hash routing, so refresh/back work with no
    rewrites. Data discipline (docs/API_CONTRACT.md): /api/config + one
    consolidated /api/bootstrap are loaded once and
    reused for dashboard, history, analytics, Memory Centre lists and
@@ -57,7 +57,7 @@ function toast(msg, kind) {
    every icon, no CDN or icon font. Icons are decorative — every control
    also has a text label, so nothing is icon-only. */
 const ICON_PATHS = {
-  brand: '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
+  brand: '<path d="M5 20L12 4l7 16M8.2 14.5h7.6"/>'  /* ATHRIX "A" monogram */,
   overview: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
   new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   history: '<path d="M4 6h16M4 12h16M4 18h10"/>',
@@ -365,11 +365,11 @@ function counts(rows, keyFn) {
    the formal muted palette: navy suggested/medium, ochre attempted/high,
    forest verified, brick red failed/critical, muted plum inconclusive,
    slate low/unspecified. Uncategorised bars default to navy. */
-const BAR_COLOURS = { critical: "var(--pk-danger)", high: "var(--pk-warning)",
-  medium: "var(--pk-info)", low: "var(--pk-neutral)", unspecified: "var(--pk-unspecified)",
-  verified_successful: "var(--pk-success)", failed: "var(--pk-danger)",
-  inconclusive: "var(--pk-violet)", suggested: "var(--pk-info)",
-  attempted: "var(--pk-warning)", open: "var(--pk-warning)", resolved: "var(--pk-success)" };
+const BAR_COLOURS = { critical: "var(--ax-danger)", high: "var(--ax-warning)",
+  medium: "var(--ax-info)", low: "var(--ax-neutral)", unspecified: "var(--ax-unspecified)",
+  verified_successful: "var(--ax-success)", failed: "var(--ax-danger)",
+  inconclusive: "var(--ax-violet)", suggested: "var(--ax-info)",
+  attempted: "var(--ax-warning)", open: "var(--ax-warning)", resolved: "var(--ax-success)" };
 const chartValue = (row) => (typeof row.value === "number" && isFinite(row.value)) ? row.value : null;
 /* Records whose state is outside the known list stay visible instead of
    being silently dropped from a chart total. */
@@ -608,7 +608,7 @@ function shell(active, title, bodyHtml) {
   $("#app").innerHTML = `<div class="layout">
     <aside class="sidebar" id="sidebar">
       <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">${icon("brand")}</span>
-        <span><span class="brand-name">PROJECT-K</span>
+        <span><span class="brand-name">ATHRIX</span>
         <span class="brand-sub">${esc(c.title || "AI-Powered Self-Learning Incident Intelligence Agent")}</span></span></a>
       <nav class="side-nav" aria-label="Primary">
         ${NAV.map(([r, label, ic]) => `<a href="#/${esc(r)}" ${active === r ? 'aria-current="page"' : ""}>${icon(ic)}<span>${esc(label)}</span></a>`).join("")}
@@ -630,7 +630,7 @@ function shell(active, title, bodyHtml) {
       </header>
       ${c.banner ? `<div class="banner" role="note">${icon("alert")}<span>${esc(c.banner)}</span></div>` : ""}
       <main id="main" tabindex="-1">${bodyHtml}</main>
-      <footer class="app-foot">PROJECT-K · ${(c.team || []).map((t) => esc(t.name)).join(" · ")}
+      <footer class="app-foot">ATHRIX · ${(c.team || []).map((t) => esc(t.name)).join(" · ")}
         · Simulated data is labelled; mock memory is never presented as Hindsight.</footer>
     </div></div>`;
   const setNav = (open, refocus) => {
@@ -677,7 +677,7 @@ function authPage(mode) {
   const challenge = !signup ? mfaChallengeToken() : "";
   if (challenge) {
     $("#app").innerHTML = `<main id="main" class="auth-wrap" tabindex="-1">
-      <p class="kicker">PROJECT-K</p><h1>Two-factor verification</h1>
+      <p class="kicker">ATHRIX</p><h1>Two-factor verification</h1>
       <section class="card"><h2>Enter your code</h2>
         <p class="hint">Enter the 6-digit code from your authenticator app,
         or one of your recovery codes. This attempt expires in 5 minutes.</p>
@@ -710,7 +710,7 @@ function authPage(mode) {
   }
   $("#app").innerHTML = `<main id="main" class="auth-wrap" tabindex="-1">
     <span class="brand-mark" aria-hidden="true">${icon("brand")}</span>
-    <p class="kicker">PROJECT-K</p>
+    <p class="kicker">ATHRIX</p>
     <h1>${esc(c.title || "AI-Powered Self-Learning Incident Intelligence Agent")}</h1>
     <p class="mut">What the agent knows, suspects, recalled, and what a human verified — kept visibly separate.</p>
     <p class="btn-row">${modePills()}</p>
@@ -995,7 +995,7 @@ function newIncidentPage() {
       ${field("f-sev", "Severity" + req,
         `<select id="f-sev" name="severity" required><option value="">Choose…</option>
          ${(c.severities || []).map((s) => `<option value="${esc(s)}">${esc(titleCase(s))}</option>`).join("")}</select>`,
-        "Your assessment — PROJECT-K does not invent one.")}
+        "Your assessment — ATHRIX does not invent one.")}
       ${field("f-when", "Occurrence time",
         `<input id="f-when" name="occurred_at" type="datetime-local">`,
         "Optional. Entered in your local time, stored and shown in UTC.")}
@@ -1190,7 +1190,7 @@ function analysisHtml(cached) {
       </article>`).join("")}`
     : `<div class="alert alert-info"><b>No relevant memory found.</b>
         <p>That is a valid result, not a failure: retrieved evidence stayed below the transparent threshold,
-        so PROJECT-K will not guess a cause or dress weak neighbours up as leads. Investigate as a new
+        so ATHRIX will not guess a cause or dress weak neighbours up as leads. Investigate as a new
         incident, then confirm the outcome so the next one can learn from it.</p></div>`}
     <details><summary>How retrieval decided (actual scores and thresholds)</summary>
       <dl class="facts">
@@ -1208,7 +1208,7 @@ function analysisHtml(cached) {
     </details>
     ${doNotDoHtml(a.do_not_do)}
     <h3>Suggested next step — investigation leads</h3>
-    <p class="hint">Leads for an engineer to check, not instructions. PROJECT-K performs
+    <p class="hint">Leads for an engineer to check, not instructions. ATHRIX performs
     no automatic remediation, restart, deployment or database change.</p>
     ${(a.suggestions || []).map((s, i) => `<article class="action-card">
       <p>${outcomeBadge("suggested", null, s.state_label)} <b>${esc(s.action_text)}</b></p>
@@ -1252,7 +1252,7 @@ function actionCard(a) {
   return `<article class="action-card">
     <p>${outcomeBadge(a.state, null, a.state_label)} <b>${esc(a.action_text)}</b>
       ${a.dangerous ? `<span class="badge sev-critical">Dangerous — human approval required</span>` : ""}</p>
-    <p class="mut">Source: ${esc(a.source === "ai_suggestion" ? "PROJECT-K suggestion" : "engineer")}
+    <p class="mut">Source: ${esc(a.source === "ai_suggestion" ? "ATHRIX suggestion" : "engineer")}
       · recorded by ${esc(a.created_by_name || "unknown")} · ${esc(fmtTime(a.created_at_text))}
       ${a.attempted_by_name ? `<br>Attempted by ${esc(a.attempted_by_name)} · ${esc(fmtTime(a.attempted_at))}` : ""}
       ${a.confirmed_by_name ? `<br>Confirmed by ${esc(a.confirmed_by_name)} · ${esc(fmtTime(a.confirmed_at))}` : ""}
@@ -1552,7 +1552,7 @@ function memoryPage() {
   const seed = b.memories.filter((m) => !(m.source === "live-outcome" || !m.simulated));
   const act = b.memory_activity || {}, obs = b.observations || { observations: [] };
   shell("memory", "Memory Centre", `
-    ${pageHead("Hindsight Memory Centre", "Persistent memory is the centre of PROJECT-K: Retain engineer-confirmed experiences, Recall potentially relevant ones, Reflect over what has accumulated. In mock mode every area says so — mock is never presented as Hindsight.")}
+    ${pageHead("Hindsight Memory Centre", "Persistent memory is the centre of ATHRIX: Retain engineer-confirmed experiences, Recall potentially relevant ones, Reflect over what has accumulated. In mock mode every area says so — mock is never presented as Hindsight.")}
     <section class="card"><h2>Connection state</h2><div id="statusArea">${serviceStatusHtml(cfg().service_status)}</div></section>
 
     <section class="card"><h2>Retain — experiences actually stored</h2>
@@ -1896,7 +1896,7 @@ function toolsPage() {
         <h3>Suggested pre-checks</h3><ul>${(r.pre_checks || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         ${doNotDoHtml(r.do_not_do)}
         ${(r.evidence || []).length ? `<h3>Evidence</h3>${r.evidence.map((m) => memoryCard(m)).join("")}` : ""}
-        <p class="hint">Decision support only — PROJECT-K never deploys, blocks or rolls back anything.</p>`;
+        <p class="hint">Decision support only — ATHRIX never deploys, blocks or rolls back anything.</p>`;
     } catch (e) { showError(out, e); } finally { setBusy(btn, false); }
   };
   $("#mlPredictForm").onsubmit = async (ev) => {
@@ -2134,7 +2134,7 @@ function helpPage() {
       <li>The engineer investigates and records what was actually attempted.</li>
       <li>Only an engineer-confirmed outcome is retained — Verified successful needs evidence; Failed and Inconclusive are kept as useful history.</li>
       <li>The next similar incident can recall it, and Reflect can surface recurring patterns.</li></ol>
-      <p>PROJECT-K is decision support. It never executes commands, deploys, or remediates production.</p></section>
+      <p>ATHRIX is decision support. It never executes commands, deploys, or remediates production.</p></section>
     <section class="card"><h2>The trust model</h2>
       <dl class="facts">${(c.outcome_states || []).map((o) =>
         `<dt>${outcomeBadge(o.id, null, o.label)}</dt><dd>${esc(o.meaning)}</dd>`).join("")}</dl>
@@ -2154,13 +2154,13 @@ function helpPage() {
         <li>Never paste secrets or personal data. Backend redaction is a safety net, not a compliance product.</li>
       </ul></section>
     ${persistenceHtml()}
-    <section class="card"><h2>Team PROJECT-K</h2>
+    <section class="card"><h2>Team ATHRIX</h2>
       <ul>${(c.team || []).map((t) => `<li><b>${esc(t.name)}</b> — ${esc(t.role)}</li>`).join("")}</ul>
       <p class="mut">Codename ${esc(c.codename)} · version ${esc(c.version)} · data: ${esc(c.data_mode)}</p></section>`);
 }
 
 function notFoundPage(msg) {
-  shell("", "Not found", `${pageHead("Page not found", msg || "That route does not exist in PROJECT-K.")}
+  shell("", "Not found", `${pageHead("Page not found", msg || "That route does not exist in ATHRIX.")}
     <p class="btn-row"><a class="btn btn-primary" href="#/">Go to overview</a>
     <a class="btn" href="#/history">Investigation history</a></p>`);
 }
@@ -2229,7 +2229,7 @@ applyPrefs();
       catch (e) {
         if (e.status === 401) { PKApi.clearToken(); }
         else {
-          $("#app").innerHTML = `<main id="main" class="auth-wrap">${pageHead("PROJECT-K")}
+          $("#app").innerHTML = `<main id="main" class="auth-wrap">${pageHead("ATHRIX")}
             ${errorHtml(e)}<p>Your session was kept. Retry when the backend is reachable.</p>
             <button class="btn btn-primary" id="retryBtn">Retry</button>
             <button class="btn btn-ghost" id="signOut">Sign out</button></main>`;
@@ -2241,7 +2241,7 @@ applyPrefs();
     }
     render();
   } catch (e) {
-    $("#app").innerHTML = `<main id="main" class="auth-wrap"><h1>PROJECT-K</h1>${errorHtml(e)}
+    $("#app").innerHTML = `<main id="main" class="auth-wrap"><h1>ATHRIX</h1>${errorHtml(e)}
       <p>The backend could not be reached, so no data is shown rather than stale or invented data.</p>
       <button class="btn btn-primary" id="retryBtn">Retry</button></main>`;
   }

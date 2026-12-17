@@ -1,25 +1,25 @@
-; Inno Setup installer for PROJECT-K (built on Windows by GitHub Actions)
-#define MyAppName "PROJECT-K"
+; Inno Setup installer for ATHRIX (built on Windows by GitHub Actions)
+#define MyAppName "ATHRIX"
 #define MyAppVersion "1.3.0"
 [Setup]
 AppId={{8F3A2C41-6B7D-4E1A-9C2F-PROJECTK0001}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=PROJECT-K Team
-DefaultDirName={localappdata}\Programs\PROJECT-K
+AppPublisher=ATHRIX Team
+DefaultDirName={localappdata}\Programs\ATHRIX
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=PROJECT-K-Setup
+OutputBaseFilename=ATHRIX-Setup
 Compression=lzma2
 SolidCompression=yes
-SetupIconFile=project-k.ico
-UninstallDisplayIcon={app}\PROJECT-K.exe
+SetupIconFile=athrix.ico
+UninstallDisplayIcon={app}\ATHRIX.exe
 [Files]
-Source: "..\dist-desktop\PROJECT-K\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\dist-desktop\ATHRIX\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]
-Name: "{autodesktop}\PROJECT-K"; Filename: "{app}\PROJECT-K.exe"; IconFilename: "{app}\PROJECT-K.exe"
-Name: "{autoprograms}\PROJECT-K"; Filename: "{app}\PROJECT-K.exe"
+Name: "{autodesktop}\ATHRIX"; Filename: "{app}\ATHRIX.exe"; IconFilename: "{app}\ATHRIX.exe"
+Name: "{autoprograms}\ATHRIX"; Filename: "{app}\ATHRIX.exe"
 [Run]
-Filename: "{app}\PROJECT-K.exe"; Description: "Launch PROJECT-K"; Flags: nowait postinstall skipifsilent
-; User data in %LOCALAPPDATA%\PROJECT-K is intentionally NOT deleted on uninstall.
+Filename: "{app}\ATHRIX.exe"; Description: "Launch ATHRIX"; Flags: nowait postinstall skipifsilent
+; User data in %LOCALAPPDATA%\ATHRIX is intentionally NOT deleted on uninstall.

@@ -1,6 +1,6 @@
 # Demo-day plan — reliability and honest backup
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 ## The rule
 
@@ -11,7 +11,7 @@ Stack on the day: local SQLite = structured records/auth/tenant isolation on the
 ## Day before
 
 - [ ] Code frozen. Only demo-breaking fixes after this, each with a test and a rehearsal
-- [ ] Fresh demo organisation signed up locally (78 simulated stories seeded) + fresh Hindsight bank seeded and verified; seed count and one successful recall recorded; `project-k.db` backed up with the app stopped
+- [ ] Fresh demo organisation signed up locally (78 simulated stories seeded) + fresh Hindsight bank seeded and verified; seed count and one successful recall recorded; `athrix.db` backed up with the app stopped
 - [ ] Tenant isolation spot-checked: second organisation sees none of the demo org's data; app restarted once and SQLite records confirmed still there
 - [ ] Full click path rehearsed at talking pace; slow/unavailable Hindsight fallback line practised once
 - [ ] Real mode confirmed: health endpoint, mock banner absent, citations labelled Hindsight

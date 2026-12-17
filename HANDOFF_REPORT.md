@@ -1,4 +1,4 @@
-# PROJECT-K handoff report
+# ATHRIX handoff report
 
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
@@ -42,11 +42,11 @@ story in the demo/content docs; show only what the final build shows.
 
 ## Update 2026-12-16 — simplified to local SQLite (historical; live-status superseded by 2026-12-17 update above)
 
-Rehan chose to skip Xano and make PROJECT-K simpler: Xano is not
+Rehan chose to skip Xano and make ATHRIX simpler: Xano is not
 mandatory in the hackathon PDF, so the hosted-backend design, its env
 vars, endpoint spec and rate-limit pacing were removed. The only
-structured store is persistent local SQLite (`PROJECT_K_DB_PATH`,
-default `project-k.db` in the repo root; no account needed to run
+structured store is persistent local SQLite (`ATHRIX_DB_PATH`,
+default `athrix.db` in the repo root; no account needed to run
 locally): pbkdf2 passwords, hashed session tokens, tenant isolation,
 incident/outcome idempotency, five server-enforced outcome states, and
 tested structured restart persistence. All pages preserved.
@@ -61,9 +61,9 @@ call from the app, no bank creation/seeding, deployment, push or secret.
 A separate Muse Hindsight connection was checked read-only (0 banks) —
 not this app's integration.
 
-Local laptop demo is primary: unzip, `cd project-k-formal`, `./run.sh`
-or `run.bat`, sign up fresh. Backup: stop the app, copy `project-k.db`.
-Safe reset: stop the app, then delete/move `project-k.db`. Optional
+Local laptop demo is primary: unzip, `cd athrix-formal`, `./run.sh`
+or `run.bat`, sign up fresh. Backup: stop the app, copy `athrix.db`.
+Safe reset: stop the app, then delete/move `athrix.db`. Optional
 hosting only on a persistent-disk host, untested (`docs/deployment.md`,
 which also warns never to claim SQLite persistence on an ephemeral
 filesystem); no Postgres/`DATABASE_URL` implemented. GitHub is for code
@@ -172,7 +172,7 @@ timeline, inline SVG icons.
 Backend: `recallops/main.py`, `stores.py`, `agent.py`, `memory.py`,
 `outcomes.py` (new), safety/seed/benchmark as needed. Frontend:
 `dist/index.html`, `dist/api.js` (new central client), `dist/app.js`,
-`dist/styles.css`. Tests: `tests/test_project_k.py`,
+`dist/styles.css`. Tests: `tests/test_athrix.py`,
 `test_frontend_static.py`, `test_design_system.py`,
 `test_final_integration.py` (plus existing `test_recallops.py`). Docs:
 README, START_HERE, this report, `docs/API_CONTRACT.md`, `INVENTORY.md`,
@@ -182,7 +182,7 @@ benchmark, submission/content checklists, Band note, comparison, organiser
 questions. Final-QA fixes: in-place writes preserve scroll/focus
 (`render(true)`; route changes still focus main/top), Memory Centre seed
 pagination, simulated-environment outcomes labelled simulated,
-PROJECT-K run scripts, complete `.env.example`, `.gitignore`.
+ATHRIX run scripts, complete `.env.example`, `.gitignore`.
 
 ## Endpoints and Hindsight operations
 24 backend routes (details/shapes/errors in `docs/API_CONTRACT.md`):
@@ -257,7 +257,7 @@ use/note; browser QA; GitHub; rehearsals, video, per-member content,
 organiser answers, submission. Groq optional.
 
 ## Acceptance checklist (Sections 10/14)
-Met locally: PROJECT-K identity/dark design; responsive rules; dashboard;
+Met locally: ATHRIX identity/dark design; responsive rules; dashboard;
 submission; facts vs hypotheses; recalled source/outcome labels; Memory
 Centre; history search/filter; honest analytics; five outcome states;
 loading/empty/error/success/unavailable states; central API layer; secrets

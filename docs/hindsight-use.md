@@ -1,18 +1,18 @@
-# How PROJECT-K uses Hindsight
+# How ATHRIX uses Hindsight
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Submission explanation. Keep it true to the final code: the coordinator should check file names and delete any line the shipped app does not do.
 
 ## One sentence
 
-Hindsight is not an add-on in PROJECT-K — remove it and the agent goes back to suggesting the restart that already failed. That is visible live in Memory On vs Off.
+Hindsight is not an add-on in ATHRIX — remove it and the agent goes back to suggesting the restart that already failed. That is visible live in Memory On vs Off.
 
 ## Bank design
 
 - **One bank per organisation** (`recallops-{organisation_id}`, fresh organisation/bank for the demo), not one per service, because the useful memory is cross-service: a Payments leak exhausting the Database pool, one dependency breaking Orders and then Auth.
 - Tags/metadata scope memories (service, kind, outcome, simulated). Safest demo path: tag everything, recall unscoped by default, and only rely on tag filters you have tested live.
-- Local SQLite is **not** memory. It holds the app's structured records (organisations, users/auth, incidents, structured memories, timeline, audit) in `project-k.db` (`PROJECT_K_DB_PATH`), linked to Hindsight documents by stable memory key / `document_id` and metadata; tenant isolation is enforced by organisation-scoped queries. There is no remote database and no account needed locally.
+- Local SQLite is **not** memory. It holds the app's structured records (organisations, users/auth, incidents, structured memories, timeline, audit) in `athrix.db` (`ATHRIX_DB_PATH`), linked to Hindsight documents by stable memory key / `document_id` and metadata; tenant isolation is enforced by organisation-scoped queries. There is no remote database and no account needed locally.
 - Hindsight is called **server-side only** from the FastAPI app (local laptop first); the key never reaches the browser. Memory Off is a labelled generic runbook — the optional LLM layer is disabled by default and not used here.
 
 ## retain — remember consequences, not chats

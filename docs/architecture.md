@@ -1,13 +1,13 @@
 # Architecture
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 ```
 Browser (dist/, no secrets, session token in sessionStorage)
    │  same-origin /api
 FastAPI (app.py → recallops/main.py) — local laptop first
    │  agent logic, guardrails, redaction, TF-IDF mock, benchmark
-   ├──► SQLite file (PROJECT_K_DB_PATH, default project-k.db)
+   ├──► SQLite file (ATHRIX_DB_PATH, default athrix.db)
    │    structured records + auth; organisation-scoped queries
    └──► Hindsight  (server-side key only, MEMORY_MODE=hindsight)
         per-organisation bank recallops-{organisation_id}
@@ -45,7 +45,7 @@ with ephemeral filesystems must not be claimed to persist it. See
 
 ## Structured store (SQLite)
 
-- `PROJECT_K_DB_PATH`, default `project-k.db` in the repo root. Created
+- `ATHRIX_DB_PATH`, default `athrix.db` in the repo root. Created
   on first start; survives restarts; never committed to git.
 - Organisations, users, sessions, incidents, notes, actions, structured
   memories, timeline and server-side audit fields (who/when).
@@ -102,7 +102,7 @@ flowchart LR
   API --> MEM[Memory provider recallops/memory.py]
   MEM --> HS[Hindsight per-org bank - coded, not live-tested]
   MEM --> MOCK[Mock TF-IDF - NOT Hindsight]
-  API --> DATA[Persistent local SQLite project-k.db]
+  API --> DATA[Persistent local SQLite athrix.db]
 ```
 
 The deterministic core leads; `analysis.llm` is an optional, validated,

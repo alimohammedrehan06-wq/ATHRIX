@@ -1,6 +1,6 @@
-# SSO setup (OIDC) — PROJECT-K
+# SSO setup (OIDC) — ATHRIX
 
-PROJECT-K supports generic OpenID Connect single sign-on
+ATHRIX supports generic OpenID Connect single sign-on
 (authorization code + PKCE, RS256 ID tokens). It is **disabled by
 default** and password login keeps working whether or not SSO is on.
 
@@ -13,15 +13,15 @@ from this repo — do that with your own tenant before relying on it.
 
 | Variable | Meaning |
 |---|---|
-| `PROJECT_K_SSO_ISSUER` | Issuer URL, e.g. `https://accounts.google.com` or `https://login.microsoftonline.com/<tenant-id>/v2.0` |
-| `PROJECT_K_SSO_CLIENT_ID` | OAuth client ID from the provider |
-| `PROJECT_K_SSO_CLIENT_SECRET` | Client secret — secret manager / `.env` only, never git |
-| `PROJECT_K_SSO_REDIRECT_URI` | Must exactly match the provider registration, e.g. `https://your-host/api/auth/sso/callback` |
-| `PROJECT_K_SSO_PROVIDER_NAME` | Button label, e.g. `Google` / `Microsoft` |
-| `PROJECT_K_SSO_ALLOWED_DOMAINS` | Comma-separated email domains allowed to auto-provision, e.g. `yourcompany.com` |
-| `PROJECT_K_SSO_AUTO_PROVISION` | `1` to create accounts on first SSO login (allowed domains only) |
-| `PROJECT_K_SSO_ORG_ID` | Existing organisation id new SSO users join; unset = a new organisation per email domain |
-| `PROJECT_K_SSO_LINK_BY_EMAIL` | `1` only if you accept linking SSO to an existing password account when the provider asserts a verified email. Default off (account-takeover guard) |
+| `ATHRIX_SSO_ISSUER` | Issuer URL, e.g. `https://accounts.google.com` or `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+| `ATHRIX_SSO_CLIENT_ID` | OAuth client ID from the provider |
+| `ATHRIX_SSO_CLIENT_SECRET` | Client secret — secret manager / `.env` only, never git |
+| `ATHRIX_SSO_REDIRECT_URI` | Must exactly match the provider registration, e.g. `https://your-host/api/auth/sso/callback` |
+| `ATHRIX_SSO_PROVIDER_NAME` | Button label, e.g. `Google` / `Microsoft` |
+| `ATHRIX_SSO_ALLOWED_DOMAINS` | Comma-separated email domains allowed to auto-provision, e.g. `yourcompany.com` |
+| `ATHRIX_SSO_AUTO_PROVISION` | `1` to create accounts on first SSO login (allowed domains only) |
+| `ATHRIX_SSO_ORG_ID` | Existing organisation id new SSO users join; unset = a new organisation per email domain |
+| `ATHRIX_SSO_LINK_BY_EMAIL` | `1` only if you accept linking SSO to an existing password account when the provider asserts a verified email. Default off (account-takeover guard) |
 
 All four of issuer/client id/client secret/redirect URI must be set or
 SSO stays off (the login page shows no SSO button and the endpoints
@@ -36,7 +36,7 @@ SSO stays off (the login page shows no SSO button and the endpoints
    is accepted by Google for loopback).
 3. Issuer: `https://accounts.google.com`. Restrict the OAuth consent
    screen to your Workspace organisation, and set
-   `PROJECT_K_SSO_ALLOWED_DOMAINS=yourcompany.com`.
+   `ATHRIX_SSO_ALLOWED_DOMAINS=yourcompany.com`.
 
 ## Microsoft Entra ID
 
@@ -45,17 +45,17 @@ SSO stays off (the login page shows no SSO button and the endpoints
 3. Certificates & secrets → new client secret.
 4. Issuer: `https://login.microsoftonline.com/<tenant-id>/v2.0`
    (use your tenant id, not `common`, so only your organisation can
-   sign in). Set `PROJECT_K_SSO_ALLOWED_DOMAINS` to your domain.
+   sign in). Set `ATHRIX_SSO_ALLOWED_DOMAINS` to your domain.
 
 ## Account rules (enforced server-side)
 
 - A returning `(issuer, subject)` identity signs into its account.
 - If the email already has a password account, SSO is **refused**
-  unless `PROJECT_K_SSO_LINK_BY_EMAIL=1` and the provider asserts
+  unless `ATHRIX_SSO_LINK_BY_EMAIL=1` and the provider asserts
   `email_verified`. This prevents takeover via an unverified email
   claim at some other provider.
 - New users are created only with auto-provision on and an
-  allow-listed domain; they join `PROJECT_K_SSO_ORG_ID` if set.
+  allow-listed domain; they join `ATHRIX_SSO_ORG_ID` if set.
 - SSO users have a random unknown local password — they cannot
   password-login. They can still enable MFA (TOTP) in Settings, and
   MFA is then required after SSO too.

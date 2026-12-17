@@ -1,4 +1,4 @@
-"""PROJECT-K outcome model (PDF Section 5) — single source of truth.
+"""ATHRIX outcome model (PDF Section 5) — single source of truth.
 
 Five states, exact labels. The raw historical/legacy outcome
 (``worked`` / ``failed`` / ``temporary`` / ``inconclusive``) is always

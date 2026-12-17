@@ -1,6 +1,6 @@
 # Live Hindsight verification — reported 2026-12-17 (redacted)
 
-PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent.
+ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent.
 Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali,
 G. Sree Satvik Reddy. HackwithHyderabad 4.0, Hindsight hackathon.
 

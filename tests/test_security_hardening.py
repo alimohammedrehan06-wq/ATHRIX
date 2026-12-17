@@ -101,7 +101,7 @@ def test_password_policy_and_signup_gate(client, monkeypatch):
             "name": "S", "email": f"s-{uuid.uuid4().hex[:6]}@example.com",
             "password": pw, "org_name": "O", "seed_demo": False})
         assert r.status_code == 422, pw
-    monkeypatch.setenv("PROJECT_K_ALLOW_SIGNUP", "0")
+    monkeypatch.setenv("ATHRIX_ALLOW_SIGNUP", "0")
     r = client.post("/api/auth/signup", json={
         "name": "S", "email": f"s-{uuid.uuid4().hex[:6]}@example.com",
         "password": PW, "org_name": "O", "seed_demo": False})
@@ -135,8 +135,8 @@ def test_security_headers_everywhere_including_errors(client):
 
 
 def test_static_traversal_and_secret_files_not_served(client):
-    for path in ("/../.env", "/%2e%2e/.env", "/../project-k.db",
-                 "/recallops/main.py", "/.env", "/project-k.db"):
+    for path in ("/../.env", "/%2e%2e/.env", "/../athrix.db",
+                 "/recallops/main.py", "/.env", "/athrix.db"):
         r = client.get(path)
         assert r.status_code in (400, 403, 404), (path, r.status_code)
         assert "HINDSIGHT_API_KEY" not in r.text
@@ -153,7 +153,7 @@ def test_request_body_size_cap(client):
 
 
 def test_signup_rate_limit(client, monkeypatch):
-    monkeypatch.setenv("PROJECT_K_RATE_SIGNUP_PER_HOUR", "2")
+    monkeypatch.setenv("ATHRIX_RATE_SIGNUP_PER_HOUR", "2")
     main._RATE.clear()
     codes = []
     for _ in range(3):
@@ -165,7 +165,7 @@ def test_signup_rate_limit(client, monkeypatch):
 
 
 def test_login_throttle_counts_parallel_reservations(client, monkeypatch):
-    monkeypatch.setenv("PROJECT_K_RATE_LOGIN_PER_5MIN", "3")
+    monkeypatch.setenv("ATHRIX_RATE_LOGIN_PER_5MIN", "3")
     main._LOGIN_FAILURES.clear()
     email = f"lt-{uuid.uuid4().hex[:8]}@example.com"
     signup(client, email)

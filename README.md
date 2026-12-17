@@ -1,4 +1,4 @@
-# PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent
+# ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent
 
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
@@ -56,7 +56,7 @@ flowchart LR
   API --> MEM[Memory provider recallops/memory.py]
   MEM --> HS[Hindsight per-org bank - live verification reported 2026-12-17 on Rehan's laptop]
   MEM --> MOCK[Mock TF-IDF - NOT Hindsight]
-  API --> DATA[Structured records: persistent local SQLite project-k.db]
+  API --> DATA[Structured records: persistent local SQLite athrix.db]
 ```
 
 Pages: login/signup, overview dashboard, new incident, incident
@@ -66,7 +66,7 @@ settings/service status, help/about, not-found. Central API client, no
 build step, no polling, only real backend routes (19). Bootstrap is loaded
 once and reused; analysis/recall/reflect run on explicit user action.
 
-SQLite (`PROJECT_K_DB_PATH`, default `project-k.db` in the repo root)
+SQLite (`ATHRIX_DB_PATH`, default `athrix.db` in the repo root)
 holds organisations, users, sessions, incidents, notes, actions,
 structured memories, timeline and audit fields. Passwords are pbkdf2
 hashes, session tokens are stored hashed, every query is
@@ -129,18 +129,18 @@ Prerequisites: Python 3.12. No build step; Node only for optional syntax
 checks.
 
 ```bash
-unzip project-k-formal.zip
-cd project-k-formal
+unzip athrix-formal.zip
+cd athrix-formal
 ./run.sh        # http://127.0.0.1:8000
 # Windows: run.bat
 ```
 
 Sign up a fresh organisation (optional 78 simulated seed stories). There is
-no hard-coded or shared account. Data persists in `project-k.db` across
-restarts. To back up: stop the app and copy `project-k.db`. To reset
-safely: stop the app first, then delete or move `project-k.db`; the next
+no hard-coded or shared account. Data persists in `athrix.db` across
+restarts. To back up: stop the app and copy `athrix.db`. To reset
+safely: stop the app first, then delete or move `athrix.db`; the next
 start creates a fresh empty database. Never delete it while the app is
-running, and never commit `project-k.db` or `.env`. Mock memory is
+running, and never commit `athrix.db` or `.env`. Mock memory is
 bannered TF-IDF, NOT Hindsight — a restart proves SQLite persistence,
 not Hindsight persistence.
 
@@ -171,7 +171,7 @@ memory mode is on screen, and never present mock as real Hindsight.
 ## Environment
 
 Copy `.env.example` to `.env` locally (never commit it; placeholders only).
-`PROJECT_K_DB_PATH` (default `project-k.db` in the repo root),
+`ATHRIX_DB_PATH` (default `athrix.db` in the repo root),
 `MEMORY_MODE` (`mock`|`hindsight`), `HINDSIGHT_BASE_URL`,
 `HINDSIGHT_API_KEY`, `HINDSIGHT_BANK_PREFIX`, `HINDSIGHT_TIMEOUT_SECONDS`,
 `HINDSIGHT_MAX_RETRIES`, laptop-only `SEED_EMAIL`/`SEED_PASSWORD` if the
@@ -210,4 +210,4 @@ explain the code.
 
 ## Desktop app (Windows)
 
-Double-click desktop build: see [desktop/README-DESKTOP.md](desktop/README-DESKTOP.md). Download `PROJECT-K-Setup.exe` from GitHub Releases (built by `.github/workflows/build-desktop.yml` on windows-latest), or use the one-click `Install-PROJECT-K.bat` package. Data/settings in `%LOCALAPPDATA%\PROJECT-K`; no keys embedded.
+Double-click desktop build: see [desktop/README-DESKTOP.md](desktop/README-DESKTOP.md). Download `ATHRIX-Setup.exe` from GitHub Releases (built by `.github/workflows/build-desktop.yml` on windows-latest), or use the one-click `Install-ATHRIX.bat` package. Data/settings in `%LOCALAPPDATA%\ATHRIX`; no keys embedded.

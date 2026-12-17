@@ -175,7 +175,7 @@ state.config = {title:'AI-Powered Self-Learning Incident Intelligence Agent',
     memory:{mode:'mock',verified:true,note:'NOT Hindsight'},
     llm:{mode:'groq',configured:true,verified:null,model:'model-x',note:'Key present, unprobed.',
          api_key:'DUMMY-KEY-MUST-NOT-RENDER'},
-    version:'1', product:'PROJECT-K', codename:'RecallOps'}};
+    version:'1', product:'ATHRIX', codename:'RecallOps'}};
 const mem = (id, st, extra={}) => ({id, title:'Pool exhausted', service:'Payments',
   environment:'simulated', symptoms:'timeouts', fix_attempted:'close leaks', outcome:st,
   outcome_state:st, outcome_label:st, source:'live-outcome', simulated:false,

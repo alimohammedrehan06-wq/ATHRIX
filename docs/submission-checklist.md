@@ -1,6 +1,6 @@
 # Submission checklist
 
-> PROJECT-K — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Known from the official doc: Hindsight mandatory (Cloud or OSS), Band AI desktop listed required, GitHub + demo video + live demo + Hindsight-use explanation, article + social + video per member, coding agents allowed. **Not in the doc we have: deadline, team rules, submission portal, content-guide link.** Never invent these — send `organiser-questions.md` and write answers here with source and date.
 
@@ -24,8 +24,8 @@ pending), simulated seed labelled.
 
 ## Technical
 
-- [ ] This repo (`project-k-formal`, see `../START_HERE.md`) is the one submitted/demoed, locally first; bannered mock-memory mode kept only as the labelled offline fallback
-- [ ] Local SQLite proven: fresh signup, records still there after an app restart, tenant isolation spot-checked (second org empty, cross-org id 404, unauthenticated calls rejected), `project-k.db` backed up with the app stopped and never committed
+- [ ] This repo (`athrix-formal`, see `../START_HERE.md`) is the one submitted/demoed, locally first; bannered mock-memory mode kept only as the labelled offline fallback
+- [ ] Local SQLite proven: fresh signup, records still there after an app restart, tenant isolation spot-checked (second org empty, cross-org id 404, unauthenticated calls rejected), `athrix.db` backed up with the app stopped and never committed
 - [ ] Local click-through in real Hindsight mode re-checked on the final build/demo bank (2026-12-17 laptop verification is recorded, but recording/submission must match the final build); guided symptom intake shown; hosting only if needed, only on a persistent-disk host, and re-checked end to end (`deployment.md`) — no live URL claimed before that
 - [ ] Hindsight called server-side only; Memory Off labelled generic runbook (optional LLM disabled by default; not this baseline)
 - [ ] Demo rehearsed at talking pace (three rehearsals); slow/unavailable Hindsight fallback practised and handled calmly
@@ -39,7 +39,7 @@ pending), simulated seed labelled.
 - [ ] Tests pass from a fresh clone with final count recorded (284 tests); README commands verified by a teammate who did not write them
 - [ ] Benchmark response saved from the app (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON, with date + mode); `benchmark-report.md` matches it exactly
 - [ ] No secrets in repo, history, screenshots, or video; `.env` git-ignored; rotate if needed
-- [ ] Repo clean: no `project-k.db`/database backups, `.venv`, caches or dead experiments on main; meaningful commits; `START_HERE.md` checklist state accurate
+- [ ] Repo clean: no `athrix.db`/database backups, `.venv`, caches or dead experiments on main; meaningful commits; `START_HERE.md` checklist state accurate
 
 ## Submission items
 
