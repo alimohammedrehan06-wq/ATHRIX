@@ -1,11 +1,14 @@
 "use strict";
 /* PROJECT-K central API client — the ONLY place network requests are made.
    Callers load /api/config + one consolidated /api/bootstrap and reuse it;
-   no polling, no parallel data calls. The user's own session token lives
-   in sessionStorage; no Hindsight or LLM secret ever reaches the browser.
+   no polling, no parallel data calls. The session token lives ONLY in
+   an HttpOnly cookie set by the backend — JavaScript can never read it,
+   so XSS cannot exfiltrate it. Mutations send the CSRF double-submit
+   header. No Hindsight or LLM secret ever reaches the browser.
    Nothing here is logged. */
 (function () {
-  const TOKEN_KEY = "projectk_token";
+  const CSRF_COOKIE = "projectk_csrf";
+  let authenticated = false;
   const TIMEOUT_MS = 25000;
   let onUnauthorized = null;
 
@@ -38,8 +41,10 @@
   async function request(path, opts) {
     opts = opts || {};
     const headers = { "Content-Type": "application/json" };
-    const tok = sessionStorage.getItem(TOKEN_KEY);
-    if (tok) headers.Authorization = "Bearer " + tok;
+    const csrf = document.cookie.split("; ").find(
+      (c) => c.startsWith(CSRF_COOKIE + "="));
+    if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(
+      csrf.slice(CSRF_COOKIE.length + 1));
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     let res;
@@ -89,7 +94,7 @@
       requestId,
       operation: (data && data.operation) || null,
     });
-    if (res.status === 401 && tok && onUnauthorized) onUnauthorized(err);
+    if (res.status === 401 && authenticated && onUnauthorized) onUnauthorized(err);
     throw err;
   }
 
@@ -99,12 +104,20 @@
   window.PKApi = {
     ApiError,
     setUnauthorizedHandler(fn) { onUnauthorized = fn; },
-    hasToken: () => !!sessionStorage.getItem(TOKEN_KEY),
-    setToken(t) { sessionStorage.setItem(TOKEN_KEY, t); },
-    clearToken() { sessionStorage.removeItem(TOKEN_KEY); },
+    // Session hint only: presence of the (non-secret) CSRF cookie.
+    // The real session token is HttpOnly and unreadable here.
+    hasToken: () => authenticated || document.cookie.split("; ").some(
+      (c) => c.startsWith(CSRF_COOKIE + "=")),
+    setToken() { authenticated = true; },
+    clearToken() {
+      authenticated = false;
+      document.cookie = CSRF_COOKIE + "=; Max-Age=0; Path=/; SameSite=Strict";
+    },
     config: () => get("/api/config"),
     serviceStatus: () => get("/api/service-status"),
     login: (b) => post("/api/auth/login", b),
+    changePassword: (b) => post("/api/auth/change-password", b),
+    revokeSessions: () => post("/api/auth/revoke-sessions"),
     logout: () => post("/api/auth/logout"),
     signup: (b) => post("/api/auth/signup", b),
     bootstrap: () => get("/api/bootstrap"),

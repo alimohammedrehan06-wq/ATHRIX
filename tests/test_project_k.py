@@ -137,6 +137,7 @@ def test_validation_and_error_shape(a):
         "service": "P", "title": "supersecretvalue" * 30, "description": "D"})
     assert r.status_code == 422 and "supersecretvalue" not in r.text
     assert client.post("/api/incidents", json={}).status_code == 422
+    client.cookies.clear()  # drop the HttpOnly session cookie from signup
     assert client.get("/api/bootstrap").json()["error_type"] == "http"
 
 

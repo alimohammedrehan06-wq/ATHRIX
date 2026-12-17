@@ -56,7 +56,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timezone
 
-from .safety import redact
+from .safety import redact, validate_provider_url
 
 
 def _now_iso():
@@ -138,6 +138,11 @@ def validate_memory_config():
     if mode not in ("mock", "hindsight"):
         return mode, (f"MEMORY_MODE={mode!r} is invalid; it must be "
                       "'mock' or 'hindsight'.")
+    if mode == "hindsight":
+        url_error = validate_provider_url(
+            os.getenv("HINDSIGHT_BASE_URL", "http://localhost:8888"))
+        if url_error:
+            return mode, "HINDSIGHT_BASE_URL: " + url_error + "."
     try:
         _env_float("HINDSIGHT_TIMEOUT_SECONDS", 15, 1, 120)
         _env_int("HINDSIGHT_MAX_RETRIES", 2, 0, 5)
@@ -439,7 +444,7 @@ class HindsightMemory:
         msg = str(exc)
         if self.api_key:
             msg = msg.replace(self.api_key, "[redacted]")
-        return msg[:300]
+        return redact(msg)[:300]
 
     # -- worker thread, first-use bank creation, cleanup --
 

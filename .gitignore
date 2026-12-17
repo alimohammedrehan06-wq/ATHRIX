@@ -13,3 +13,16 @@ __pycache__/
 *.db-shm
 *.sqlite
 *.sqlite3
+backups/
+*.bak
+*.backup
+*.dump
+*.db-journal
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+.envrc
+credentials*.json
+*secret*.json

@@ -56,7 +56,7 @@ persistence check labelled exactly (SQLite restart is not Hindsight
 persistence). A recorded run must be labelled recorded; mock must be
 labelled mock, NOT Hindsight. Pattern ML, if shown: 98.19% synthetic
 held-out accuracy, caveated, advisory only. Tests, if mentioned:
-226 tests, 226 tests recorded 2026-12-17.
+267 tests, 267 tests recorded 2026-12-17.
 
 ## Social cut (about 50 seconds)
 

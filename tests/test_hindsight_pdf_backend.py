@@ -548,6 +548,7 @@ def test_e2e_lifecycle_create_retrieve_update_outcomes_recall_reflect():
 
 
 def test_failure_paths_unauthorised_and_unknown_incident():
+    client.cookies.clear()  # shared client may hold a session cookie
     assert client.post("/api/memory/recall",
                        json={"query": "x"}).status_code == 401
     token, _ = signup()

@@ -21,9 +21,10 @@ mock-memory mode. Structured records persist in SQLite at
 `PROJECT_K_DB_PATH` (default `project-k.db` in the repo root), so
 accounts, incidents, outcomes and audit history survive an app restart.
 
-- **Backup:** stop the app, then copy `project-k.db` somewhere safe
-  (e.g. `project-k-demo-backup.db`). Copy it back, app stopped, to
-  restore.
+- **Backup:** use `python -m scripts.backup_db` (online backup,
+  owner-only `0600`, integrity-checked) and store the copy on encrypted
+  media — backups are not encrypted by the app. Do not hand-copy the
+  live database while the app is running.
 - **Reset safely:** stop the app first, then delete or move
   `project-k.db`. The next start creates a fresh empty database; sign
   up again. Never delete/move it while the app is running, and never
@@ -51,7 +52,12 @@ team; treat these as generic steps, not a proven recipe:
 4. Set env vars server-side only: `MEMORY_MODE`, the Hindsight vars,
    and optional Groq vars if deliberately enabled (`setup-keys.md`).
    Never put a key in `dist/`, git, slides or chat.
-5. Deploy, then sign up a fresh organisation on the live URL, run the
+5. **HTTPS only** (reverse proxy + TLS), set `PROJECT_K_ENV=production`
+   (disables API docs, forces Secure cookies + HSTS), and close signup
+   with `PROJECT_K_ALLOW_SIGNUP=0` once accounts exist — open signup
+   plus Hindsight/Groq keys is a credit-burning abuse path. Full
+   checklist: `../SECURITY.md`.
+6. Deploy, then sign up a fresh organisation on the live URL, run the
    full demo, restart the service, and confirm the records are still
    there. Only after that does a live URL exist to put in the docs.
 

@@ -67,6 +67,8 @@ def test_every_visible_control_is_wired():
         "signOut": '$("#signOut").onclick',
         "guidedFillBtn": '$("#guidedFillBtn").onclick',
         "guidedClearBtn": '$("#guidedClearBtn").onclick',
+        "retryBtn": '$("#retryBtn").onclick',
+        "revokeBtn": '$("#revokeBtn").onclick',
     }
     assert button_ids == set(wired), button_ids ^ set(wired)  # new button => audit it
     for btn, evidence in wired.items():
@@ -75,7 +77,7 @@ def test_every_visible_control_is_wired():
         assert f'$("#{form}").onsubmit' in APP, form
     for data in set(re.findall(r"data-([a-z-]+)=", APP)):
         assert f'[data-{data}]' in APP, data
-    assert 'onclick="location.reload()"' in APP  # boot-failure retry works too
+    assert '$("#retryBtn").onclick = () => location.reload();' in APP  # boot-failure retry, no inline handler (CSP)
     # Navigation: every nav route has a page, plus detail routes and not-found.
     for route in ('"": overviewPage', "new: newIncidentPage", "history: historyPage",
                   "memory: memoryPage", "analytics: analyticsPage", "tools: toolsPage",
@@ -100,7 +102,8 @@ def test_no_demo_credential_or_secret_in_dist():
                          dist, re.I)
     assert "no shared demo login" in APP  # users sign up fresh
     assert not re.search(r'<input[^>]*name="(email|password)"[^>]*\bvalue=', APP)
-    assert "api_key" not in APP and "Authorization" in API  # user token only
+    assert "api_key" not in APP and "Authorization" not in API  # HttpOnly cookie, no JS token
+    assert "X-CSRF-Token" in API
 
 
 def test_no_polling_or_extra_calls_for_evidence():
@@ -349,8 +352,7 @@ API_HARNESS = r"""
 import fs from 'node:fs'; import assert from 'node:assert';
 globalThis.window = globalThis;
 let store = {projectk_token: 't'}, mode = 'json-id', seen = null;
-globalThis.sessionStorage = {getItem:k=>store[k]||null, setItem:(k,v)=>store[k]=v,
-  removeItem:k=>delete store[k]};
+globalThis.document = {cookie: 'projectk_csrf=csrf-test'};
 globalThis.fetch = async (path, opts) => {
   seen = {path, body: opts.body ? JSON.parse(opts.body) : null};
   const head = (id) => ({get:(h)=> h === 'X-Request-ID' ? id : null});

@@ -20,7 +20,9 @@ const state = {
   newRequestId: null, scenarioRequestIds: {},
   outcomeRequestIds: {}, // incident id -> stable id until that outcome succeeds
   retainEvidence: new Map(), // incident id -> last outcome retain result, shown on screen
-  prefs: (() => { try { return JSON.parse(localStorage.getItem("projectk_prefs") || "{}"); }
+  prefs: (() => { try { const p = JSON.parse(localStorage.getItem("projectk_prefs") || "{}");
+      return { density: p.density === "compact" ? "compact" : "comfortable",
+               reducedMotion: !!p.reducedMotion }; }
                   catch (e) { return {}; } })(),
 };
 const cfg = () => state.config || {};
@@ -409,8 +411,7 @@ function barChart(title, rows, unit, note) {
     const tip = v === null ? `${row.label}: not recorded` : `${row.label}: ${v} ${unit}`;
     return `<div class="chart-row" title="${esc(tip)}">
       <span class="chart-label">${esc(row.label)}</span>
-      <span class="chart-track" aria-hidden="true"><span class="chart-fill${v ? "" : " is-zero"}"
-        style="display:block;width:${pct.toFixed(2)}%;background:${BAR_COLOURS[row.key] || "var(--pk-accent-2)"}"></span></span>
+      <span class="chart-track" aria-hidden="true"><span class="chart-fill${v ? "" : " is-zero"} bar-${["critical","high","medium","low","unspecified","verified_successful","failed","inconclusive","suggested","attempted","open","resolved"].includes(row.key) ? row.key : "default"} w${Math.round(pct)}"></span></span>
       <span class="chart-num">${v === null ? "—" : esc(v)}</span></div>`;
   }).join("");
   return `<section class="card chart"><h3>${esc(title)}</h3>
@@ -686,9 +687,9 @@ function authPage(mode) {
         <div class="field wide"><label for="a-email">Email <span class="req" aria-hidden="true">*</span></label>
           <input id="a-email" name="email" type="email" required maxlength="254" autocomplete="email"></div>
         <div class="field wide"><label for="a-pw">Password <span class="req" aria-hidden="true">*</span></label>
-          <input id="a-pw" name="password" type="password" required ${signup ? 'minlength="8"' : ""}
+          <input id="a-pw" name="password" type="password" required ${signup ? 'minlength="12"' : ""}
             maxlength="200" autocomplete="${signup ? "new-password" : "current-password"}">
-          ${signup ? `<span class="hint">At least 8 characters.</span>` : ""}</div>
+          ${signup ? `<span class="hint">At least 12 characters — a passphrase is best.</span>` : ""}</div>
         ${signup ? `<div class="field wide"><label class="check"><input type="checkbox" name="seed_demo" checked>
           <span>Seed 78 clearly-labelled <b>simulated</b> incident stories as starting memory (they are memories, not your incidents)</span></label></div>` : ""}
         <div class="wide btn-row"><button class="btn btn-primary" type="submit">${signup ? "Create organisation" : "Sign in"}</button>
@@ -705,8 +706,7 @@ function authPage(mode) {
     setBusy(btn, true, signup ? "Creating…" : "Signing in…"); out.innerHTML = "";
     try {
       const r = signup ? await PKApi.signup(body) : await PKApi.login(body);
-      if (!r.token) throw new Error("Backend did not return a session token.");
-      PKApi.setToken(r.token);
+      PKApi.setToken(); // session is in the HttpOnly cookie now
       await refreshBoot();
       toast("Signed in to " + ((r.organisation && r.organisation.name) || "your organisation") +
         (r.seed_note ? ". " + r.seed_note : ""));
@@ -764,7 +764,7 @@ function overviewPage() {
     <section class="card"><h2>Recent memory activity</h2>
       <p class="hint">${esc(act.note || "Only genuinely tracked activity is shown.")}</p>
       ${(act.persistent_retains || []).length ? `<h3>Persistent retains (confirmed outcomes)</h3>
-        <div class="timeline">${act.persistent_retains.slice(0, 5).map((t) => `<div class="kind-${esc(t.kind)}">
+        <div class="timeline">${act.persistent_retains.slice(0, 5).map((t) => `<div class="kind-${["incident","note","action","memory_retained","belief_corrected","outcome"].includes(t.kind) ? t.kind : "other"}">
           <b>${esc(t.title)}</b><div class="mut">${esc(titleCase(t.kind))} · ${esc(fmtTime(t.event_at))}${esc(actorText(t))}</div>
           <div>${esc(t.detail)}</div>${t.incident_id != null ? `<a href="#/incident/${encodeURIComponent(t.incident_id)}">Open incident</a>` : ""}</div>`).join("")}</div>`
         : `<p class="mut">No live outcome has been retained yet. Bulk-seeded simulated stories are not counted as activity.</p>`}
@@ -1343,7 +1343,7 @@ function incidentPage(id) {
         </form><div id="noteOut" aria-live="polite"></div></section>
       <section class="card"><h2>Timeline — audit history</h2>
         <p class="hint">Who changed what and when, where the backend recorded an actor.</p>
-        ${timeline.length ? `<div class="timeline">${timeline.map((t) => `<div class="kind-${esc(t.kind)}">
+        ${timeline.length ? `<div class="timeline">${timeline.map((t) => `<div class="kind-${["incident","note","action","memory_retained","belief_corrected","outcome"].includes(t.kind) ? t.kind : "other"}">
           <b>${esc(t.title)}</b><div class="mut">${esc(titleCase(t.kind))} · ${esc(fmtTime(t.event_at))}${esc(actorText(t))}</div>
           <div>${esc(t.detail)}</div></div>`).join("")}</div>`
           : `<p class="mut">No timeline events recorded for this incident.</p>`}
@@ -1527,7 +1527,7 @@ function memoryPage() {
         </article>`).join("") || `<p class="mut">No recurring local beliefs yet.</p>`}</details>
       <h3>Tracked activity</h3>
       ${(act.persistent_retains || []).length ? `<div class="timeline">${act.persistent_retains.map((t) =>
-        `<div class="kind-${esc(t.kind)}"><b>${esc(t.title)}</b><div class="mut">${esc(fmtTime(t.event_at))}${esc(actorText(t))}</div><div>${esc(t.detail)}</div>${t.incident_id != null ? `<a href="#/incident/${encodeURIComponent(t.incident_id)}">Open source incident</a>` : ""}</div>`).join("")}</div>`
+        `<div class="kind-${["incident","note","action","memory_retained","belief_corrected","outcome"].includes(t.kind) ? t.kind : "other"}"><b>${esc(t.title)}</b><div class="mut">${esc(fmtTime(t.event_at))}${esc(actorText(t))}</div><div>${esc(t.detail)}</div>${t.incident_id != null ? `<a href="#/incident/${encodeURIComponent(t.incident_id)}">Open source incident</a>` : ""}</div>`).join("")}</div>`
         : `<p class="mut">No persistent retain events yet.</p>`}
       ${(act.session || []).length ? `<p class="mut">This server process: ${Object.entries(act.session_counts || {})
           .map(([k, v]) => `${esc(k)} × ${esc(v)}`).join(" · ")} (process-local; resets on restart).</p>` : ""}
@@ -1751,7 +1751,7 @@ function analyticsPage() {
     <section class="card"><form id="rangeForm" class="filters">
       ${field("an-from", "Incidents from", `<input id="an-from" name="from" type="date" value="${esc(an.from)}">`)}
       ${field("an-to", "To", `<input id="an-to" name="to" type="date" value="${esc(an.to)}">`)}
-      <div class="field"><span class="field-spacer" aria-hidden="true"></span><span class="btn-row" style="margin:0">
+      <div class="field"><span class="field-spacer" aria-hidden="true"></span><span class="btn-row no-margin">
         <button class="btn btn-primary" type="submit">Apply range</button>
         <button class="btn btn-ghost" type="button" id="rangeReset">All dates</button></span></div>
     </form>
@@ -1946,11 +1946,34 @@ function settingsPage() {
           <span>Reduce motion (your operating-system preference is always respected too)</span></label></div>
         <div class="wide"><button class="btn btn-primary" type="submit">Save display preferences</button></div>
       </form></section>
+    <section class="card"><h2>Account security</h2>
+      <p class="hint">Your session is held in an HttpOnly cookie JavaScript cannot read, and expires after 24 hours.
+      Changing your password revokes every other session.</p>
+      <form id="pwForm" class="form">
+        ${field("pw-current", "Current password", `<input id="pw-current" name="current_password" type="password" required maxlength="200" autocomplete="current-password">`)}
+        ${field("pw-new", "New password (12+ characters)", `<input id="pw-new" name="new_password" type="password" required minlength="12" maxlength="200" autocomplete="new-password">`)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Change password</button>
+        <button class="btn btn-ghost" type="button" id="revokeBtn">Sign out everywhere</button></div>
+      </form><div id="pwOut" aria-live="polite"></div></section>
     <section class="card"><h2>Simulated demo data</h2>
       <p>Seed the 78 labelled simulated stories into this organisation. Idempotent: existing stories are skipped.
       They become memories, not incidents, and stay labelled simulated.</p>
       <button class="btn" id="seedBtn">Seed simulated demo data</button>
       <div id="seedOut" aria-live="polite"></div></section>`);
+  $("#pwForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    try {
+      await PKApi.changePassword({ current_password: String(f.get("current_password")),
+        new_password: String(f.get("new_password")) });
+      ev.target.reset(); toast("Password changed. All other sessions revoked.");
+    } catch (err) { showError($("#pwOut"), err); }
+  };
+  $("#revokeBtn").onclick = async () => {
+    try { await PKApi.revokeSessions(); } catch (e) { /* sign out locally regardless */ }
+    PKApi.clearToken(); state.boot = null; state.analysisCache.clear();
+    toast("Signed out everywhere."); location.hash = "#/login";
+  };
   $("#statusBtn").onclick = async (e) => {
     setBusy(e.currentTarget, true, "Checking…");
     try {
@@ -2046,7 +2069,7 @@ function render(preservePlace) {
     settings: settingsPage, help: helpPage };
   if (route === "incident" && arg) incidentPage(arg);
   else if (route === "memory-item" && arg) memoryItemPage(arg);
-  else if (pages[route] && !arg) pages[route]();
+  else if (Object.hasOwn(pages, route) && !arg) pages[route]();
   else notFoundPage();
   const main = $("#main");
   if (keep) {
@@ -2083,8 +2106,9 @@ applyPrefs();
         else {
           $("#app").innerHTML = `<main id="main" class="auth-wrap">${pageHead("PROJECT-K")}
             ${errorHtml(e)}<p>Your session was kept. Retry when the backend is reachable.</p>
-            <button class="btn btn-primary" onclick="location.reload()">Retry</button>
+            <button class="btn btn-primary" id="retryBtn">Retry</button>
             <button class="btn btn-ghost" id="signOut">Sign out</button></main>`;
+          $("#retryBtn").onclick = () => location.reload();
           $("#signOut").onclick = () => { PKApi.clearToken(); location.hash = "#/login"; render(); };
           return;
         }
@@ -2094,6 +2118,6 @@ applyPrefs();
   } catch (e) {
     $("#app").innerHTML = `<main id="main" class="auth-wrap"><h1>PROJECT-K</h1>${errorHtml(e)}
       <p>The backend could not be reached, so no data is shown rather than stale or invented data.</p>
-      <button class="btn btn-primary" onclick="location.reload()">Retry</button></main>`;
+      <button class="btn btn-primary" id="retryBtn">Retry</button></main>`;
   }
 })();

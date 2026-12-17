@@ -142,4 +142,4 @@ def test_frontend_served_and_no_polling():
     assert r.status_code == 200 and "PROJECT-K" in r.text
     js = (ROOT / "dist/app.js").read_text() + (ROOT / "dist/api.js").read_text()
     assert "setInterval" not in js and "Promise.all" not in js
-    assert "sessionStorage" in js
+    assert "sessionStorage" not in js and "projectk_csrf" in js  # HttpOnly cookie session

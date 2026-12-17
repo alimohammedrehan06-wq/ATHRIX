@@ -62,7 +62,7 @@ INCIDENT_DEFAULTS = {"description": "", "environment": "unspecified",
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = _REPO_ROOT / "project-k.db"
 PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
-SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # one week
+SESSION_TTL_SECONDS = 24 * 60 * 60  # 24h absolute expiry (was 7 days)
 SCHEMA_VERSION = 3
 
 _SCHEMA = """
@@ -373,6 +373,14 @@ class SQLiteStore:
     mode = "sqlite"
     is_mock = False  # real persistent data, never a mock
 
+    def _restrict_permissions(self):
+        # DB holds password/session hashes + incident text: owner-only.
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            try:
+                os.chmod(str(self.path) + suffix, 0o600)
+            except OSError:
+                pass  # e.g. Windows ACLs; documented in SECURITY.md
+
     def __init__(self, path=None, session_ttl_seconds=SESSION_TTL_SECONDS):
         self.path = resolve_db_path(path)
         self.session_ttl_seconds = session_ttl_seconds
@@ -418,6 +426,7 @@ class SQLiteStore:
             raise
         except (sqlite3.Error, OSError) as e:
             raise _db_error(e) from e
+        self._restrict_permissions()
         # No hard-coded account of any kind: users sign up fresh
         # (seed_demo on signup still loads the simulated stories).
 
@@ -493,8 +502,11 @@ class SQLiteStore:
         with self._connect(write=True) as conn:
             if conn.execute("SELECT 1 FROM users WHERE email = ?",
                             (email,)).fetchone():
-                raise StoreError("An account with that email already exists.",
-                                 status=400)
+                _hash_password(password)  # equalise timing
+                raise StoreError(
+                    "Could not create an account with those details. "
+                    "If you already have an account, sign in instead.",
+                    status=400)
             now = now_iso()
             org_id = conn.execute(
                 "INSERT INTO organisations (name, created_at_text) VALUES (?, ?)",
@@ -537,7 +549,7 @@ class SQLiteStore:
             conn.execute(
                 "DELETE FROM sessions WHERE user_id=? AND id NOT IN "
                 "(SELECT id FROM sessions WHERE user_id=? "
-                "ORDER BY id DESC LIMIT 9)", (user["id"], user["id"]))
+                "ORDER BY id DESC LIMIT 4)", (user["id"], user["id"]))
             return {"token": self._new_session(conn, user["id"]),
                     "user": self._public_user(user),
                     "organisation": self._org(conn, user["organisation_id"])}
@@ -558,6 +570,32 @@ class SQLiteStore:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?",
                          (_token_hash(token),))
             return {"ok": True, "user_id": u["id"]}
+
+    def change_password(self, token, current_password, new_password):
+        """Verify current, rehash, revoke ALL other sessions, rotate
+        this one. Returns a fresh token."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            if not hmac.compare_digest(
+                    _hash_password(current_password, u["password_salt"],
+                                   u["password_iterations"])[1],
+                    u["password_hash"]):
+                raise StoreError("Current password is incorrect.", status=401)
+            salt, digest = _hash_password(new_password)
+            conn.execute(
+                "UPDATE users SET password_salt=?, password_hash=?, "
+                "password_iterations=? WHERE id=?",
+                (salt, digest, PBKDF2_ITERATIONS, u["id"]))
+            conn.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+            return {"token": self._new_session(conn, u["id"]),
+                    "note": "Password changed; all other sessions revoked."}
+
+    def revoke_all_sessions(self, token):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            conn.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+            return {"revoked": True,
+                    "note": "All sessions revoked; sign in again."}
 
     def me(self, token):
         with self._connect() as conn:
@@ -927,6 +965,13 @@ class SQLiteStore:
                              status=409)
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
+            # Create owner-only BEFORE any data is written (no window).
+            fd = os.open(dest, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.close(fd)
+            os.chmod(dest, 0o600)
+        except OSError as e:
+            raise _db_error(e) from e
+        try:
             src = sqlite3.connect(self.path, timeout=5.0)
             try:
                 dst = sqlite3.connect(dest)
@@ -940,7 +985,9 @@ class SQLiteStore:
             raise _db_error(e) from e
         try:
             os.chmod(dest, 0o600)
-            check = sqlite3.connect(f"file:{dest}?mode=ro", uri=True)
+            from urllib.parse import quote as _q
+            check = sqlite3.connect(
+                f"file:{_q(str(dest))}?mode=ro", uri=True)
             try:
                 integrity = check.execute(
                     "PRAGMA integrity_check").fetchone()[0]

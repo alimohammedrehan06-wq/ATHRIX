@@ -26,8 +26,11 @@ as history and must not be quoted as current status. Still pending:
 re-running the demo flow on the final build/demo bank and recording it,
 genuine Band AI use, browser screenshot QA in this workspace, demo
 video, per-member content, organiser answers and submission. Tests:
-**226 tests** (180 passed before today's additions; final count
-pending). Pattern ML: 98.19% synthetic held-out accuracy, caveated —
+**267 tests**. Security hardening 2026-12-17: HttpOnly cookie sessions
++ CSRF, strict CSP/headers, body cap, rate limits, 12+ password policy,
+change-password/revoke-sessions, expanded secret redaction, provider
+URL https guard, owner-only DB files — see `SECURITY.md` (threat model,
+residual risks, production checklist; no system is unhackable). Pattern ML: 98.19% synthetic held-out accuracy, caveated —
 not real-world accuracy. Guided symptom intake is part of the intake
 story in the demo/content docs; show only what the final build shows.
 

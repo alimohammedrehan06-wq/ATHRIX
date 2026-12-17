@@ -148,7 +148,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 226 tests
+.venv/bin/python -m pytest -q     # 267 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 
@@ -201,7 +201,7 @@ explain the code.
 `PDF_COMPLIANCE_AUDIT.md` · `HANDOFF_REPORT.md` · `evidence/` ·
 `docs/API_CONTRACT.md` · `docs/INVENTORY.md` · `docs/architecture.md` ·
 `docs/hindsight-use.md` · `docs/setup-keys.md` · `docs/deployment.md` ·
-`docs/comparison.md` · `docs/demo-scripts.md` · `docs/suitable-repositories.md` ·
+`SECURITY.md` · `docs/comparison.md` · `docs/demo-scripts.md` · `docs/suitable-repositories.md` ·
 `docs/demo-video-storyboard.md` · `docs/demo-day-plan.md` ·
 `docs/pitch-and-slides.md` · `docs/judge-qa.md` ·
 `docs/benchmark-report.md` · `docs/article-draft.md` · `docs/social-posts.md` ·

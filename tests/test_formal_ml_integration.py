@@ -13,7 +13,7 @@ client = TestClient(app)
 
 def _auth(email):
     r = client.post("/api/auth/signup", json={
-        "name": "Formal Tester", "email": email, "password": "password123",
+        "name": "Formal Tester", "email": email, "password": "password-1234",
         "org_name": "Formal Org", "seed_demo": True})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}

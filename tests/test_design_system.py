@@ -194,7 +194,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 // category bars: exact, zero-based, untruncated, escaped
 let h = barChart('By component', [{key:'a',label:'Payments',value:4},
   {key:'b',label:'Search',value:2},{key:'c',label:'Cache',value:0}], 'incidents', 'note');
-ok(h.includes('width:100.00%') && h.includes('width:50.00%'), 'linear from zero');
+ok(h.includes(' w100"') && h.includes(' w50"'), 'linear from zero (CSP-safe width classes)');
 ok(h.includes('linear scale from 0 to 4') && h.includes('Payments: 4; Search: 2; Cache: 0'), 'unit/scale/summary');
 ok(h.includes('title="Payments: 4 incidents"') && h.includes('Data table'), 'tooltip + table');
 ok(!h.includes('<svg'), 'HTML bars cannot shrink labels on a phone');

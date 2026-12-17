@@ -18,6 +18,7 @@ import os
 import sys
 
 from recallops.memory import get_provider
+from recallops.safety import redact
 from recallops.seed_data import SEED_MEMORIES
 from recallops.stores import SQLiteStore
 
@@ -33,6 +34,13 @@ def main():
                  "(sign up in the app first).")
     store = SQLiteStore()
     auth = store.login(email, password)
+    try:
+        _seed(store, auth, args)
+    finally:
+        store.logout(auth["token"])  # never leave a live session behind
+
+
+def _seed(store, auth, args):
     print("Local SQLite bulk seed:", store.bulk_seed(auth["token"], SEED_MEMORIES))
     if args.hindsight:
         if os.getenv("MEMORY_MODE") != "hindsight":
@@ -48,7 +56,7 @@ def main():
                 try:
                     provider.retain(m)
                 except Exception as e:  # noqa: BLE001 - report per item
-                    failures.append((m["id"], str(e)[:200]))
+                    failures.append((m["id"], redact(str(e))[:200]))
         finally:
             provider.close()
         print(f"retained {len(SEED_MEMORIES)-len(failures)}, failed {len(failures)}")

@@ -19,10 +19,12 @@ docs/API_CONTRACT.md.
 
 Local:  ./run.sh   (or: uvicorn app:app --reload)
 """
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -31,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -212,8 +214,12 @@ def _ml_for_incident(token, incident):
 # No hard-coded account: users sign up fresh; seed_demo on signup
 # (or POST /api/seed-demo) loads the simulated stories into their org.
 
+_PRODUCTION = os.getenv("PROJECT_K_ENV", "").strip().lower() == "production"
 app = FastAPI(title="PROJECT-K — AI-Powered Self-Learning Incident "
-                    "Intelligence Agent (codename RecallOps)", version=VERSION)
+                    "Intelligence Agent (codename RecallOps)", version=VERSION,
+              docs_url=None if _PRODUCTION else "/docs",
+              redoc_url=None if _PRODUCTION else "/redoc",
+              openapi_url=None if _PRODUCTION else "/openapi.json")
 
 # Request correlation + safe structured logging (PDF Phase 2). The log
 # line carries method/path/status/latency/request_id ONLY: never query
@@ -234,24 +240,149 @@ def _request_id(request):
     return rid
 
 
+# --- security: headers on EVERY response, body cap, rate limits ---
+# Pure-ASGI outer middleware so even 500s (ServerErrorMiddleware) carry
+# the headers. CSP is strict: same-origin only, no inline script/style
+# (frontend has none), no framing, no objects, forms same-origin.
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+_MAX_BODY = 256 * 1024  # largest legit payload is ~50 KB
+
+
+def _secure_cookies():
+    return (_PRODUCTION
+            or os.getenv("PROJECT_K_COOKIE_SECURE", "").strip() == "1")
+
+
+class _SecurityMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                   for k, v in scope.get("headers", [])}
+        path = scope.get("path", "")
+        # Body cap before parsing (declared length, then streamed count).
+        declared = headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > _MAX_BODY:
+            return await self._reject(send, 413, "Request body too large.")
+        received = 0
+        too_big = False
+
+        async def counting_receive():
+            nonlocal received, too_big
+            msg = await receive()
+            if msg["type"] == "http.request":
+                received += len(msg.get("body", b""))
+                if received > _MAX_BODY:
+                    too_big = True
+                    return {"type": "http.disconnect"}
+            return msg
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                hs = message.setdefault("headers", [])
+                names = {k.decode("latin-1").lower() for k, _ in hs}
+                def add(name, value):
+                    if name.lower() not in names:
+                        hs.append((name.encode(), value.encode()))
+                add("Content-Security-Policy", _CSP)
+                add("X-Content-Type-Options", "nosniff")
+                add("X-Frame-Options", "DENY")
+                add("Referrer-Policy", "no-referrer")
+                add("Permissions-Policy",
+                    "camera=(), microphone=(), geolocation=(), payment=()")
+                add("Cross-Origin-Opener-Policy", "same-origin")
+                add("Cross-Origin-Resource-Policy", "same-origin")
+                if path.startswith("/api/"):
+                    add("Cache-Control", "no-store")
+                if _secure_cookies() or scope.get("scheme") == "https":
+                    add("Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains")
+            await send(message)
+
+        await self.app(scope, counting_receive, send_with_headers)
+        if too_big:
+            pass  # disconnect already signalled; nothing else to send
+
+    async def _reject(self, send, status, detail):
+        body = json.dumps({"detail": detail, "error_type": "http",
+                           "retryable": False}).encode()
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length",
+                                 str(len(body)).encode()),
+                                (b"content-security-policy",
+                                 _CSP.encode()),
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"cache-control", b"no-store")]})
+        await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(_SecurityMiddleware)
+
+# In-memory token buckets (single-instance local app; documented limit).
+# Limits are env-tunable; tests raise them via conftest and security
+# tests lower them explicitly.
+_RATE = {}
+_RATE_LOCK = threading.Lock()
+
+
+def _rate_limit(key, limit, window):
+    now = time.time()
+    with _RATE_LOCK:
+        hits = [x for x in _RATE.get(key, []) if now - x < window]
+        if len(hits) >= limit:
+            _RATE[key] = hits
+            return False
+        hits.append(now)
+        _RATE[key] = hits
+        if len(_RATE) > 10000:  # bound memory: drop stale buckets
+            for k in [k for k, v in _RATE.items()
+                      if not v or now - v[-1] >= window]:
+                _RATE.pop(k, None)
+        return True
+
+
+def _limit_env(name, default):
+    try:
+        return max(1, int(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+def _check_rate(request, bucket, limit, window=60):
+    ip = (request.client.host if request is not None and request.client
+          else "?")
+    if not _rate_limit(f"{bucket}:{ip}", limit, window):
+        raise HTTPException(429, "Too many requests. Wait a little "
+                                 "and try again.")
+
+
 @app.middleware("http")
 async def correlation_and_logging(request: Request, call_next):
     rid = _request_id(request)
     started = time.perf_counter()
     status = 500
     try:
+        if request.url.path.startswith("/api/"):
+            _check_rate(request, "api",
+                        _limit_env("PROJECT_K_RATE_API_PER_MIN", 600))
         response = await call_next(request)
         status = response.status_code
         response.headers["X-Request-ID"] = rid
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
         if status == 401:
             response.headers.setdefault("WWW-Authenticate", "Bearer")
         return response
+    except HTTPException as e:
+        status = e.status_code
+        return JSONResponse(status_code=e.status_code, content={
+            "detail": e.detail, "error_type": "http",
+            "retryable": e.status_code == 429, "request_id": rid},
+            headers={"X-Request-ID": rid})
     finally:
         _request_logger.info(json.dumps({
             "event": "http_request", "method": request.method,
@@ -298,6 +429,11 @@ class Body(BaseModel):
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+_COMMON_PASSWORDS = {"password1234", "123456789012", "qwerty123456",
+                     "letmein12345", "admin1234567", "projectk1234",
+                     "password12345", "1234567890ab"}
+
+
 class Signup(Body):
     name: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=3, max_length=254)
@@ -308,7 +444,15 @@ class Signup(Body):
         if not _EMAIL_RE.match(v):
             raise ValueError("email must look like name@example.com")
         return v.lower()
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=12, max_length=200)
+
+    @field_validator("password")
+    @classmethod
+    def _password_strength(cls, v):
+        if v.lower() in _COMMON_PASSWORDS:
+            raise ValueError("password is too common; choose a longer, "
+                             "unique passphrase (12+ characters)")
+        return v
     org_name: str = Field(min_length=1, max_length=160)
     seed_demo: bool = True  # 78 simulated stories, one bulk seed
 
@@ -502,14 +646,63 @@ async def unhandled_error(request: Request, exc: Exception):
                                  "request_id": rid})
 
 
-def _token(authorization):
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "Sign in first (missing Bearer token).")
-    return authorization[7:].strip()
+SESSION_COOKIE = "projectk_session"
+CSRF_COOKIE = "projectk_csrf"
+
+
+def _set_session_cookies(response, token):
+    """Browser sessions live in an HttpOnly cookie (JS can never read
+    the token, so XSS cannot exfiltrate it) + a readable CSRF cookie
+    for double-submit checks. SameSite=Strict; Secure in production /
+    PROJECT_K_COOKIE_SECURE=1 (local http://127.0.0.1 demo still works).
+    The token is also returned in JSON for non-browser API clients,
+    which must store it like a password; the web UI ignores it."""
+    response.set_cookie(SESSION_COOKIE, token, httponly=True,
+                        samesite="strict", secure=_secure_cookies(),
+                        path="/", max_age=24 * 60 * 60)
+    response.set_cookie(CSRF_COOKIE, secrets.token_urlsafe(32),
+                        httponly=False, samesite="strict",
+                        secure=_secure_cookies(), path="/",
+                        max_age=24 * 60 * 60)
+
+
+def _clear_session_cookies(response):
+    response.delete_cookie(SESSION_COOKIE, path="/",
+                           samesite="strict", secure=_secure_cookies())
+    response.delete_cookie(CSRF_COOKIE, path="/",
+                           samesite="strict", secure=_secure_cookies())
+
+
+def _token(authorization, request=None):
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    if request is not None:
+        cookie_token = request.cookies.get(SESSION_COOKIE)
+        if cookie_token:
+            # Cookie auth is ambient -> CSRF double-submit on mutations.
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                sent = request.headers.get("x-csrf-token", "")
+                expected = request.cookies.get(CSRF_COOKIE, "")
+                if not expected or not hmac.compare_digest(sent, expected):
+                    raise HTTPException(
+                        403, "CSRF check failed. Reload the page and "
+                             "try again.")
+            return cookie_token
+    raise HTTPException(401, "Sign in first.")
 
 
 def _memory_mode():
     return os.getenv("MEMORY_MODE", "mock").strip().lower()
+
+
+_SCHEMA_CACHE = {"at": 0.0, "value": None}
+
+
+def _schema_info_cached():
+    now = time.time()
+    if _SCHEMA_CACHE["value"] is None or now - _SCHEMA_CACHE["at"] > 60:
+        _SCHEMA_CACHE.update(at=now, value=store.schema_info())
+    return _SCHEMA_CACHE["value"]
 
 
 def _service_status():
@@ -518,7 +711,7 @@ def _service_status():
     call is made, so nothing remote is claimed verified."""
     store.ping()
     mode, mode_error = validate_memory_config()
-    database = store.schema_info()
+    database = _schema_info_cached()
     db_ok = (database.get("integrity") == "ok"
              and database.get("foreign_key_violations") == 0
              and database.get("table_count") == 13)
@@ -606,9 +799,15 @@ def config():
 
 
 @app.post("/api/auth/signup")
-def signup(body: Signup):
+def signup(body: Signup, request: Request, response: Response):
     """Create the organisation (+ bulk seed if seed_demo)."""
-    result = store.signup(body.name, body.email, body.password, body.org_name)
+    if os.getenv("PROJECT_K_ALLOW_SIGNUP", "1").strip() == "0":
+        raise HTTPException(403, "Sign-up is closed on this deployment. "
+                                 "Ask your administrator for an account.")
+    _check_rate(request, "signup",
+                _limit_env("PROJECT_K_RATE_SIGNUP_PER_HOUR", 20), 3600)
+    result = store.signup(redact(body.name), body.email, body.password,
+                          redact(body.org_name))
     if body.seed_demo:
         try:
             result["seed"] = store.bulk_seed(result["token"], SEED_MEMORIES)
@@ -618,6 +817,7 @@ def signup(body: Signup):
         except StoreError as e:  # account exists; say so honestly
             result["seed"] = None
             result["seed_note"] = f"Account created but demo seed failed: {e}"
+    _set_session_cookies(response, result["token"])
     return result
 
 
@@ -626,34 +826,87 @@ _LOGIN_LOCK = threading.Lock()
 
 
 @app.post("/api/auth/login")
-def login(body: Login, request: Request):
-    """Throttled: 10 failures per email+IP in 5 minutes -> 429."""
-    key = (body.email.strip().lower(),
-           request.client.host if request.client else "?")
+def login(body: Login, request: Request, response: Response):
+    """Throttled with reserved attempts (parallel guesses count too):
+    per email+IP, per-email-global and per-IP-global buckets."""
+    email = body.email.strip().lower()
+    ip = (request.client.host if request is not None and request.client
+          else "?")
+    buckets = [(f"login:{email}:{ip}",
+                _limit_env("PROJECT_K_RATE_LOGIN_PER_5MIN", 10)),
+               (f"login-email:{email}",
+                _limit_env("PROJECT_K_RATE_LOGIN_EMAIL_PER_5MIN", 20)),
+               (f"login-ip:{ip}",
+                _limit_env("PROJECT_K_RATE_LOGIN_IP_PER_5MIN", 50))]
     now = time.time()
     with _LOGIN_LOCK:
-        recent = [t for t in _LOGIN_FAILURES.get(key, [])
-                  if now - t < 300]
-        _LOGIN_FAILURES[key] = recent
-        if len(recent) >= 10:
-            raise HTTPException(
-                429, "Too many failed sign-in attempts. Wait a few "
-                     "minutes and try again.")
+        for key, limit in buckets:
+            recent = [x for x in _LOGIN_FAILURES.get(key, [])
+                      if now - x < 300]
+            _LOGIN_FAILURES[key] = recent
+            if len(recent) >= limit:
+                raise HTTPException(
+                    429, "Too many failed sign-in attempts. Wait a few "
+                         "minutes and try again.")
+        for key, _ in buckets:  # reserve before the slow PBKDF2 verify
+            _LOGIN_FAILURES.setdefault(key, []).append(now)
+        if len(_LOGIN_FAILURES) > 10000:
+            for k in [k for k, v in _LOGIN_FAILURES.items()
+                      if not v or now - v[-1] >= 300]:
+                _LOGIN_FAILURES.pop(k, None)
     try:
         result = store.login(body.email, body.password)
     except StoreError:
-        with _LOGIN_LOCK:
-            _LOGIN_FAILURES.setdefault(key, []).append(now)
-        raise
+        raise  # reserved attempts stay counted
     with _LOGIN_LOCK:
-        _LOGIN_FAILURES.pop(key, None)
+        for key, _ in buckets:
+            _LOGIN_FAILURES.pop(key, None)
+    _set_session_cookies(response, result["token"])
     return result
 
 
 @app.post("/api/auth/logout")
-def logout(authorization: str = Header(default="")):
-    """Revoke the current session server-side."""
-    return store.logout(_token(authorization))
+def logout(response: Response,
+           authorization: str = Header(default=""),
+           request: Request = None):
+    """Revoke the current session server-side + clear cookies."""
+    result = store.logout(_token(authorization, request))
+    _clear_session_cookies(response)
+    return result
+
+
+class ChangePassword(Body):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+    @field_validator("new_password")
+    @classmethod
+    def _strength(cls, v):
+        if v.lower() in _COMMON_PASSWORDS:
+            raise ValueError("password is too common; choose a longer, "
+                             "unique passphrase (12+ characters)")
+        return v
+
+
+@app.post("/api/auth/change-password")
+def change_password(body: ChangePassword, response: Response,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    _check_rate(request, "change-password", 10, 3600)
+    result = store.change_password(_token(authorization, request),
+                                   body.current_password,
+                                   body.new_password)
+    _set_session_cookies(response, result["token"])  # rotated session
+    return result
+
+
+@app.post("/api/auth/revoke-sessions")
+def revoke_sessions(response: Response,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    result = store.revoke_all_sessions(_token(authorization, request))
+    _clear_session_cookies(response)
+    return result
 
 
 def _bootstrap(token):
@@ -664,11 +917,11 @@ def _bootstrap(token):
 
 
 @app.get("/api/bootstrap")
-def bootstrap(authorization: str = Header(default="")):
+def bootstrap(authorization: str = Header(default=""), request: Request = None):
     """One consolidated read: user + org + memories + incidents + notes +
     actions + timeline. Dashboard, history, analytics and Memory Centre
     all reuse this one payload — no per-page data calls."""
-    data = _bootstrap(_token(authorization))
+    data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     data["ml_pattern_model"] = _ml_summary(train=True)
     data["observations"] = _observations(data["memories"])
@@ -924,8 +1177,8 @@ def _create_and_diagnose(token, incident):
 
 
 @app.post("/api/incidents/inject")
-def inject(body: Inject, authorization: str = Header(default="")):
-    token = _token(authorization)  # auth before scenario lookup
+def inject(body: Inject, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)  # auth before scenario lookup
     s = next((x for x in SCENARIOS if x["id"] == body.scenario_id), None)
     if not s:
         raise HTTPException(404, "Unknown scenario")
@@ -941,13 +1194,13 @@ def inject(body: Inject, authorization: str = Header(default="")):
 
 
 @app.post("/api/incidents")
-def custom(body: CustomIncident, authorization: str = Header(default="")):
+def custom(body: CustomIncident, authorization: str = Header(default=""), request: Request = None):
     symptoms = redact(body.symptoms or body.description)
     logs = list(body.logs) + [x for x in body.log_excerpt.splitlines() if x.strip()]
     if len(logs) > 200 or any(len(x) > 1000 for x in logs):
         raise HTTPException(422, "Logs: at most 200 lines of 1000 characters.")
     now = now_iso()
-    return _create_and_diagnose(_token(authorization), {
+    return _create_and_diagnose(_token(authorization, request), {
         "scenario_id": "custom", "arc": "", "service": redact(body.service),
         "title": redact(body.title), "symptoms": symptoms,
         "description": redact(body.description or body.symptoms),
@@ -979,40 +1232,41 @@ def _incident_bundle(data, inc):
 
 
 @app.get("/api/incidents/{incident_id}")
-def incident_detail(incident_id: str, authorization: str = Header(default="")):
+def incident_detail(incident_id: str, authorization: str = Header(default=""), request: Request = None):
     """One bootstrap read; no memory call. Prefer reusing an already-loaded
     bootstrap in the UI and calling /analysis only when analysis is wanted."""
-    data = _bootstrap(_token(authorization))
+    data = _bootstrap(_token(authorization, request))
     return _incident_bundle(data, _find_incident(data, incident_id))
 
 
 @app.post("/api/incidents/{incident_id}/analysis")
 def incident_analysis(incident_id: str,
-                      authorization: str = Header(default="")):
+                      authorization: str = Header(default=""), request: Request = None):
     """Diagnosis on demand for an existing incident: one bootstrap read,
     then recall+reflect through the backend provider."""
-    data = _bootstrap(_token(authorization))
+    _check_rate(request, "analysis", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    data = _bootstrap(_token(authorization, request))
     inc = _find_incident(data, incident_id)
     org_id = (data.get("organisation") or {}).get("id")
     diagnosis, compare = _diagnose(inc, data["memories"], org_id)
     analysis = _analysis(inc, diagnosis)
-    analysis["ml_pattern"] = _ml_for_incident(_token(authorization), inc)
+    analysis["ml_pattern"] = _ml_for_incident(_token(authorization, request), inc)
     return {**_incident_bundle(data, inc), "diagnosis": diagnosis,
             "analysis": analysis, "compare": compare}
 
 
 @app.post("/api/incidents/{incident_id}/notes")
 def add_note(incident_id: str, body: Note,
-             authorization: str = Header(default="")):
+             authorization: str = Header(default=""), request: Request = None):
     """One transaction (note + timeline + audit + incident updated_at)."""
-    return store.add_note(_token(authorization), incident_id,
+    return store.add_note(_token(authorization, request), incident_id,
                           {"note": redact(body.note),
                            "created_at_text": now_iso()})
 
 
 @app.post("/api/incidents/{incident_id}/actions")
 def add_action(incident_id: str, body: Action,
-               authorization: str = Header(default="")):
+               authorization: str = Header(default=""), request: Request = None):
     """Suggested or Attempted only — confirmed states go through /outcome.
     Never retained. One transaction."""
     dangers = check_dangerous(body.action_text)
@@ -1020,7 +1274,7 @@ def add_action(incident_id: str, body: Action,
         raise HTTPException(400, "This action involves " + ", ".join(dangers) +
                             ". Explicit human approval is required to record "
                             "an attempt.")
-    result = store.add_action(_token(authorization), incident_id, {
+    result = store.add_action(_token(authorization, request), incident_id, {
         "action_text": redact(body.action_text), "state": body.state,
         "source": body.source, "dangerous": bool(dangers),
         "created_at_text": now_iso()})
@@ -1033,10 +1287,10 @@ def add_action(incident_id: str, body: Action,
 @app.post("/api/incidents/{incident_id}/actions/{action_id}/attempted")
 def attempt_action(incident_id: str, action_id: str,
                    body: Attempt | None = None,
-                   authorization: str = Header(default="")):
+                   authorization: str = Header(default=""), request: Request = None):
     """Suggested -> Attempted only (409 otherwise). One transaction."""
     result = store.attempt_action(
-        _token(authorization), incident_id, action_id,
+        _token(authorization, request), incident_id, action_id,
         {"human_approved": bool(body and body.human_approved),
          "attempted_at": now_iso()})
     return {**result, "retained": False}
@@ -1044,7 +1298,7 @@ def attempt_action(incident_id: str, action_id: str,
 
 @app.post("/api/incidents/{incident_id}/outcome")
 def outcome(incident_id: str, body: Outcome,
-            authorization: str = Header(default="")):
+            authorization: str = Header(default=""), request: Request = None):
     """Engineer-confirmed outcome ONLY (verified_successful / failed /
     inconclusive). One SQLite transaction (memory + action + status +
     timeline + audit), then Hindsight retain server-side if real.
@@ -1075,7 +1329,7 @@ def outcome(incident_id: str, body: Outcome,
     raw = body.outcome or STATE_TO_RAW[state]
     key = f"INC-{uuid.uuid4().hex[:16].upper()}"
     now = now_iso()
-    data = store.record_outcome(_token(authorization), incident_id, {
+    data = store.record_outcome(_token(authorization, request), incident_id, {
         "memory_key": key, "fix_attempted": redact(body.fix_attempted),
         "outcome": raw, "outcome_state": state,
         "root_cause": redact(body.root_cause),
@@ -1083,8 +1337,9 @@ def outcome(incident_id: str, body: Outcome,
         "evidence": redact(body.evidence), "action_id": body.action_id,
         "reopen": body.reopen,
         "payload_hash": payload_hash({
-            "fix": body.fix_attempted, "state": state, "raw": raw,
-            "root_cause": body.root_cause, "evidence": body.evidence,
+            "fix": redact(body.fix_attempted), "state": state, "raw": raw,
+            "root_cause": redact(body.root_cause),
+            "evidence": redact(body.evidence),
             "action_id": str(body.action_id)}),
         "client_request_id": body.client_request_id,
         "dangerous": bool(dangers), "confirmed_at": now,
@@ -1120,11 +1375,12 @@ def outcome(incident_id: str, body: Outcome,
 
 
 @app.post("/api/memory/recall")
-def memory_recall(body: Recall, authorization: str = Header(default="")):
+def memory_recall(body: Recall, authorization: str = Header(default=""), request: Request = None):
     """Memory Centre recall: one bootstrap read + provider recall. Ranked
     candidates with actual score components — not all are relevant, and
     no relevance narrative is invented."""
-    data = _bootstrap(_token(authorization))
+    _check_rate(request, "recall", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
     try:
@@ -1138,7 +1394,7 @@ def memory_recall(body: Recall, authorization: str = Header(default="")):
 
 
 def _memory_recall_payload(body, query, provider, data, hits):
-    return {"query": query, "service": body.service,
+    return {"query": query, "service": redact(body.service or "") or None,
             "provider": provider.name, "is_hindsight": provider.is_hindsight,
             "label": ("Hindsight recall" if provider.is_hindsight else
                       "Mock recall (local TF-IDF) — NOT Hindsight"),
@@ -1185,11 +1441,12 @@ def _observed_patterns(memories):
 
 
 @app.post("/api/memory/reflect")
-def memory_reflect(body: Reflect, authorization: str = Header(default="")):
+def memory_reflect(body: Reflect, authorization: str = Header(default=""), request: Request = None):
     """Memory Centre reflect: one bootstrap read + provider recall/reflect.
     Observed patterns are counts derived from stored memories (labelled);
     the provider text is the interpretation, never parsed into fake facts."""
-    data = _bootstrap(_token(authorization))
+    _check_rate(request, "reflect", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     memories = data["memories"]
     provider = get_provider(memories, org_id)
@@ -1207,7 +1464,7 @@ def memory_reflect(body: Reflect, authorization: str = Header(default="")):
             "simulated_memories": sum(1 for m in memories if m.get("simulated")),
             "observed_patterns": _observed_patterns(memories),
             "interpretation": {
-                "text": reflection.get("text", ""),
+                "text": redact(reflection.get("text", "")),
                 "source": reflection.get("source"),
                 "is_hindsight": reflection.get("is_hindsight"),
                 "label": reflection.get("label"),
@@ -1221,26 +1478,28 @@ def memory_reflect(body: Reflect, authorization: str = Header(default="")):
 
 
 @app.post("/api/deploys/risk-check")
-def deploy_risk(body: DeployRisk, authorization: str = Header(default="")):
-    data = _bootstrap(_token(authorization))
+def deploy_risk(body: DeployRisk, authorization: str = Header(default=""), request: Request = None):
+    _check_rate(request, "deploy-risk", _limit_env("PROJECT_K_RATE_MEMORY_PER_MIN", 60))
+    data = _bootstrap(_token(authorization, request))
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
     try:
-        result = deploy_risk_check(body.service, redact(body.change),
+        result = deploy_risk_check(redact(body.service), redact(body.change),
                                    provider=provider)
         _log_activity(org_id, "recall", provider,
                       result_count=len(result.get("evidence", [])),
-                      query=f"deploy risk: {body.service}")
+                      query=f"deploy risk: {redact(body.service)}")
         return result
     finally:
         _close_provider(provider)
 
 
 @app.get("/api/benchmark")
-def benchmark(authorization: str = Header(default="")):
+def benchmark(authorization: str = Header(default=""), request: Request = None):
     """26 cases, one bootstrap read. (Hindsight mode still makes recall
     calls to Hindsight per case.)"""
-    data = _bootstrap(_token(authorization))
+    _check_rate(request, "benchmark", _limit_env("PROJECT_K_RATE_BENCHMARK_PER_MIN", 6))
+    data = _bootstrap(_token(authorization, request))
     provider = get_provider(data["memories"],
                             (data.get("organisation") or {}).get("id"))
     try:
@@ -1249,16 +1508,39 @@ def benchmark(authorization: str = Header(default="")):
         _close_provider(provider)
 
 
+def _redact_signals(signals):
+    if isinstance(signals, dict):
+        return {redact(k): redact(str(v)) for k, v in signals.items()}
+    if isinstance(signals, list):
+        return redact_all(signals)
+    if isinstance(signals, str):
+        return redact(signals)
+    return signals
+
+
 class MlPredict(Body):
     text: str = Field(min_length=1, max_length=5000)
     proposed_fix: str = Field(default="", max_length=2000)
-    signals: dict | list | str | None = None
+    signals: list[str] | dict[str, str | int | float | bool] | str | None = Field(
+        default=None, max_length=50)
+
+    @field_validator("signals")
+    @classmethod
+    def _signals_bounded(cls, v):
+        if isinstance(v, dict) and any(
+                len(k) > 100 or len(str(x)) > 500 for k, x in v.items()):
+            raise ValueError("signals keys/values are too long")
+        if isinstance(v, list) and any(len(x) > 500 for x in v):
+            raise ValueError("each signal must be at most 500 characters")
+        if isinstance(v, str) and len(v) > 5000:
+            raise ValueError("signals text is too long")
+        return v
 
 
 @app.get("/api/ml/model")
-def ml_model(authorization: str = Header(default="")):
+def ml_model(authorization: str = Header(default=""), request: Request = None):
     """Pattern-model metadata + held-out synthetic metrics (auth)."""
-    store.me(_token(authorization))
+    store.me(_token(authorization, request))
     model, record = _ensure_ml_model()
     return {"model": {k: record.get(k) for k in
                       ("id", "model_key", "version", "algorithm", "trained_at",
@@ -1271,10 +1553,10 @@ def ml_model(authorization: str = Header(default="")):
 
 
 @app.post("/api/ml/predict")
-def ml_predict(body: MlPredict, authorization: str = Header(default="")):
-    store.me(_token(authorization))
+def ml_predict(body: MlPredict, authorization: str = Header(default=""), request: Request = None):
+    store.me(_token(authorization, request))
     model, record = _ensure_ml_model()
-    prediction = model.predict(redact(body.text), signals=body.signals,
+    prediction = model.predict(redact(body.text), signals=_redact_signals(body.signals),
                                proposed_fix=redact(body.proposed_fix) or None)
     return {**prediction, "model_version": ML_MODEL_VERSION,
             "advisory_only": True, "auto_execute": False}
@@ -1282,27 +1564,27 @@ def ml_predict(body: MlPredict, authorization: str = Header(default="")):
 
 @app.get("/api/incidents")
 def incidents_page(limit: int = Query(default=50, ge=1, le=200),
-                   offset: int = Query(default=0, ge=0),
+                   offset: int = Query(default=0, ge=0, le=100000),
                    status: Literal["open", "resolved"] | None = None,
-                   authorization: str = Header(default="")):
+                   authorization: str = Header(default=""), request: Request = None):
     """Paginated incident list, newest first (bootstrap remains the
     consolidated read)."""
-    return store.list_incidents_page(_token(authorization), limit, offset,
+    return store.list_incidents_page(_token(authorization, request), limit, offset,
                                      status)
 
 
 @app.get("/api/memories")
 def memories_page(limit: int = Query(default=50, ge=1, le=200),
-                  offset: int = Query(default=0, ge=0),
-                  authorization: str = Header(default="")):
+                  offset: int = Query(default=0, ge=0, le=100000),
+                  authorization: str = Header(default=""), request: Request = None):
     """Paginated memories, oldest first."""
-    return store.list_memories_page(_token(authorization), limit, offset)
+    return store.list_memories_page(_token(authorization, request), limit, offset)
 
 
 @app.post("/api/seed-demo")
-def seed_demo(authorization: str = Header(default="")):
+def seed_demo(authorization: str = Header(default=""), request: Request = None):
     """Idempotent bulk seed into local SQLite: simulated stories."""
-    return store.bulk_seed(_token(authorization), SEED_MEMORIES)
+    return store.bulk_seed(_token(authorization, request), SEED_MEMORIES)
 
 
 # Static UI. FastAPI 0.168.1 (pinned) DOES provide app.frontend()

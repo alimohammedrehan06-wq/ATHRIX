@@ -40,7 +40,7 @@ honestly no relevant history.
       separately as structured-record persistence only
 - [ ] Service status truthful; memory_unavailable behaviour if safely
       testable
-- [ ] Test results: exact command, final count (226 tests; final
+- [ ] Test results: exact command, final count (267 tests; final
       count pending), warnings, date, environment
 - [ ] Guided symptom intake shown as in the final build (screenshot
       or video segment), simulated seed label visible

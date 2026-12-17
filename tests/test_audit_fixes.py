@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
     main._LOGIN_FAILURES.clear()
 
 
-def signup(c, email="a@example.com", password="password123"):
+def signup(c, email="a@example.com", password="password-1234"):
     r = c.post("/api/auth/signup", json={
         "name": "A", "email": email, "password": password,
         "org_name": "Org", "seed_demo": True})
@@ -151,15 +151,15 @@ def test_hindsight_env_validation_and_shared_bank_refusal(monkeypatch):
 def test_signup_email_validated_and_password_exact(client):
     c, _ = client
     r = c.post("/api/auth/signup", json={
-        "name": "A", "email": "not-an-email", "password": "password123",
+        "name": "A", "email": "not-an-email", "password": "password-1234",
         "org_name": "O", "seed_demo": False})
     assert r.status_code == 422
-    signup(c, password="  password123  ")
+    signup(c, password="  password-1234  ")
     r = c.post("/api/auth/login", json={
-        "email": "a@example.com", "password": "password123"})
+        "email": "a@example.com", "password": "password-1234"})
     assert r.status_code == 401  # spaces are part of the password
     r = c.post("/api/auth/login", json={
-        "email": "a@example.com", "password": "  password123  "})
+        "email": "a@example.com", "password": "  password-1234  "})
     assert r.status_code == 200
 
 
@@ -170,7 +170,10 @@ def test_logout_revokes_session(client):
     assert c.get("/api/bootstrap", headers=h).status_code == 401
 
 
-def test_login_throttling(client):
+def test_login_throttling(client, monkeypatch):
+    from recallops import main as _main
+    monkeypatch.setenv("PROJECT_K_RATE_LOGIN_PER_5MIN", "10")
+    _main._LOGIN_FAILURES.clear()
     c, _ = client
     signup(c)
     for _ in range(10):
@@ -300,7 +303,7 @@ def test_backup_refuses_overwrite_and_verifies(tmp_path):
 def test_benchmark_seed_count_from_bank(client):
     c, _ = client
     r = c.post("/api/auth/signup", json={
-        "name": "A", "email": "b@example.com", "password": "password123",
+        "name": "A", "email": "b@example.com", "password": "password-1234",
         "org_name": "O", "seed_demo": False})
     h = {"Authorization": f"Bearer {r.json()['token']}"}
     bench = c.get("/api/benchmark", headers=h).json()

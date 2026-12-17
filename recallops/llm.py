@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .safety import redact
+from .safety import redact, validate_provider_url
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
@@ -81,8 +81,13 @@ class LLMConfig:
             self.max_retries = 1
 
     @property
+    def url_error(self):
+        return validate_provider_url(self.base_url)
+
+    @property
     def configured(self):
-        return self.mode == "groq" and bool(self.api_key)
+        return (self.mode == "groq" and bool(self.api_key)
+                and not self.url_error)
 
     def status(self):
         """Configured vs verified, honestly: this probes nothing, so a
@@ -93,6 +98,9 @@ class LLMConfig:
         elif self.mode == "disabled":
             note = ("Optional LLM layer disabled (default). Analysis is "
                     "deterministic local structuring + retrieved evidence.")
+        elif self.mode == "groq" and self.url_error:
+            note = ("GROQ_BASE_URL is unsafe (" + self.url_error + "), so "
+                    "the LLM layer stays disabled; no key is sent.")
         elif not self.api_key:
             note = ("LLM_MODE=groq but no GROQ_API_KEY is set server-side, "
                     "so the LLM layer stays disabled; no call is made.")
@@ -183,8 +191,14 @@ class LLMReasoner:
     def _urllib(method, url, headers, body, timeout):
         req = urllib.request.Request(url, data=body, headers=headers,
                                      method=method)
+        # No redirects: urllib would forward the Authorization header
+        # (the API key) to the redirect target.
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        opener = urllib.request.build_opener(_NoRedirect)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with opener.open(req, timeout=timeout) as r:
                 return r.status, r.read(1_000_000).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             return e.code, e.read(1_000_000).decode("utf-8", "replace")

@@ -45,7 +45,7 @@ labelled; configured ≠ verified. Outcomes: Suggested → Attempted →
 engineer-confirmed Verified successful/Failed/Inconclusive;
 suggested/attempted are never retained.
 
-**Verified locally:** 226 tests, including SQLite restart persistence, tenant
+**Verified locally:** 267 tests, including SQLite restart persistence, tenant
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
@@ -73,7 +73,7 @@ skip ahead: each step unblocks the next.
 
 ### Already done (in this repo)
 
-- [x] All pages, agent/backend, persistent local SQLite (schema v3, 13 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (226 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
+- [x] All pages, agent/backend, persistent local SQLite (schema v3, 13 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (267 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
 - [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py`; live verification reported PASSED 2026-12-17 on Rehan's laptop (see above; re-run on final build/demo bank before recording), bannered mock TF-IDF fallback, optional Groq disabled by default
 - [x] Architecture, API contract, local-first run/hosting guide (`docs/deployment.md`), stack comparison (`docs/comparison.md`)
 - [x] All submission docs adapted to SQLite + Hindsight

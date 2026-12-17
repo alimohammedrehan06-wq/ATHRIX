@@ -58,6 +58,7 @@ def test_section11_demo_sequence_clean_org_mock_labelled():
     assert all(i["status"]=="resolved" for i in b["incidents"])  # consistency
 
 def test_failure_cases_backend():
+    c.cookies.clear()  # shared client may hold a session cookie
     assert c.get("/api/bootstrap").status_code==401
     assert c.get("/api/bootstrap",headers=h("bad")).status_code==401
     t=signup()
@@ -82,7 +83,7 @@ def test_api_client_failure_stubs_in_node(tmp_path):
 import fs from 'fs';
 globalThis.window=globalThis;
 let store={projectk_token:'tok'};
-globalThis.sessionStorage={getItem:k=>store[k]||null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k]};
+globalThis.document={cookie:'projectk_csrf=csrf-test'};
 let mode='offline', unauth=0;
 globalThis.fetch=async()=>{
  if(mode==='offline') throw new TypeError('offline');
@@ -94,7 +95,7 @@ globalThis.fetch=async()=>{
  if(mode==='422') return {ok:false,status:422,json:async()=>({detail:'bad',errors:[{field:'severity',message:'x'}]})};
 };
 eval(fs.readFileSync(process.argv[2],'utf8'));
-window.PKApi.setUnauthorizedHandler(()=>unauth++);
+window.PKApi.setToken(); window.PKApi.setUnauthorizedHandler(()=>unauth++);
 let out={};
 for(const m of ['offline','timeout','malformed','401','403','429','422']){
  mode=m; try{await window.PKApi.bootstrap(); out[m]='NO ERROR'}catch(e){out[m]={s:e.status,t:e.errorType,msg:e.message,f:e.fieldErrors}}

@@ -91,7 +91,9 @@ Hindsight calls happen only in `MEMORY_MODE=hindsight`.
 | GET `/api/service-status` | – | – | Settings page |
 | GET `/api/config` | – | – | constants, banners, team, states, limits |
 | POST `/api/auth/signup` | – | – | account+org, optional 78 seed |
-| POST `/api/auth/login` | – | – | token (throttled: 10 failures/5 min → 429) |
+| POST `/api/auth/login` | – | – | HttpOnly session cookie + CSRF cookie (token also in JSON for API clients); throttled |
+| POST `/api/auth/change-password` | ✓ | – | verify current, revoke other sessions, rotate |
+| POST `/api/auth/revoke-sessions` | ✓ | – | sign out everywhere |
 | POST `/api/auth/logout` | ✓ | – | revoke current session server-side |
 | GET `/api/bootstrap` | ✓ | – | everything, org-scoped |
 | POST `/api/incidents` | ✓ | recall+reflect | create + diagnosis + compare |
@@ -144,7 +146,7 @@ must be labelled local if Roles A/B add one).
 
 ### Auth
 
-`POST /api/auth/signup` `{name, email, password (≥8), org_name,
+`POST /api/auth/signup` `{name, email, password (≥12, not a common password), org_name,
 seed_demo=true}` → `{token, user{id,name,email,role,organisation_id},
 organisation{id,name,created_at_text}, seed{created,skipped}|null,
 seed_note}`. `POST /api/auth/login` `{email,password}` → same minus seed.
