@@ -33,6 +33,7 @@ import urllib.error
 import urllib.request
 
 from .safety import redact, validate_provider_url
+from .shield import strip_injection_lines, strip_prompt_injection
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
@@ -130,7 +131,11 @@ def _result(status, config, note, summary=None, leads=None,
 
 
 def _clean(value, limit):
-    return redact(str(value))[:limit] if value not in (None, "") else None
+    # SHIELD: redact secrets AND strip instruction-like lines before
+    # anything untrusted reaches the LLM prompt.
+    if value in (None, ""):
+        return None
+    return redact(strip_prompt_injection(str(value)))[:limit]
 
 
 def _evidence(incident, recalled):
@@ -138,8 +143,10 @@ def _evidence(incident, recalled):
     facts = {k: _clean(incident.get(k), 2000 if k == "symptoms" else 500)
              for k in ("service", "title", "environment", "severity",
                        "occurred_at", "symptoms", "recent_change")}
-    facts["logs"] = [redact(str(x))[:300]
-                     for x in (incident.get("logs") or [])[:20]]
+    facts["logs"] = [redact(str(x))[:300] for x in
+                     strip_injection_lines(
+                         [str(x) for x in
+                          (incident.get("logs") or [])[:20]])]
     memories = [{
         "incident_id": m.get("incident"), "service": _clean(m.get("service"), 100),
         "title": _clean(m.get("title"), 300),

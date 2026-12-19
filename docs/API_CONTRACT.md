@@ -8,9 +8,10 @@ bank/document ids and docs for no benefit).
 Examples below were captured from the actual code and trimmed; the
 structured store is persistent local SQLite (`data_mode: "sqlite"`,
 `ATHRIX_DB_PATH`, default `athrix.db`) and memory examples are
-bannered mock TF-IDF unless stated. **No live Hindsight or Groq call has
-ever been made from this repo/app** — Hindsight is wired and fake-tested
-but unverified live. Mock is never Hindsight. Check `banner`,
+bannered mock TF-IDF unless stated. **Live Hindsight verification was
+reported PASSED 2026-12-17 on Rehan's laptop** (synthetic data,
+throwaway bank; `../evidence/hindsight-live-2026-12-17.md`); no live
+Groq verification is claimed. Mock is never Hindsight. Check `banner`,
 `data_mode`, `memory_mode`, `is_hindsight` and show them.
 
 ## Rules for the frontend (Roles A/B)
@@ -383,8 +384,9 @@ on failure, and never show success before the backend confirms.
 | Mock | — | bannered TF-IDF, `is_hindsight:false`, retain is a no-op label |
 | Real | — | Hindsight per-org bank, server-side key, retain/recall/reflect wired |
 
-Real Hindsight has not been live-tested (the app has no key yet); SQLite
-restart persistence is tested locally and is not Hindsight persistence. Seed data is simulated
+Live Hindsight verification was reported passed 2026-12-17 on Rehan's
+laptop (see `../evidence/hindsight-live-2026-12-17.md`); SQLite restart
+persistence is tested locally and is not Hindsight persistence. Seed data is simulated
 in both. Custom incidents are engineer-typed (`simulated:false` on their
 live memories); scenario incidents are simulated.
 
@@ -479,3 +481,74 @@ routes were added (still 24 backend routes).
   parameters are strict (422 out of range). Extra body fields are
   rejected. Signup email shape is validated; passwords are never
   whitespace-stripped.
+
+## Advanced build endpoints (schema v5)
+
+Contract summary in `advanced-features.md`; this section is
+authoritative for auth/scopes and error semantics. General rules
+unchanged: organisation always derives from the session/API key,
+never client input; another organisation's id is 404; mutations need
+CSRF double-submit for cookie auth; errors use the one shape
+`{detail, error_type, retryable, request_id}`; validation never
+echoes submitted input; nothing auto-executes.
+
+Auth key: **session** = signed-in user; role gates are
+`viewer < member < admin < owner` (viewer read-only). **api-key** =
+organisation API key presented as `Authorization: Bearer <key>` (or
+`X-API-Key`), checked against its stored SHA-256 hash, scope,
+expiry and revocation on every call. **none** = unauthenticated,
+minimal response.
+
+| Route | Auth | Memory | Purpose / notes |
+|---|---|---|---|
+| GET `/api/ready` | none | – | 200 only if DB reachable + schema current; coarse `{ready, memory_mode, outbox_depth}`; no tenant data/secrets; does not probe Hindsight |
+| GET `/api/intelligence/overview` + `GET /api/incidents` | session (viewer+) | – | open incidents sorted by SLA risk; filters assignee/service/severity/workflow |
+| POST `/api/incidents/{id}/assign` | session (member+) | – | `{assignee_user_id, reason?}`; assignee must be same-org; timeline+audit; notifies assignee |
+| POST `/api/incidents/{id}/escalate` | session (member+) | – | `{reason}` required; raises escalation level/priority per policy; timeline+audit; notifies |
+| POST `/api/incidents/{id}/workflow` | session (member+) | – | `{workflow_state}` server-enforced transitions; illegal transition 409; SLA timestamps stamped server-side |
+| GET `/api/incidents/{id}/postmortem` | session (member+) | – | draft from structured records only; missing root cause = "not yet determined"; cites ids |
+| GET `/api/incidents/{id}/postmortem` | session (viewer+) | – | current draft/published post-mortem or 404 |
+| POST `/api/incidents/{id}/postmortem` | session (member+) | – | edit draft sections; published post-mortems are immutable (409; create a correction instead) |
+| POST `/api/incidents/{id}/postmortem` | session (member+) | retain or outbox | freezes record; retains lessons (redacted, provenance, stable `document_id`); Hindsight down → 200 with `retain: {queued: true}` + outbox id, never a fake "learned" |
+| GET `/api/incidents/{id}/postmortem` | session (viewer+) | – | Markdown download; audited |
+| GET `/api/runbooks` | session (viewer+) | – | list with effectiveness summary counts |
+| POST `/api/runbooks` | session (member+) | – | `{title, service?, steps[]}` creates version 1 |
+| GET `/api/runbooks/{id}` | session (viewer+) | – | runbook + versions + effectiveness |
+| PATCH `/api/runbooks/{id}` | session (member+) | – | editing steps creates a new version; old outcomes stay on the version used |
+| POST `/api/runbooks/{id}/runs` | session (member+) | – | `{runbook_id, action_id?}` links use to incident/action; outcome credited only on engineer-confirmed outcome |
+| GET `/api/runbooks/effectiveness` | session (viewer+) | – | `{verified_successful, failed, temporary, inconclusive, outcome_unknown, evidence:[incident ids], last_verified, last_temporary}` |
+| GET `/api/runbooks/effectiveness` | session (viewer+) | – | all runbooks with denominators; small samples flagged |
+| GET `/api/intelligence/overview` | session (viewer+) | recall (cached/explicit) | `{recurrence_risk{level,reasons,source_incidents}, blast_radius{upstream,downstream}, similar_graph{nodes,edges[{reason,source}]}, what_changed[{change,at,correlation_note}]}`; insufficient history said plainly |
+| GET `/api/services/dependencies` | session (viewer+) | – | declared dependency edges |
+| POST `/api/services/dependencies` | session (admin+) | – | `{from_service, to_service, kind?}`; self-edge/cycle handling explicit |
+| DELETE `/api/services/dependencies/{id}` | session (admin+) | – | audited |
+| POST `/api/ingest/alerts` | api-key `ingest:write` | recall+reflect (as manual create) | `{event_id, service, title, severity, environment, occurred_at?, description, log_excerpt?}`; same org+`event_id`+payload → 200 `duplicate:true` existing incident; same `event_id`, different payload → 409; rate-limited; source/key name recorded; cannot confirm outcomes |
+| GET `/api/api-keys` | session (admin+) | – | metadata only (name, prefix/last-4, scopes, expiry, last-used, revoked) — never the secret or hash |
+| POST `/api/api-keys` | session (admin+) | – | `{name, scopes[], expires_at?}`; secret returned **once** in this response only |
+| POST `/api/api-keys/{id}/rotate` | session (admin+) | – | new secret shown once; old secret revoked immediately (or after a short stated overlap if implemented — response says which) |
+| DELETE `/api/api-keys/{id}` | session (admin+) | – | revoke; immediate; audited |
+| POST `/api/redaction/preview` | session (member+) | – | `{text}` → `{redacted_text, masked:[{kind,count}]}`; stores/retains nothing; secret values never returned |
+| GET `/api/notifications` | session | – | own notifications, paginated, unread count |
+| POST `/api/notifications/{id}/read` | session | – | mark own notification read (other user's = 404) |
+| POST `/api/notifications/read-all` | session | – | mark all own read |
+| GET `/api/search?q=&type=` | session (viewer+) | – | org-scoped search over incidents/memories/runbooks/post-mortems; labels preserved; paginated |
+| GET/POST `/api/saved-views` | session | – | own saved filter sets |
+| PATCH/DELETE `/api/saved-views/{id}` | session | – | own views only |
+| GET `/api/exports/incidents.csv` · `/api/exports/incidents.json` | session (member+) | – | org-scoped export; audited; simulated labels included |
+| GET `/api/exports/memories.json` | session (admin+) | – | memories with provenance/simulated labels; audited |
+| GET `/api/audit?limit&offset&action&actor` | session (owner/admin) | – | read-only audit viewer; paginated; no mutation route exists |
+| GET `/api/auth/sessions` | session | – | own live sessions (created, last-seen, IP/device label, current flag); token hashes never returned |
+| DELETE `/api/auth/sessions/{id}` | session | – | revoke own session (admin/owner may revoke a member's, audited); immediate |
+| GET `/api/organisation/settings` | session (viewer+) | – | `{mfa_required, retention_days, sla_targets}` |
+| PATCH `/api/organisation/settings` | session (owner) | – | change settings; audited; enabling MFA-required notifies members |
+| POST `/api/organisation/retention/purge` | session (owner) | – | `{dry_run: true}` default reports counts only; `{dry_run: false, confirm: true}` purges structured records past retention; audited; response states Hindsight bank deletion is a separate provider-side step |
+| GET `/api/memory/outbox` | session (owner/admin) | – | queued/failed retains with attempts, next retry, last error (redacted) |
+| POST `/api/memory/outbox/retry` | session (owner/admin) | retain | retry due/exhausted items now; stable `document_id` upsert; per-item result |
+
+New error semantics: 401 missing/revoked/expired API key (generic,
+no oracle about which); 403 authenticated but role/scope
+insufficient **within your own organisation** (cross-org remains
+404); 409 illegal workflow transition, published-post-mortem edit,
+webhook `event_id` payload conflict; 429 webhook/expensive-endpoint
+rate limit with `retryable: true`. A queued retain is not an error
+and not a success claim: responses carry `retain.queued` explicitly.

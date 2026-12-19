@@ -118,6 +118,134 @@ a public launch, generate a hashed lockfile and run `pip-audit`
 (checklist below). No known-vulnerability scan was available in the
 build environment, so CVE status is unverified, not clean.
 
+### Advanced build controls (API keys, webhooks, RBAC, audit, retention)
+
+- **API keys** (webhook ingestion): high-entropy secrets generated
+  server-side, shown **once** at creation/rotation, stored only as
+  SHA-256 hashes with a non-secret prefix/last-4 for identification.
+  Each key is organisation-scoped, carries explicit scopes (default
+  least privilege: `ingest:write` can file incidents and nothing
+  else — no reads, no outcome confirmation), has an optional expiry
+  (expiry enforced on every call; set one), records last-used, and
+  can be revoked immediately by owner/admin. Rotation issues a new
+  secret and revokes the old (any overlap window, if used, is stated
+  in the response and kept short). Key creation/rotation/revocation
+  and every webhook delivery are audited. A leaked key is therefore
+  a rate-limited incident-filing nuisance, not a data breach — but
+  revoke it anyway, immediately, on any suspicion.
+- **Webhook authentication**: API key required on every delivery
+  (no unauthenticated ingestion, no shared-secret-in-URL), constant-
+  time hash comparison, generic 401 (no oracle for unknown vs
+  revoked vs expired), per-key rate limits, body-size cap and the
+  same field validation/redaction as manual incidents. Deduplication
+  on organisation + sender `event_id`: identical redelivery returns
+  the existing incident; same `event_id` with a different payload
+  is a 409, so a sender cannot silently rewrite history. Webhook
+  payloads are untrusted text: stored redacted, rendered escaped,
+  never executed, and a webhook can never confirm an outcome.
+- **RBAC**: roles `viewer < member < admin < owner`, enforced
+  server-side on every route (see `docs/API_CONTRACT.md` for the
+  per-endpoint gate). Viewers are read-only; members run incidents/
+  runbooks/post-mortems; admins manage API keys, dependencies,
+  exports of memories, audit viewer and outbox; only the owner
+  changes organisation settings (MFA-required, retention) or purges.
+  Cross-organisation access remains 404, never 403.
+- **Audit viewer**: owner/admin, read-only, paginated/filterable.
+  Audit rows are written in the same transaction as the change they
+  describe and include actor, action, target, timestamp and request
+  id. There is no API to edit or delete audit rows. Exports, key
+  operations, settings changes, purges and session revocations are
+  themselves audited.
+- **Sessions**: users can list and revoke their own live sessions;
+  owner/admin can revoke a member's (audited). Revocation is
+  immediate and server-side. Session tokens remain hash-only at
+  rest; the list endpoint never returns token material.
+- **Organisation MFA-required**: owner setting; members without MFA
+  must enrol at next login before using the app. This closes the
+  earlier "MFA is opt-in only" residual risk for organisations that
+  enable it — it is still off until an owner turns it on, so the
+  production checklist still says enable it.
+- **Retention / purge**: owner sets `retention_days`; purge is
+  dry-run first with exact counts, requires explicit confirmation,
+  and is audited with its counts. **Purging SQLite does not delete
+  Hindsight bank memories** — provider-side deletion must be done
+  and verified separately, and backups taken before a purge still
+  contain the purged data until they age out. Say all three parts
+  to anyone relying on deletion.
+- **Secret redaction preview + scanning**: `POST
+  /api/redaction/preview` shows what will be masked (kind + count,
+  never values) and stores nothing; the same redaction still runs
+  server-side before storage, retain and any LLM call. Treat
+  preview as a UX aid, not the control. Before any public push,
+  scan the repo and history for secrets (e.g. `gitleaks` or
+  equivalent) — `.gitignore` prevents accidents, it does not prove
+  absence. Any secret ever pasted into chat, a ticket, or a commit
+  is compromised: revoke and replace it; deleting the message or
+  commit is not enough.
+- **Encryption at rest (guidance, honest scope)**: the app does not
+  encrypt the SQLite file or backups itself. Use full-disk
+  encryption (BitLocker/FileVault/LUKS) or an encrypted volume for
+  the database, backups, `.env`/`settings.env`, and the MFA key
+  file; keep all of them owner-only (`0600`/NTFS ACL). MFA TOTP
+  secrets are additionally encrypted in the database
+  (encrypt-then-MAC; key from `ATHRIX_MFA_ENCRYPTION_KEY` via a
+  secrets manager in production, backed up separately from the DB —
+  losing it locks out MFA users, leaking it with the DB defeats it).
+  Key storage rule, no exceptions: Hindsight/Groq/API keys live only
+  in server-side `.env`/`settings.env` (owner-only) or a secrets
+  manager — never in the repo, `dist/`, slides, screenshots, or
+  chat.
+- **Backup / restore**: `scripts/backup_db.py` (online backup,
+  refuses overwrite, owner-only, post-backup verification) and
+  `scripts/verify_backup.py` (read-only integrity/FK/schema/counts/
+  SHA-256). A backup you have never restored is a hope, not a
+  backup: run the restore drill in `docs/deployment.md` and record
+  it. Backups contain password/session/API-key hashes — protect
+  them like the live database.
+
+**Honest limits, restated for the advanced build: ATHRIX is NOT
+unhackable and does NOT never crash.** Defence-in-depth (auth,
+RBAC, tenant isolation, redaction, rate limits, audit, outbox,
+readiness, verified backups) reduces likelihood and blast radius
+and makes failure visible and recoverable; it does not eliminate
+bugs, dependency CVEs, a compromised laptop/server, a malicious
+insider with server access, or Hindsight/provider outages. The
+outbox queues retains through an outage; readiness reports
+un-readiness honestly; neither is high availability. One SQLite
+file = one instance. Claims beyond that need the production
+checklist below, done for real.
+
+## ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD (2026-12-19)
+
+**ATHRIX SHIELD** is the visible security-posture layer (Settings,
+`GET /api/shield/status`): posture checks, Security Monitor alerts,
+MFA-required/coverage, active sessions and active API-key count.
+Alerts are classified **suspicious (not confirmed)** vs **confirmed**
+and must never be quoted as breaches while only suspicious. Secrets
+stay backend-only; the panel whitelists fields and never displays a
+secret, key value or session token. Response stays human-led —
+alert, contain, revoke sessions/keys, preserve evidence, notify,
+retain the verified outcome — and SHIELD never auto-disables a
+critical service. It does not make ATHRIX unhackable: the threat
+model, production checklist and residual risks in this document
+still apply in full.
+
+**ATHRIX SELF-HEAL** recovery (`POST /api/selfheal/recover`) is
+allowlisted, reversible and human-approved from a labelled button;
+destructive, auth-disabling, deploy or critical-restart actions are
+out of scope without explicit human approval/policy, audit and
+rollback. Health states (Healthy/Degraded/Recovering/Unavailable)
+are measured checks, not a 100% uptime promise.
+
+**ATHRIX FUTUREGUARD** predictions are labelled predicted — not
+confirmed — with risk level, signals and evidence and no invented
+percentage. Acknowledgement (`POST /api/futureguard/ack`) and
+outcome recording (`POST /api/futureguard/outcome`) are
+human-confirmed; only verified outcomes are retained as learning,
+so a false alarm cannot silently become "history". The Dependency
+Risk Map (`GET /api/dependencies/risk-map`) shows potential
+downstream impact, not guaranteed failure.
+
 ## Production deployment checklist (human actions)
 
 1. **HTTPS only**, behind a reverse proxy with TLS; set
@@ -141,15 +269,20 @@ build environment, so CVE status is unverified, not clean.
    revoke sessions (`/api/auth/revoke-sessions` per user), restore DB.
 8. Before handling real company data: certified external penetration
    test (an internal independent-style pass is recorded in
-   `evidence/penetration-test-2026-12-17.md`), enable MFA for all
-   users and/or SSO with your tenant (verify live first), set
-   `ATHRIX_MFA_ENCRYPTION_KEY` from a secrets manager, audit-log
-   review UI, data-retention/deletion policy, and legal/privacy
-   review.
+   `evidence/penetration-test-2026-12-17.md` — it is not a
+   substitute for a certified external test of the advanced
+   build), enable organisation MFA-required and/or SSO with your
+   tenant (verify live first), set `ATHRIX_MFA_ENCRYPTION_KEY` from
+   a secrets manager, set API-key expiries and webhook rate
+   limits, review the audit viewer regularly, set and rehearse
+   the retention/purge policy (including Hindsight bank deletion
+   and backup ageing), scan repo/history for secrets, rehearse
+   the restore drill, and complete legal/privacy review.
 
 ## Residual risks (known, accepted for hackathon scope)
 
-- MFA is opt-in per user (not enforced org-wide); SSO is fake-IdP
+- MFA is opt-in per user unless the owner enables organisation
+  MFA-required (advanced build); SSO is fake-IdP
   tested only until verified against a live tenant. No email
   verification or password reset, no breached-password database check
   (only a small common list).
@@ -163,6 +296,12 @@ build environment, so CVE status is unverified, not clean.
 - SQLite file theft gives password/session hashes for offline attack —
   strong passphrases, disk encryption and `0600` permissions matter.
 - Session cookie has no idle timeout (24h absolute expiry only).
+- SHIELD posture/alerts are only as current and complete as the
+  backend checks behind `GET /api/shield/status`; absence of
+  alerts is a report, not proof of safety. FUTUREGUARD quality
+  depends on confirmed-outcome history and team-declared
+  dependencies; SELF-HEAL cannot repair faults outside its
+  allowlist or a dead host/disk.
 
 ## Reporting
 

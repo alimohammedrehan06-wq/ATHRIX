@@ -58,7 +58,71 @@ INCIDENT_DEFAULTS = {"description": "", "environment": "unspecified",
                      "severity": "unspecified", "occurred_at": None,
                      "created_by_name": None, "created_by_email": None,
                      "client_request_id": None,
-                     "recent_change": "", "logs": [], "status": "open"}
+                     "recent_change": "", "logs": [], "status": "open",
+                     "assignee_id": None, "assignee_name": None,
+                     "assignee_email": None, "priority": None,
+                     "workflow_stage": "new", "sla_due_at": None,
+                     "acknowledged_at": None, "escalated_at": None,
+                     "escalation_level": 0, "source": "manual",
+                     "fingerprint": None}
+
+
+def parse_iso(value):
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def fmt_iso(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def priority_for(severity):
+    return PRIORITY_FOR_SEVERITY.get((severity or "unspecified").lower(), "P3")
+
+
+def sla_due_for(created_at_text, severity):
+    base = parse_iso(created_at_text) or datetime.now(timezone.utc)
+    hours = SLA_HOURS.get((severity or "unspecified").lower(), 24)
+    return fmt_iso(base + timedelta(hours=hours))
+
+
+def sla_payload(incident, now=None):
+    """SLA + acknowledgement timer (production-down speed). Computed
+    from stored timestamps only; never invented."""
+    now = now or datetime.now(timezone.utc)
+    sev = (incident.get("severity") or "unspecified").lower()
+    created = parse_iso(incident.get("created_at_text"))
+    due = parse_iso(incident.get("sla_due_at")) or (
+        created + timedelta(hours=SLA_HOURS.get(sev, 24)) if created else None)
+    ack_target = ACK_TARGET_MINUTES.get(sev, 240)
+    ack_due = created + timedelta(minutes=ack_target) if created else None
+    acked = parse_iso(incident.get("acknowledged_at"))
+    is_open = incident.get("status") != "resolved"
+    minutes_remaining = (int((due - now).total_seconds() // 60)
+                         if due else None)
+    return {
+        "due_at": fmt_iso(due) if due else None,
+        "breached": bool(is_open and due and now > due),
+        "minutes_remaining": minutes_remaining,
+        "at_risk": bool(is_open and due and now <= due
+                        and minutes_remaining is not None
+                        and minutes_remaining <= 60),
+        "age_minutes": (max(0, int((now - created).total_seconds() // 60))
+                        if created else None),
+        "ack_target_minutes": ack_target,
+        "ack_due_at": fmt_iso(ack_due) if ack_due else None,
+        "acknowledged_at": incident.get("acknowledged_at"),
+        "ack_breached": bool(is_open and ack_due and not acked
+                             and now > ack_due),
+        "time_to_ack_minutes": (
+            max(0, int((acked - created).total_seconds() // 60))
+            if acked and created else None),
+    }
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = _REPO_ROOT / "athrix.db"
@@ -67,13 +131,25 @@ DEFAULT_DB_PATH = _REPO_ROOT / "athrix.db"
 _LEGACY_DB_PATH = _REPO_ROOT / "project-k.db"
 PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
 SESSION_TTL_SECONDS = 24 * 60 * 60  # 24h absolute expiry (was 7 days)
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+
+# Advanced operations (schema v5): SLA / workflow defaults.
+SLA_HOURS = {"critical": 1, "high": 4, "medium": 24, "low": 72,
+             "unspecified": 24}
+ACK_TARGET_MINUTES = {"critical": 15, "high": 60, "medium": 240,
+                      "low": 1440, "unspecified": 240}
+PRIORITY_FOR_SEVERITY = {"critical": "P1", "high": "P2", "medium": "P3",
+                         "low": "P4", "unspecified": "P3"}
+WORKFLOW_STAGES = ("new", "acknowledged", "investigating", "mitigated",
+                   "escalated")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS organisations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    created_at_text TEXT NOT NULL
+    created_at_text TEXT NOT NULL,
+    mfa_required INTEGER NOT NULL DEFAULT 0,
+    retention_days INTEGER NOT NULL DEFAULT 365
 );
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,7 +177,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash TEXT NOT NULL UNIQUE,     -- SHA-256 of the token, never the token
     created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    expires_at TEXT NOT NULL,
+    user_agent TEXT,
+    last_seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS incidents (
@@ -125,7 +203,18 @@ CREATE TABLE IF NOT EXISTS incidents (
     logs_json TEXT NOT NULL DEFAULT '[]',  -- ordered free-text lines; see module docstring
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
     created_at_text TEXT NOT NULL,
-    updated_at_text TEXT
+    updated_at_text TEXT,
+    assignee_id INTEGER REFERENCES users(id),
+    assignee_name TEXT,
+    assignee_email TEXT,
+    priority TEXT,
+    workflow_stage TEXT NOT NULL DEFAULT 'new',
+    sla_due_at TEXT,
+    acknowledged_at TEXT,
+    escalated_at TEXT,
+    escalation_level INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    fingerprint TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_org ON incidents(organisation_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_idempotency
@@ -281,13 +370,168 @@ CREATE TABLE IF NOT EXISTS sso_states (
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    scopes_json TEXT NOT NULL DEFAULT '["ingest:write"]',
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT,
+    last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys(organisation_id);
+CREATE TABLE IF NOT EXISTS alert_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER REFERENCES incidents(id),
+    api_key_id INTEGER REFERENCES api_keys(id),
+    fingerprint TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'webhook',
+    service TEXT, title TEXT, severity TEXT,
+    event_count INTEGER NOT NULL DEFAULT 1,
+    secret_detected INTEGER NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_org_fp
+    ON alert_events(organisation_id, fingerprint, id DESC);
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    kind TEXT NOT NULL DEFAULT 'retain',
+    memory_key TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'done', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_retry_at TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_org_status
+    ON outbox(organisation_id, status, id);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT,
+    incident_id INTEGER REFERENCES incidents(id),
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    read_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user
+    ON notifications(organisation_id, user_id, is_read, id DESC);
+CREATE TABLE IF NOT EXISTS service_dependencies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL,
+    depends_on TEXT NOT NULL,
+    criticality TEXT NOT NULL DEFAULT 'medium',
+    note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (organisation_id, service, depends_on)
+);
+CREATE INDEX IF NOT EXISTS idx_deps_org ON service_dependencies(organisation_id);
+CREATE TABLE IF NOT EXISTS saved_views (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    filters_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (organisation_id, user_id, name)
+);
+CREATE TABLE IF NOT EXISTS runbooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    title TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    guardrails TEXT NOT NULL DEFAULT '',
+    is_starter INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id),
+    created_by_name TEXT, created_by_email TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runbooks_org ON runbooks(organisation_id);
+CREATE TABLE IF NOT EXISTS runbook_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    runbook_id INTEGER NOT NULL REFERENCES runbooks(id),
+    incident_id INTEGER REFERENCES incidents(id),
+    outcome_state TEXT NOT NULL,
+    raw_outcome TEXT,
+    minutes REAL,
+    notes TEXT NOT NULL DEFAULT '',
+    confirmed_by_name TEXT, confirmed_by_email TEXT,
+    memory_key TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runbook_runs_org
+    ON runbook_runs(organisation_id, runbook_id, id DESC);
+CREATE TABLE IF NOT EXISTS postmortems (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    summary TEXT NOT NULL DEFAULT '',
+    root_cause TEXT NOT NULL DEFAULT '',
+    what_worked TEXT NOT NULL DEFAULT '',
+    what_failed TEXT NOT NULL DEFAULT '',
+    action_items_json TEXT NOT NULL DEFAULT '[]',
+    markdown TEXT NOT NULL DEFAULT '',
+    learning_status TEXT NOT NULL DEFAULT 'local_only',
+    memory_key TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_by_name TEXT, created_by_email TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (organisation_id, incident_id)
+);
+CREATE INDEX IF NOT EXISTS idx_postmortems_org ON postmortems(organisation_id);
+CREATE INDEX IF NOT EXISTS idx_incidents_org_fp
+    ON incidents(organisation_id, fingerprint);
+CREATE INDEX IF NOT EXISTS idx_incidents_org_stage
+    ON incidents(organisation_id, workflow_stage);
 """
 
 
 # Columns added after the base schema; migration adds any that are
 # missing on an older database file (fresh files get them from _SCHEMA).
 _MIGRATION_COLUMNS = {
-    "incidents": {"payload_hash": "TEXT"},
+    "incidents": {"payload_hash": "TEXT",
+                  "created_by_name": "TEXT", "created_by_email": "TEXT",
+                  "scenario_id": "TEXT", "arc": "TEXT",
+                  "symptoms": "TEXT NOT NULL DEFAULT ''",
+                  "description": "TEXT NOT NULL DEFAULT ''",
+                  "environment": "TEXT NOT NULL DEFAULT 'unspecified'",
+                  "severity": "TEXT NOT NULL DEFAULT 'unspecified'",
+                  "occurred_at": "TEXT", "client_request_id": "TEXT",
+                  "recent_change": "TEXT NOT NULL DEFAULT ''",
+                  "logs_json": "TEXT NOT NULL DEFAULT '[]'",
+                  "status": "TEXT NOT NULL DEFAULT 'open'",
+                  "updated_at_text": "TEXT",
+                  "assignee_id": "INTEGER", "assignee_name": "TEXT",
+                  "assignee_email": "TEXT", "priority": "TEXT",
+                  "workflow_stage": "TEXT NOT NULL DEFAULT 'new'",
+                  "sla_due_at": "TEXT", "acknowledged_at": "TEXT",
+                  "escalated_at": "TEXT",
+                  "escalation_level": "INTEGER NOT NULL DEFAULT 0",
+                  "source": "TEXT NOT NULL DEFAULT 'manual'",
+                  "fingerprint": "TEXT"},
+    "organisations": {"mfa_required": "INTEGER NOT NULL DEFAULT 0",
+                      "retention_days": "INTEGER NOT NULL DEFAULT 365"},
+    "sessions": {"user_agent": "TEXT", "last_seen_at": "TEXT"},
     "incident_memories": {
         "payload_hash": "TEXT", "outcome_state": "TEXT",
         "environment": "TEXT", "evidence": "TEXT",
@@ -310,7 +554,10 @@ _EXPECTED_TABLES = {
     "organisations", "users", "sessions", "incidents",
     "incident_memories", "notes", "actions", "timeline", "audit",
     "schema_migrations", "ml_models", "ml_evaluations", "ml_predictions",
-    "mfa_recovery_codes", "mfa_challenges", "sso_states"}
+    "mfa_recovery_codes", "mfa_challenges", "sso_states",
+    "api_keys", "alert_events", "outbox", "notifications",
+    "service_dependencies", "saved_views", "runbooks", "runbook_runs",
+    "postmortems"}
 
 
 def _canonical_id(value):
@@ -381,6 +628,14 @@ def normalise_incident(row):
     out["description"] = out.get("description") or out.get("symptoms") or ""
     out["updated_at_text"] = out.get("updated_at_text") or out.get("created_at_text")
     out["logs"] = out.get("logs") if isinstance(out.get("logs"), list) else []
+    out["workflow_stage"] = out.get("workflow_stage") or "new"
+    out["priority"] = out.get("priority") or priority_for(out.get("severity"))
+    out["source"] = out.get("source") or "manual"
+    out["escalation_level"] = int(out.get("escalation_level") or 0)
+    if not out.get("sla_due_at") and out.get("created_at_text"):
+        out["sla_due_at"] = sla_due_for(out["created_at_text"],
+                                        out.get("severity"))
+    out["sla"] = sla_payload(out)
     return out
 
 
@@ -461,9 +716,37 @@ class SQLiteStore:
                 for stmt in schema_sql.split(";"):
                     if "CREATE INDEX" in stmt or "CREATE UNIQUE INDEX" in stmt:
                         conn.execute(stmt)
+                # v5 backfill for pre-existing rows (idempotent).
+                conn.execute("UPDATE incidents SET workflow_stage='new' "
+                             "WHERE workflow_stage IS NULL OR workflow_stage=''")
+                conn.execute("UPDATE incidents SET source='manual' "
+                             "WHERE source IS NULL OR source=''")
+                conn.execute("UPDATE incidents SET escalation_level=0 "
+                             "WHERE escalation_level IS NULL")
+                for sev, prio in PRIORITY_FOR_SEVERITY.items():
+                    conn.execute("UPDATE incidents SET priority=? WHERE "
+                                 "(priority IS NULL OR priority='') "
+                                 "AND severity=?", (prio, sev))
+                conn.execute("UPDATE incidents SET priority='P3' WHERE "
+                             "priority IS NULL OR priority=''")
+                for sev, hours in SLA_HOURS.items():
+                    conn.execute(
+                        "UPDATE incidents SET sla_due_at=strftime("
+                        "'%Y-%m-%dT%H:%M:%SZ', created_at_text, ?) "
+                        "WHERE sla_due_at IS NULL AND severity=?",
+                        (f"+{hours} hours", sev))
+                conn.execute(
+                    "UPDATE incidents SET sla_due_at=strftime("
+                    "'%Y-%m-%dT%H:%M:%SZ', created_at_text, '+24 hours') "
+                    "WHERE sla_due_at IS NULL")
+                conn.execute("UPDATE organisations SET mfa_required=0 "
+                             "WHERE mfa_required IS NULL")
+                conn.execute("UPDATE organisations SET retention_days=365 "
+                             "WHERE retention_days IS NULL")
                 for v, name in ((1, "base-schema"), (2, "ml-pattern-tables"),
                                 (3, "idempotency-payload-hash"),
-                                (4, "mfa-sso")):
+                                (4, "mfa-sso"),
+                                (5, "advanced-operations")):
                     if version < v:
                         conn.execute(
                             "INSERT OR IGNORE INTO schema_migrations "
@@ -530,22 +813,26 @@ class SQLiteStore:
 
     @staticmethod
     def _org(conn, org_id):
-        return dict(conn.execute("SELECT * FROM organisations WHERE id = ?",
-                                 (org_id,)).fetchone())
+        org = dict(conn.execute("SELECT * FROM organisations WHERE id = ?",
+                                (org_id,)).fetchone())
+        org["mfa_required"] = bool(org.get("mfa_required"))
+        org["retention_days"] = int(org.get("retention_days") or 365)
+        return org
 
-    def _new_session(self, conn, user_id):
+    def _new_session(self, conn, user_id, user_agent=None):
         token = secrets.token_urlsafe(32)
         now = datetime.now(timezone.utc)
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         conn.execute(
-            "INSERT INTO sessions (user_id, token_hash, created_at, expires_at) "
-            "VALUES (?, ?, ?, ?)",
-            (user_id, _token_hash(token),
-             now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "INSERT INTO sessions (user_id, token_hash, created_at, "
+            "expires_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, _token_hash(token), stamp,
              (now + timedelta(seconds=self.session_ttl_seconds)
-              ).strftime("%Y-%m-%dT%H:%M:%SZ")))
+              ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             (user_agent or "")[:300] or None, stamp))
         return token  # only its SHA-256 hash is stored
 
-    def signup(self, name, email, password, org_name):
+    def signup(self, name, email, password, org_name, user_agent=None):
         email = email.strip().lower()
         with self._connect(write=True) as conn:
             if conn.execute("SELECT 1 FROM users WHERE email = ?",
@@ -568,11 +855,12 @@ class SQLiteStore:
                  now)).lastrowid
             user = dict(conn.execute("SELECT * FROM users WHERE id = ?",
                                      (user_id,)).fetchone())
-            return {"token": self._new_session(conn, user_id),
+            return {"token": self._new_session(conn, user_id, user_agent),
                     "user": self._public_user(user),
-                    "organisation": self._org(conn, org_id)}
+                    "organisation": self._org(conn, org_id),
+                    "mfa_enrollment_required": False}
 
-    def login(self, email, password):
+    def login(self, email, password, user_agent=None):
         with self._connect(write=True) as conn:
             row = conn.execute("SELECT * FROM users WHERE email = ?",
                                (email.strip().lower(),)).fetchone()
@@ -601,9 +889,9 @@ class SQLiteStore:
                             conn, user["id"]),
                         "note": "Enter the 6-digit code from your "
                                 "authenticator app, or a recovery code."}
-            return self._session_result(conn, user)
+            return self._session_result(conn, user, user_agent)
 
-    def _session_result(self, conn, user):
+    def _session_result(self, conn, user, user_agent=None):
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?",
                      (now_iso(),))
         # Cap live sessions per user (oldest revoked first).
@@ -611,9 +899,14 @@ class SQLiteStore:
             "DELETE FROM sessions WHERE user_id=? AND id NOT IN "
             "(SELECT id FROM sessions WHERE user_id=? "
             "ORDER BY id DESC LIMIT 4)", (user["id"], user["id"]))
-        return {"token": self._new_session(conn, user["id"]),
+        org = self._org(conn, user["organisation_id"])
+        # Org MFA policy: login still succeeds (no harsh lockout of an
+        # existing demo), but the client is told enrolment is required.
+        return {"token": self._new_session(conn, user["id"], user_agent),
                 "user": self._public_user(user),
-                "organisation": self._org(conn, user["organisation_id"])}
+                "organisation": org,
+                "mfa_enrollment_required": bool(
+                    org.get("mfa_required") and not user.get("mfa_enabled"))}
 
     # ---------------- MFA (TOTP) ----------------
 
@@ -988,13 +1281,33 @@ class SQLiteStore:
                     f"SELECT * FROM {table} WHERE organisation_id = ? "
                     f"ORDER BY {order}", (oid,))]
 
+            incidents = [normalise_incident(i) for i in rows("incidents")]
+            org = self._org(conn, oid)
+            unread = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE "
+                "organisation_id=? AND user_id=? AND is_read=0",
+                (oid, u["id"])).fetchone()[0]
+            notifications = [self._notification_row(r) for r in conn.execute(
+                "SELECT * FROM notifications WHERE organisation_id=? "
+                "AND user_id=? ORDER BY id DESC LIMIT 20", (oid, u["id"]))]
+            outbox_pending = conn.execute(
+                "SELECT COUNT(*) FROM outbox WHERE organisation_id=? "
+                "AND status='pending'", (oid,)).fetchone()[0]
             return {"user": self._public_user(u),
-                    "organisation": self._org(conn, oid),
+                    "organisation": org,
+                    "org_settings": {
+                        "mfa_required": org["mfa_required"],
+                        "retention_days": org["retention_days"]},
                     "memories": self._memories(conn, oid),
-                    "incidents": [normalise_incident(i) for i in rows("incidents")],
+                    "incidents": incidents,
                     "notes": rows("notes"),
                     "actions": [_normalise_action(a) for a in rows("actions")],
-                    "timeline": rows("timeline", "id DESC")}
+                    "timeline": rows("timeline", "id DESC"),
+                    "notifications_unread": unread,
+                    "notifications": notifications,
+                    "intelligence_summary": {
+                        "sla": self._sla_counts(incidents),
+                        "outbox_pending": outbox_pending}}
 
     # ---------------- writes ----------------
 
@@ -1063,8 +1376,10 @@ class SQLiteStore:
                 "title, symptoms, description, environment, severity, "
                 "occurred_at, client_request_id, payload_hash, "
                 "recent_change, logs_json, "
-                "status, created_at_text, updated_at_text) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "status, created_at_text, updated_at_text, priority, "
+                "workflow_stage, sla_due_at, source, fingerprint) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?, ?, ?)",
                 (oid, u["id"], u["name"], u["email"],
                  incident.get("scenario_id"), incident.get("arc"),
                  incident["service"], incident["title"],
@@ -1076,8 +1391,18 @@ class SQLiteStore:
                  incident.get("recent_change", ""),
                  json.dumps(incident.get("logs") or []),
                  incident.get("status", "open"), now,
-                 incident.get("updated_at_text") or now)).lastrowid
+                 incident.get("updated_at_text") or now,
+                 incident.get("priority")
+                 or priority_for(incident.get("severity")),
+                 incident.get("workflow_stage") or "new",
+                 incident.get("sla_due_at")
+                 or sla_due_for(now, incident.get("severity")),
+                 incident.get("source") or "manual",
+                 incident.get("fingerprint"))).lastrowid
             event = self._add_timeline(conn, u, {**timeline, "incident_id": iid})
+            self._notify(conn, oid, None, "incident_created",
+                         f"Incident created: {incident['title']}",
+                         incident["service"], iid, exclude_user_id=u["id"])
             row = dict(conn.execute("SELECT * FROM incidents WHERE id = ?",
                                     (iid,)).fetchone())
             return {"incident": normalise_incident(row), "timeline_event": event,
@@ -1275,9 +1600,11 @@ class SQLiteStore:
                 (state, u["name"], u["email"], now, o.get("evidence", ""),
                  o["memory_key"], now, action["id"]))
             conn.execute(
-                "UPDATE incidents SET status = ?, updated_at_text = ? WHERE id = ?",
+                "UPDATE incidents SET status = ?, updated_at_text = ?, "
+                "workflow_stage = CASE WHEN ?='verified_successful' "
+                "THEN 'mitigated' ELSE workflow_stage END WHERE id = ?",
                 ("resolved" if state == "verified_successful" else "open",
-                 now, inc["id"]))
+                 now, state, inc["id"]))
             inc = dict(conn.execute("SELECT * FROM incidents WHERE id = ?",
                                     (inc["id"],)).fetchone())
             event = self._add_timeline(conn, u, {
@@ -1443,18 +1770,39 @@ class SQLiteStore:
                  now_iso())).lastrowid
             return {"id": pid, "incident_id": inc["id"]}
 
-    def list_incidents_page(self, token, limit=50, offset=0, status=None):
+    def list_incidents_page(self, token, limit=50, offset=0, status=None,
+                            q=None, service=None, severity=None,
+                            workflow_stage=None, assignee_email=None):
         if not (1 <= int(limit) <= 200) or int(offset) < 0:
             raise StoreError("limit must be 1-200 and offset >= 0.",
                              status=422)
         if status not in (None, "open", "resolved"):
             raise StoreError("status must be open or resolved.", status=422)
+        if workflow_stage is not None and workflow_stage not in WORKFLOW_STAGES:
+            raise StoreError("workflow_stage is not a known stage.",
+                             status=422)
         limit = int(limit); offset = int(offset)
         with self._connect() as conn:
             u = self._user(conn, token); oid = u["organisation_id"]
             where = "organisation_id = ?"; args = [oid]
             if status:
                 where += " AND status = ?"; args.append(status)
+            if service:
+                where += " AND lower(service) = lower(?)"; args.append(service)
+            if severity:
+                where += " AND severity = ?"; args.append(severity)
+            if workflow_stage:
+                where += " AND workflow_stage = ?"; args.append(workflow_stage)
+            if assignee_email:
+                where += " AND lower(assignee_email) = lower(?)"
+                args.append(assignee_email)
+            if q:
+                like = "%" + q.replace("\\", "\\\\").replace(
+                    "%", "\\%").replace("_", "\\_") + "%"
+                where += (" AND (title LIKE ? ESCAPE '\\' OR service LIKE ? "
+                          "ESCAPE '\\' OR symptoms LIKE ? ESCAPE '\\' OR "
+                          "description LIKE ? ESCAPE '\\')")
+                args += [like] * 4
             total = conn.execute(
                 f"SELECT count(*) FROM incidents WHERE {where}", args).fetchone()[0]
             rows = conn.execute(
@@ -1498,3 +1846,1419 @@ class SQLiteStore:
                 existing.add(m["id"])
                 created += 1
             return {"created": created, "skipped": len(memories) - created}
+
+    # ---------------- advanced operations (schema v5) ----------------
+
+    @staticmethod
+    def _require_role(user, roles):
+        if (user.get("role") or "member") not in roles:
+            raise StoreError(
+                "This action requires the " + " or ".join(roles) +
+                " role in your organisation.", status=403)
+
+    @staticmethod
+    def _notification_row(row):
+        out = dict(row)
+        out["is_read"] = bool(out.get("is_read"))
+        out["read"] = out["is_read"]
+        return out
+
+    @staticmethod
+    def _sla_counts(incidents):
+        open_inc = [i for i in incidents if i.get("status") != "resolved"]
+        return {"open": len(open_inc),
+                "breached": sum(1 for i in open_inc
+                                if i["sla"]["breached"]),
+                "at_risk": sum(1 for i in open_inc
+                               if i["sla"]["at_risk"]
+                               and not i["sla"]["breached"]),
+                "ack_breached": sum(1 for i in open_inc
+                                    if i["sla"]["ack_breached"])}
+
+    @staticmethod
+    def _notify(conn, org_id, user_id, kind, title, detail=None,
+                incident_id=None, exclude_user_id=None):
+        """user_id=None notifies every user in the organisation."""
+        if user_id is not None:
+            targets = [user_id]
+        else:
+            targets = [r[0] for r in conn.execute(
+                "SELECT id FROM users WHERE organisation_id=?", (org_id,))]
+        now = now_iso()
+        for target in targets:
+            if exclude_user_id is not None and target == exclude_user_id \
+                    and user_id is None:
+                continue
+            conn.execute(
+                "INSERT INTO notifications (organisation_id, user_id, kind, "
+                "title, detail, incident_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (org_id, target, kind, title[:300],
+                 (detail or "")[:1000] or None, incident_id, now))
+
+    @staticmethod
+    def _audit_only(conn, user, action, detail):
+        conn.execute(
+            "INSERT INTO audit (organisation_id, user_id, actor_name, "
+            "actor_email, action, detail, event_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user["organisation_id"], user["id"], user["name"],
+             user["email"], action, detail, now_iso()))
+
+    def assign_incident(self, token, incident_id, assignee_email):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            inc = self._incident(conn, oid, incident_id)
+            email = (assignee_email or "").strip().lower()
+            row = conn.execute(
+                "SELECT * FROM users WHERE organisation_id=? AND email=?",
+                (oid, email)).fetchone()
+            if row is None:
+                # Same answer for unknown and other-org emails.
+                raise StoreError(
+                    "Assignee must be a user in your organisation.",
+                    status=422)
+            assignee = dict(row)
+            now = now_iso()
+            conn.execute(
+                "UPDATE incidents SET assignee_id=?, assignee_name=?, "
+                "assignee_email=?, updated_at_text=? WHERE id=?",
+                (assignee["id"], assignee["name"], assignee["email"],
+                 now, inc["id"]))
+            event = self._add_timeline(conn, u, {
+                "kind": "incident_assigned", "incident_id": inc["id"],
+                "title": f"Assigned {inc['title']} to {assignee['name']}",
+                "detail": assignee["email"], "event_at": now})
+            self._notify(conn, oid, assignee["id"], "incident_assigned",
+                         f"You were assigned: {inc['title']}",
+                         inc["service"], inc["id"])
+            row = dict(conn.execute("SELECT * FROM incidents WHERE id=?",
+                                    (inc["id"],)).fetchone())
+            return {"incident": normalise_incident(row),
+                    "timeline_event": event, "organisation_id": oid}
+
+    def set_workflow(self, token, incident_id, stage):
+        if stage not in ("acknowledged", "investigating", "mitigated",
+                         "escalated"):
+            raise StoreError("stage must be acknowledged, investigating, "
+                             "mitigated or escalated.", status=422)
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            inc = self._incident(conn, oid, incident_id)
+            now = now_iso()
+            ack = inc.get("acknowledged_at")
+            if stage in ("acknowledged", "investigating", "mitigated",
+                         "escalated") and not ack:
+                ack = now  # first response stops the ack timer
+            escalated_at = inc.get("escalated_at")
+            level = int(inc.get("escalation_level") or 0)
+            if stage == "escalated":
+                escalated_at = now
+                level += 1
+            conn.execute(
+                "UPDATE incidents SET workflow_stage=?, acknowledged_at=?, "
+                "escalated_at=?, escalation_level=?, updated_at_text=? "
+                "WHERE id=?",
+                (stage, ack, escalated_at, level, now, inc["id"]))
+            event = self._add_timeline(conn, u, {
+                "kind": f"workflow_{stage}", "incident_id": inc["id"],
+                "title": f"{inc['title']} moved to {stage}",
+                "detail": (f"Escalation level {level}"
+                           if stage == "escalated" else stage),
+                "event_at": now})
+            if stage == "escalated":
+                self._notify(conn, oid, None, "incident_escalated",
+                             f"Escalated: {inc['title']}",
+                             f"Escalation level {level}", inc["id"],
+                             exclude_user_id=u["id"])
+            row = dict(conn.execute("SELECT * FROM incidents WHERE id=?",
+                                    (inc["id"],)).fetchone())
+            return {"incident": normalise_incident(row),
+                    "timeline_event": event, "organisation_id": oid}
+
+    # ---- notifications / saved views ----
+
+    def list_notifications(self, token, limit=50):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            rows = [self._notification_row(r) for r in conn.execute(
+                "SELECT * FROM notifications WHERE organisation_id=? "
+                "AND user_id=? ORDER BY id DESC LIMIT ?",
+                (u["organisation_id"], u["id"], max(1, min(200, limit))))]
+            unread = sum(1 for r in conn.execute(
+                "SELECT is_read FROM notifications WHERE "
+                "organisation_id=? AND user_id=? AND is_read=0",
+                (u["organisation_id"], u["id"])))
+            return {"items": rows, "notifications": rows,
+                    "unread": unread, "notifications_unread": unread}
+
+    def mark_notifications_read(self, token, ids=None, all_read=False):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            now = now_iso()
+            if all_read:
+                cur = conn.execute(
+                    "UPDATE notifications SET is_read=1, read_at=? WHERE "
+                    "organisation_id=? AND user_id=? AND is_read=0",
+                    (now, u["organisation_id"], u["id"]))
+            else:
+                clean = [_canonical_id(i) for i in (ids or [])]
+                clean = [i for i in clean if i > 0]
+                if not clean:
+                    raise StoreError("Provide ids or all=true.",
+                                     status=422)
+                marks = ",".join("?" * len(clean))
+                cur = conn.execute(
+                    f"UPDATE notifications SET is_read=1, read_at=? WHERE "
+                    f"organisation_id=? AND user_id=? AND id IN ({marks})",
+                    (now, u["organisation_id"], u["id"], *clean))
+            unread = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE "
+                "organisation_id=? AND user_id=? AND is_read=0",
+                (u["organisation_id"], u["id"])).fetchone()[0]
+            return {"updated": cur.rowcount, "unread": unread,
+                    "notifications_unread": unread}
+
+    def list_saved_views(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            items = []
+            for r in conn.execute(
+                    "SELECT * FROM saved_views WHERE organisation_id=? "
+                    "AND user_id=? ORDER BY name",
+                    (u["organisation_id"], u["id"])):
+                out = dict(r)
+                try:
+                    out["filters"] = json.loads(out.pop("filters_json")
+                                                or "{}")
+                except ValueError:
+                    out["filters"] = {}
+                items.append(out)
+            return {"items": items, "saved_views": items}
+
+    def create_saved_view(self, token, name, filters):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            now = now_iso()
+            conn.execute(
+                "INSERT INTO saved_views (organisation_id, user_id, name, "
+                "filters_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(organisation_id, user_id, name) DO UPDATE SET "
+                "filters_json=excluded.filters_json, "
+                "updated_at=excluded.updated_at",
+                (u["organisation_id"], u["id"], name,
+                 json.dumps(filters or {}), now, now))
+            row = conn.execute(
+                "SELECT * FROM saved_views WHERE organisation_id=? AND "
+                "user_id=? AND name=?",
+                (u["organisation_id"], u["id"], name)).fetchone()
+            out = dict(row)
+            out["filters"] = json.loads(out.pop("filters_json") or "{}")
+            return {"saved_view": out, **out}
+
+    def delete_saved_view(self, token, view_id):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            cur = conn.execute(
+                "DELETE FROM saved_views WHERE id=? AND organisation_id=? "
+                "AND user_id=?",
+                (_canonical_id(view_id), u["organisation_id"], u["id"]))
+            if cur.rowcount == 0:
+                raise StoreError("Saved view not found.", status=404)
+            return {"deleted": True, "id": _canonical_id(view_id)}
+
+    # ---- dependencies ----
+
+    def list_dependencies(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            items = [dict(r) for r in conn.execute(
+                "SELECT * FROM service_dependencies WHERE "
+                "organisation_id=? ORDER BY service, depends_on",
+                (u["organisation_id"],))]
+            return {"items": items, "dependencies": items}
+
+    def create_dependency(self, token, service, depends_on, criticality,
+                          note):
+        if service.strip().lower() == depends_on.strip().lower():
+            raise StoreError("A service cannot depend on itself.",
+                             status=422)
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            try:
+                did = conn.execute(
+                    "INSERT INTO service_dependencies (organisation_id, "
+                    "service, depends_on, criticality, note, created_by, "
+                    "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (u["organisation_id"], service, depends_on,
+                     criticality, note, u["id"], now_iso())).lastrowid
+            except sqlite3.IntegrityError:
+                raise StoreError("That dependency already exists.",
+                                 status=409)
+            row = dict(conn.execute(
+                "SELECT * FROM service_dependencies WHERE id=?",
+                (did,)).fetchone())
+            self._audit_only(conn, u, "dependency_created",
+                             f"{service} depends on {depends_on}")
+            return {"dependency": row, **row}
+
+    def delete_dependency(self, token, dep_id):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            cur = conn.execute(
+                "DELETE FROM service_dependencies WHERE id=? AND "
+                "organisation_id=?",
+                (_canonical_id(dep_id), u["organisation_id"]))
+            if cur.rowcount == 0:
+                raise StoreError("Dependency not found in your "
+                                 "organisation.", status=404)
+            self._audit_only(conn, u, "dependency_deleted",
+                             f"dependency {_canonical_id(dep_id)}")
+            return {"deleted": True, "id": _canonical_id(dep_id)}
+
+    # ---- sessions ----
+
+    def list_sessions(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            current = _token_hash(token)
+            items = []
+            for r in conn.execute(
+                    "SELECT * FROM sessions WHERE user_id=? AND "
+                    "expires_at>? ORDER BY id DESC", (u["id"], now_iso())):
+                items.append({
+                    "id": r["id"], "created_at": r["created_at"],
+                    "expires_at": r["expires_at"],
+                    "user_agent": r["user_agent"],
+                    "last_seen_at": r["last_seen_at"] or r["created_at"],
+                    "current": hmac.compare_digest(r["token_hash"],
+                                                   current)})
+            return {"items": items, "sessions": items}
+
+    def revoke_session(self, token, session_id):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            cur = conn.execute(
+                "DELETE FROM sessions WHERE id=? AND user_id=?",
+                (_canonical_id(session_id), u["id"]))
+            if cur.rowcount == 0:
+                raise StoreError("Session not found.", status=404)
+            return {"revoked": True, "id": _canonical_id(session_id)}
+
+    # ---- org settings / retention / audit / exports ----
+
+    def org_settings(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            org = self._org(conn, u["organisation_id"])
+            return {"organisation_id": org["id"],
+                    "mfa_required": org["mfa_required"],
+                    "retention_days": org["retention_days"],
+                    "role": u.get("role")}
+
+    def update_org_settings(self, token, mfa_required=None,
+                            retention_days=None):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner",))
+            org = self._org(conn, u["organisation_id"])
+            new_mfa = org["mfa_required"] if mfa_required is None \
+                else bool(mfa_required)
+            new_ret = org["retention_days"] if retention_days is None \
+                else int(retention_days)
+            if not (1 <= new_ret <= 3650):
+                raise StoreError("retention_days must be 1-3650.",
+                                 status=422)
+            conn.execute(
+                "UPDATE organisations SET mfa_required=?, "
+                "retention_days=? WHERE id=?",
+                (int(new_mfa), new_ret, u["organisation_id"]))
+            self._audit_only(
+                conn, u, "org_settings_updated",
+                f"mfa_required={new_mfa} retention_days={new_ret}")
+            return {"organisation_id": u["organisation_id"],
+                    "mfa_required": new_mfa, "retention_days": new_ret,
+                    "note": ("Members without MFA will be flagged "
+                             "mfa_enrollment_required at login; they are "
+                             "not locked out." if new_mfa else None)}
+
+    def retention_purge(self, token, dry_run=True, confirm=False):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner",))
+            org = self._org(conn, u["organisation_id"])
+            days = org["retention_days"]
+            cutoff = fmt_iso(datetime.now(timezone.utc)
+                             - timedelta(days=days))
+            oid = u["organisation_id"]
+            inc_ids = [r[0] for r in conn.execute(
+                "SELECT id FROM incidents WHERE organisation_id=? AND "
+                "status='resolved' AND created_at_text<?", (oid, cutoff))]
+            mem_ids = [r[0] for r in conn.execute(
+                "SELECT id FROM incident_memories WHERE "
+                "organisation_id=? AND COALESCE(confirmed_at, occurred_at)"
+                "<?", (oid, cutoff))]
+            # Memories tied to purged incidents go with them.
+            if inc_ids:
+                marks = ",".join("?" * len(inc_ids))
+                tied = [r[0] for r in conn.execute(
+                    f"SELECT id FROM incident_memories WHERE "
+                    f"organisation_id=? AND source_incident_id IN ({marks})",
+                    (oid, *inc_ids))]
+                mem_ids = sorted(set(mem_ids) | set(tied))
+            counts = {"incidents": len(inc_ids), "memories": len(mem_ids)}
+            if dry_run:
+                return {"dry_run": True, "retention_days": days,
+                        "cutoff": cutoff, "would_delete": counts,
+                        **counts}
+            if not confirm:
+                raise StoreError(
+                    "Set confirm=true to actually purge; nothing was "
+                    "deleted.", status=400)
+            if mem_ids:
+                marks = ",".join("?" * len(mem_ids))
+                conn.execute(
+                    f"DELETE FROM incident_memories WHERE id IN ({marks})",
+                    mem_ids)
+            if inc_ids:
+                marks = ",".join("?" * len(inc_ids))
+                for table in ("notes", "actions", "alert_events",
+                              "postmortems", "ml_predictions",
+                              "notifications"):
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE incident_id IN "
+                        f"({marks})", inc_ids)
+                conn.execute(
+                    f"UPDATE runbook_runs SET incident_id=NULL WHERE "
+                    f"incident_id IN ({marks})", inc_ids)
+                conn.execute(
+                    f"UPDATE timeline SET incident_id=NULL WHERE "
+                    f"incident_id IN ({marks})", inc_ids)
+                conn.execute(
+                    f"DELETE FROM incidents WHERE id IN ({marks})", inc_ids)
+            self._audit_only(conn, u, "retention_purge",
+                             f"deleted incidents={counts['incidents']} "
+                             f"memories={counts['memories']} "
+                             f"retention_days={days}")
+            return {"dry_run": False, "retention_days": days,
+                    "cutoff": cutoff, "deleted": counts, **counts}
+
+    def list_audit(self, token, limit=100):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            items = [dict(r) for r in conn.execute(
+                "SELECT * FROM audit WHERE organisation_id=? "
+                "ORDER BY id DESC LIMIT ?",
+                (u["organisation_id"], max(1, min(1000, limit))))]
+            return {"items": items, "audit": items, "total": len(items)}
+
+    def export_rows(self, token, kind):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            if kind == "audit":
+                self._require_role(u, ("owner", "admin"))
+                return [dict(r) for r in conn.execute(
+                    "SELECT * FROM audit WHERE organisation_id=? "
+                    "ORDER BY id", (oid,))]
+            return [normalise_incident(r) for r in conn.execute(
+                "SELECT * FROM incidents WHERE organisation_id=? "
+                "ORDER BY id", (oid,))]
+
+    # ---- API keys + webhook ingest ----
+
+    _API_KEY_SCOPES = ("ingest:write", "incidents:read", "incidents:write")
+
+    @staticmethod
+    def _api_key_row(row):
+        out = dict(row)
+        out.pop("key_hash", None)  # never returned after creation
+        try:
+            out["scopes"] = json.loads(out.pop("scopes_json") or "[]")
+        except ValueError:
+            out["scopes"] = []
+        out["revoked"] = bool(out.get("revoked_at"))
+        out["expired"] = bool(out.get("expires_at")
+                              and out["expires_at"] <= now_iso())
+        out["active"] = not out["revoked"] and not out["expired"]
+        return out
+
+    def _create_api_key_row(self, conn, user, name, scopes, expires_days):
+        plaintext = "athrix_" + secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires = (fmt_iso(now + timedelta(days=int(expires_days)))
+                   if expires_days else None)
+        kid = conn.execute(
+            "INSERT INTO api_keys (organisation_id, created_by, name, "
+            "key_hash, key_prefix, scopes_json, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user["organisation_id"], user["id"], name,
+             hashlib.sha256(plaintext.encode()).hexdigest(),
+             plaintext[:14], json.dumps(scopes), fmt_iso(now),
+             expires)).lastrowid
+        row = self._api_key_row(conn.execute(
+            "SELECT * FROM api_keys WHERE id=?", (kid,)).fetchone())
+        # Plaintext is returned exactly once, here; only its SHA-256
+        # hash and a short prefix are stored.
+        return {**row, "api_key": plaintext,
+                "note": "Copy this key now; it is shown only once and "
+                        "cannot be retrieved later."}
+
+    def create_api_key(self, token, name, scopes=None, expires_days=90):
+        scopes = list(scopes) if scopes is not None else ["ingest:write"]
+        bad = [s for s in scopes if s not in self._API_KEY_SCOPES]
+        if bad:
+            raise StoreError("Unknown scope(s): " + ", ".join(bad) +
+                             ". Allowed: " +
+                             ", ".join(self._API_KEY_SCOPES), status=422)
+        if expires_days is not None and not (1 <= int(expires_days) <= 3650):
+            raise StoreError("expires_days must be 1-3650.", status=422)
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            result = self._create_api_key_row(conn, u, name, scopes,
+                                              expires_days)
+            self._audit_only(conn, u, "api_key_created",
+                             f"{name} scopes={','.join(scopes)}")
+            return result
+
+    def list_api_keys(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            items = [self._api_key_row(r) for r in conn.execute(
+                "SELECT * FROM api_keys WHERE organisation_id=? "
+                "ORDER BY id DESC", (u["organisation_id"],))]
+            return {"items": items, "api_keys": items}
+
+    def revoke_api_key(self, token, key_id):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            cur = conn.execute(
+                "UPDATE api_keys SET revoked_at=? WHERE id=? AND "
+                "organisation_id=? AND revoked_at IS NULL",
+                (now_iso(), _canonical_id(key_id), u["organisation_id"]))
+            if cur.rowcount == 0:
+                row = conn.execute(
+                    "SELECT id FROM api_keys WHERE id=? AND "
+                    "organisation_id=?",
+                    (_canonical_id(key_id), u["organisation_id"])).fetchone()
+                if row is None:
+                    raise StoreError("API key not found in your "
+                                     "organisation.", status=404)
+                return {"revoked": True, "id": _canonical_id(key_id),
+                        "already_revoked": True}
+            self._audit_only(conn, u, "api_key_revoked",
+                             f"api_key {_canonical_id(key_id)}")
+            return {"revoked": True, "id": _canonical_id(key_id)}
+
+    def rotate_api_key(self, token, key_id, expires_days=90):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            row = conn.execute(
+                "SELECT * FROM api_keys WHERE id=? AND organisation_id=?",
+                (_canonical_id(key_id), u["organisation_id"])).fetchone()
+            if row is None:
+                raise StoreError("API key not found in your "
+                                 "organisation.", status=404)
+            old = self._api_key_row(row)
+            conn.execute("UPDATE api_keys SET revoked_at=? WHERE id=?",
+                         (now_iso(), old["id"]))
+            result = self._create_api_key_row(
+                conn, u, old["name"], old["scopes"], expires_days)
+            self._audit_only(conn, u, "api_key_rotated",
+                             f"{old['name']} old_id={old['id']}")
+            return {**result, "rotated_from": old["id"]}
+
+    def authenticate_api_key(self, plaintext, required_scope=None):
+        """401 for missing/invalid/revoked/expired, 403 wrong scope.
+        The key itself is never logged or echoed."""
+        if not plaintext:
+            raise StoreError("API key required (X-API-Key header).",
+                             status=401)
+        digest = hashlib.sha256(plaintext.encode()).hexdigest()
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM api_keys WHERE key_hash=?",
+                (digest,)).fetchone()
+            if row is None or not hmac.compare_digest(
+                    row["key_hash"], digest):
+                raise StoreError("Invalid API key.", status=401)
+            key = self._api_key_row(row)
+            if key["revoked"]:
+                raise StoreError("This API key has been revoked.",
+                                 status=401)
+            if key["expired"]:
+                raise StoreError("This API key has expired.", status=401)
+            if required_scope and required_scope not in key["scopes"]:
+                raise StoreError(
+                    f"This API key does not have the {required_scope} "
+                    "scope.", status=403)
+            conn.execute("UPDATE api_keys SET last_used_at=? WHERE id=?",
+                         (now_iso(), key["id"]))
+            creator = conn.execute(
+                "SELECT * FROM users WHERE id=?",
+                (key["created_by"],)).fetchone()
+            key["creator"] = dict(creator) if creator else None
+            return key
+
+    def ingest_alert(self, key, service, title, severity, description,
+                     source, fingerprint, secret_detected=False):
+        org_id = key["organisation_id"]
+        fp = fingerprint or hashlib.sha256(
+            (service.strip().lower() + "|" +
+             " ".join(title.strip().lower().split())).encode()).hexdigest()
+        now = now_iso()
+        with self._connect(write=True) as conn:
+            existing = conn.execute(
+                "SELECT a.*, i.status AS incident_status FROM alert_events a "
+                "LEFT JOIN incidents i ON i.id=a.incident_id WHERE "
+                "a.organisation_id=? AND a.fingerprint=? "
+                "ORDER BY a.id DESC LIMIT 1", (org_id, fp)).fetchone()
+            if existing and existing["incident_id"] and \
+                    existing["incident_status"] != "resolved":
+                conn.execute(
+                    "UPDATE alert_events SET event_count=event_count+1, "
+                    "last_seen_at=?, secret_detected=MAX(secret_detected, ?) "
+                    "WHERE id=?",
+                    (now, int(bool(secret_detected)), existing["id"]))
+                inc = self._incident(conn, org_id, existing["incident_id"])
+                count = conn.execute(
+                    "SELECT event_count FROM alert_events WHERE id=?",
+                    (existing["id"],)).fetchone()[0]
+                return {"duplicate": True, "incident_id": inc["id"],
+                        "count": count, "fingerprint": fp,
+                        "secret_detected": bool(secret_detected),
+                        "incident": normalise_incident(inc)}
+            creator = key.get("creator") or {}
+            iid = conn.execute(
+                "INSERT INTO incidents (organisation_id, created_by, "
+                "created_by_name, created_by_email, scenario_id, arc, "
+                "service, title, symptoms, description, environment, "
+                "severity, recent_change, logs_json, status, "
+                "created_at_text, updated_at_text, priority, "
+                "workflow_stage, sla_due_at, source, fingerprint) VALUES "
+                "(?, ?, ?, ?, 'custom', '', ?, ?, ?, ?, 'production', ?, "
+                "'', '[]', 'open', ?, ?, ?, 'new', ?, 'webhook', ?)",
+                (org_id, key["created_by"], creator.get("name"),
+                 creator.get("email"), service, title, description,
+                 description, severity, now, now, priority_for(severity),
+                 sla_due_for(now, severity), fp)).lastrowid
+            conn.execute(
+                "INSERT INTO alert_events (organisation_id, incident_id, "
+                "api_key_id, fingerprint, source, service, title, severity, "
+                "event_count, secret_detected, first_seen_at, last_seen_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                (org_id, iid, key["id"], fp, source or "webhook", service,
+                 title, severity, int(bool(secret_detected)), now, now))
+            actor = {"organisation_id": org_id, "id": key["created_by"],
+                     "name": f"API key: {key['name']}",
+                     "email": creator.get("email")}
+            self._add_timeline(conn, actor, {
+                "kind": "alert_ingested", "incident_id": iid,
+                "title": f"Alert ingested: {title}",
+                "detail": f"{service} via {source or 'webhook'}",
+                "event_at": now})
+            self._notify(conn, org_id, None, "alert_ingested",
+                         f"New alert: {title}", service, iid)
+            inc = self._incident(conn, org_id, iid)
+            return {"duplicate": False, "incident_id": iid, "count": 1,
+                    "fingerprint": fp,
+                    "secret_detected": bool(secret_detected),
+                    "incident": normalise_incident(inc)}
+
+    # ---- outbox (graceful degradation for memory retain) ----
+
+    def enqueue_outbox(self, token, kind, payload, memory_key=None):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            return self._enqueue_outbox_conn(conn, u["organisation_id"],
+                                             kind, payload, memory_key)
+
+    @staticmethod
+    def _enqueue_outbox_conn(conn, org_id, kind, payload, memory_key=None):
+        now = now_iso()
+        oid_row = conn.execute(
+            "INSERT INTO outbox (organisation_id, kind, memory_key, "
+            "payload_json, status, attempts, next_retry_at, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
+            (org_id, kind, memory_key, json.dumps(payload), now, now,
+             now)).lastrowid
+        return {"id": oid_row, "kind": kind, "memory_key": memory_key,
+                "status": "pending", "attempts": 0, "queued": True}
+
+    @staticmethod
+    def _outbox_row(row, include_payload=False):
+        out = dict(row)
+        payload = out.pop("payload_json", "{}")
+        if include_payload:
+            try:
+                out["payload"] = json.loads(payload or "{}")
+            except ValueError:
+                out["payload"] = {}
+        return out
+
+    def list_outbox(self, token, include_payload=False):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            items = [self._outbox_row(r, include_payload) for r in
+                     conn.execute(
+                         "SELECT * FROM outbox WHERE organisation_id=? "
+                         "ORDER BY id DESC LIMIT 200",
+                         (u["organisation_id"],))]
+            counts = {"pending": 0, "done": 0, "failed": 0}
+            for r in conn.execute(
+                    "SELECT status, COUNT(*) FROM outbox WHERE "
+                    "organisation_id=? GROUP BY status",
+                    (u["organisation_id"],)):
+                counts[r[0]] = r[1]
+            return {"items": items, "outbox": items, **counts}
+
+    def pending_outbox(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            return [self._outbox_row(r, include_payload=True)
+                    for r in conn.execute(
+                        "SELECT * FROM outbox WHERE organisation_id=? "
+                        "AND status='pending' ORDER BY id LIMIT 50",
+                        (u["organisation_id"],))]
+
+    def update_outbox_result(self, token, outbox_id, success, error=None):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            row = conn.execute(
+                "SELECT * FROM outbox WHERE id=? AND organisation_id=?",
+                (_canonical_id(outbox_id), u["organisation_id"])).fetchone()
+            if row is None:
+                raise StoreError("Outbox job not found.", status=404)
+            attempts = int(row["attempts"] or 0) + 1
+            now = datetime.now(timezone.utc)
+            if success:
+                status, next_retry, last_error = "done", None, None
+            elif attempts >= 5:
+                status, next_retry = "failed", None
+                last_error = (error or "retain failed")[:500]
+            else:
+                status = "pending"
+                # Exponential backoff: 1, 2, 4, 8 minutes.
+                next_retry = fmt_iso(now + timedelta(
+                    minutes=2 ** (attempts - 1)))
+                last_error = (error or "retain failed")[:500]
+            conn.execute(
+                "UPDATE outbox SET status=?, attempts=?, next_retry_at=?, "
+                "last_error=?, updated_at=? WHERE id=?",
+                (status, attempts, next_retry, last_error, fmt_iso(now),
+                 row["id"]))
+            return self._outbox_row(conn.execute(
+                "SELECT * FROM outbox WHERE id=?", (row["id"],)).fetchone())
+
+    # ---- runbooks ----
+
+    _STARTER_RUNBOOKS = [
+        {"title": "Starter: database connection pool exhaustion",
+         "service": "Database",
+         "steps": ["Check active connections and pool wait queue",
+                   "Identify long-running or leaked connections",
+                   "Check recent deploys for connection handling changes",
+                   "Raise pool size only with human approval and watch "
+                   "database load",
+                   "Verify error rate and pool wait time return to normal"],
+         "guardrails": "Human approval required before pool changes. "
+                       "Never restart the database as a first step."},
+        {"title": "Starter: payments checkout errors",
+         "service": "Payments",
+         "steps": ["Check checkout error rate and payment provider status",
+                   "Compare with the last deploy and config changes",
+                   "Check database and cache health for the checkout path",
+                   "Roll back the suspect change only with human approval",
+                   "Verify a test checkout succeeds end to end"],
+         "guardrails": "Human approval required for rollback or config "
+                       "changes. Never disable payment verification."},
+        {"title": "Starter: auth login failures",
+         "service": "Auth",
+         "steps": ["Check login error rate by error type",
+                   "Verify identity provider / token signing health",
+                   "Check recent auth config or certificate changes",
+                   "Communicate status before forcing re-login",
+                   "Verify login succeeds for a test account"],
+         "guardrails": "Never disable authentication or MFA to restore "
+                       "login. Human approval for config changes."},
+    ]
+
+    @staticmethod
+    def _runbook_row(row):
+        out = dict(row)
+        try:
+            out["steps"] = json.loads(out.pop("steps_json") or "[]")
+        except ValueError:
+            out["steps"] = []
+        out["is_starter"] = bool(out.get("is_starter"))
+        out["starter"] = out["is_starter"]
+        return out
+
+    def _seed_starter_runbooks(self, conn, user):
+        now = now_iso()
+        for rb in self._STARTER_RUNBOOKS:
+            conn.execute(
+                "INSERT INTO runbooks (organisation_id, title, service, "
+                "steps_json, guardrails, is_starter, created_by, "
+                "created_by_name, created_by_email, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+                (user["organisation_id"], rb["title"], rb["service"],
+                 json.dumps(rb["steps"]), rb["guardrails"], user["id"],
+                 user["name"], user["email"], now, now))
+
+    def list_runbooks(self, token):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            count = conn.execute(
+                "SELECT COUNT(*) FROM runbooks WHERE organisation_id=?",
+                (oid,)).fetchone()[0]
+            if count == 0:
+                # Lazily seeded per organisation, labelled starter and
+                # fully editable/deletable like any other runbook.
+                self._seed_starter_runbooks(conn, u)
+            items = [self._runbook_row(r) for r in conn.execute(
+                "SELECT * FROM runbooks WHERE organisation_id=? "
+                "ORDER BY id", (oid,))]
+            return {"items": items, "runbooks": items}
+
+    def create_runbook(self, token, title, service, steps, guardrails):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            now = now_iso()
+            rid = conn.execute(
+                "INSERT INTO runbooks (organisation_id, title, service, "
+                "steps_json, guardrails, is_starter, created_by, "
+                "created_by_name, created_by_email, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
+                (u["organisation_id"], title, service, json.dumps(steps),
+                 guardrails, u["id"], u["name"], u["email"], now,
+                 now)).lastrowid
+            row = self._runbook_row(conn.execute(
+                "SELECT * FROM runbooks WHERE id=?", (rid,)).fetchone())
+            self._audit_only(conn, u, "runbook_created", title)
+            return {"runbook": row, **row}
+
+    def _runbook(self, conn, org_id, runbook_id):
+        row = conn.execute(
+            "SELECT * FROM runbooks WHERE id=? AND organisation_id=?",
+            (_canonical_id(runbook_id), org_id)).fetchone()
+        if row is None:
+            raise StoreError("Runbook not found in your organisation.",
+                             status=404)
+        return self._runbook_row(row)
+
+    def get_runbook(self, token, runbook_id):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            return self._runbook(conn, u["organisation_id"], runbook_id)
+
+    @staticmethod
+    def _effectiveness_entry(runbook, runs):
+        verified = sum(1 for r in runs
+                       if r["outcome_state"] == "verified_successful")
+        temporary = sum(1 for r in runs
+                        if r.get("raw_outcome") == "temporary")
+        failed = sum(1 for r in runs if r["outcome_state"] == "failed")
+        inconclusive = sum(1 for r in runs
+                           if r["outcome_state"] == "inconclusive")
+        decided = verified + failed
+        rate = round(verified / decided, 3) if decided else None
+        minutes = [r["minutes"] for r in runs if r.get("minutes")]
+        if not runs:
+            verdict = "untested"
+        elif decided and rate >= 0.7 and verified >= 2:
+            verdict = "proven"
+        elif decided and rate < 0.4:
+            verdict = "risky"
+        else:
+            verdict = "mixed"
+        return {"runbook_id": runbook["id"], "title": runbook["title"],
+                "service": runbook["service"], "runs": len(runs),
+                "verified": verified, "failed": failed,
+                "temporary": temporary, "inconclusive": inconclusive,
+                "success_rate": rate,
+                "avg_minutes": (round(sum(minutes) / len(minutes), 1)
+                                if minutes else None),
+                "last_outcome": (runs[0]["outcome_state"] if runs else None),
+                "last_raw_outcome": (runs[0].get("raw_outcome")
+                                     if runs else None),
+                "verdict": verdict}
+
+    def runbook_effectiveness(self, token):
+        # list_runbooks lazily seeds starters first.
+        books = self.list_runbooks(token)["items"]
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            items = []
+            for rb in books:
+                runs = [dict(r) for r in conn.execute(
+                    "SELECT * FROM runbook_runs WHERE organisation_id=? "
+                    "AND runbook_id=? ORDER BY id DESC",
+                    (u["organisation_id"], rb["id"]))]
+                items.append(self._effectiveness_entry(rb, runs))
+            return {"items": items, "runbooks": items,
+                    "effectiveness": items}
+
+    def record_runbook_run(self, token, runbook_id, incident_id,
+                           outcome_state, minutes, notes):
+        """outcome_state may be 'temporary' (PDF wording): stored as
+        failed with raw_outcome='temporary' preserved, never upgraded."""
+        raw = outcome_state
+        state = "failed" if outcome_state == "temporary" else outcome_state
+        if state not in ("verified_successful", "failed", "inconclusive"):
+            raise StoreError("outcome_state must be verified_successful, "
+                             "failed, temporary or inconclusive.",
+                             status=422)
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            rb = self._runbook(conn, oid, runbook_id)
+            inc = None
+            if incident_id is not None:
+                inc = self._incident(conn, oid, incident_id)
+            now = now_iso()
+            memory_key = "RB-" + secrets.token_hex(6).upper()
+            run_id = conn.execute(
+                "INSERT INTO runbook_runs (organisation_id, runbook_id, "
+                "incident_id, outcome_state, raw_outcome, minutes, notes, "
+                "confirmed_by_name, confirmed_by_email, memory_key, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, rb["id"], inc["id"] if inc else None, state, raw,
+                 minutes, notes, u["name"], u["email"], memory_key,
+                 now)).lastrowid
+            # Confirmed runbook learning becomes a recallable memory:
+            # what worked, what failed, and what was only temporary.
+            self._insert_memory(conn, oid, memory_key, {
+                "arc": f"runbook-{rb['id']}",
+                "service": rb["service"] or (inc or {}).get("service", ""),
+                "title": f"Runbook: {rb['title']}",
+                "symptoms": (inc or {}).get("symptoms", ""),
+                "recent_change": (inc or {}).get("recent_change", ""),
+                "fix_attempted": "; ".join(rb["steps"])[:2000],
+                "outcome": {"verified_successful": "worked",
+                            "failed": raw if raw == "temporary"
+                            else "failed",
+                            "inconclusive": "inconclusive"}[state],
+                "outcome_state": state,
+                "environment": (inc or {}).get("environment",
+                                               "unspecified"),
+                "evidence": notes,
+                "confirmed_by_name": u["name"],
+                "confirmed_by_email": u["email"], "confirmed_at": now,
+                "source_incident_id": inc["id"] if inc else None,
+                "recurrence": "", "root_cause": "",
+                "recommended_fix": ("; ".join(rb["steps"])[:2000]
+                                    if state == "verified_successful"
+                                    else ""),
+                "first_check": rb["steps"][0] if rb["steps"] else "",
+                "severity": (inc or {}).get("severity", "unspecified"),
+                "occurred_at": now, "simulated": False,
+                "source": "runbook"})
+            if inc:
+                self._add_timeline(conn, u, {
+                    "kind": "runbook_run", "incident_id": inc["id"],
+                    "title": f"Runbook {rb['title']}: {raw}",
+                    "detail": notes[:300], "event_at": now})
+            else:
+                self._audit_only(conn, u, "runbook_run",
+                                 f"{rb['title']}: {raw}")
+            run = dict(conn.execute(
+                "SELECT * FROM runbook_runs WHERE id=?",
+                (run_id,)).fetchone())
+            memory = _memory_from_row(conn.execute(
+                "SELECT * FROM incident_memories WHERE organisation_id=? "
+                "AND memory_key=?", (oid, memory_key)).fetchone())
+            runs = [dict(r) for r in conn.execute(
+                "SELECT * FROM runbook_runs WHERE organisation_id=? AND "
+                "runbook_id=? ORDER BY id DESC", (oid, rb["id"]))]
+            return {"run": run, "runbook": rb, "memory": memory,
+                    "effectiveness": self._effectiveness_entry(rb, runs),
+                    "organisation_id": oid}
+
+    # ---- postmortems ----
+
+    def postmortem_data(self, token, incident_id):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            inc = normalise_incident(self._incident(conn, oid, incident_id))
+            notes = [dict(r) for r in conn.execute(
+                "SELECT * FROM notes WHERE organisation_id=? AND "
+                "incident_id=? ORDER BY id", (oid, inc["id"]))]
+            actions = [_normalise_action(r) for r in conn.execute(
+                "SELECT * FROM actions WHERE organisation_id=? AND "
+                "incident_id=? ORDER BY id", (oid, inc["id"]))]
+            memories = [_memory_from_row(r) for r in conn.execute(
+                "SELECT * FROM incident_memories WHERE organisation_id=? "
+                "AND source_incident_id=? ORDER BY id", (oid, inc["id"]))]
+            pm = conn.execute(
+                "SELECT * FROM postmortems WHERE organisation_id=? AND "
+                "incident_id=?", (oid, inc["id"])).fetchone()
+            return {"incident": inc, "notes": notes, "actions": actions,
+                    "memories": memories,
+                    "postmortem": self._postmortem_row(pm) if pm else None,
+                    "organisation_id": oid}
+
+    @staticmethod
+    def _postmortem_row(row):
+        out = dict(row)
+        try:
+            out["action_items"] = json.loads(
+                out.pop("action_items_json") or "[]")
+        except ValueError:
+            out["action_items"] = []
+        return out
+
+    def save_postmortem(self, token, incident_id, fields, markdown,
+                        learning_status, memory_key, memory_fields=None):
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            inc = self._incident(conn, oid, incident_id)
+            now = now_iso()
+            conn.execute(
+                "INSERT INTO postmortems (organisation_id, incident_id, "
+                "summary, root_cause, what_worked, what_failed, "
+                "action_items_json, markdown, learning_status, memory_key, "
+                "created_by, created_by_name, created_by_email, created_at, "
+                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?) ON CONFLICT(organisation_id, incident_id) DO UPDATE "
+                "SET summary=excluded.summary, "
+                "root_cause=excluded.root_cause, "
+                "what_worked=excluded.what_worked, "
+                "what_failed=excluded.what_failed, "
+                "action_items_json=excluded.action_items_json, "
+                "markdown=excluded.markdown, "
+                "learning_status=excluded.learning_status, "
+                "memory_key=excluded.memory_key, "
+                "updated_at=excluded.updated_at",
+                (oid, inc["id"], fields.get("summary", ""),
+                 fields.get("root_cause", ""),
+                 fields.get("what_worked", ""),
+                 fields.get("what_failed", ""),
+                 json.dumps(fields.get("action_items") or []), markdown,
+                 learning_status, memory_key, u["id"], u["name"],
+                 u["email"], now, now))
+            if memory_fields is not None:
+                # Replace any earlier postmortem memory for this
+                # incident so recall sees the latest learning once.
+                conn.execute(
+                    "DELETE FROM incident_memories WHERE "
+                    "organisation_id=? AND source_incident_id=? AND "
+                    "source='postmortem'", (oid, inc["id"]))
+                self._insert_memory(conn, oid, memory_key, memory_fields)
+            self._add_timeline(conn, u, {
+                "kind": "postmortem_saved", "incident_id": inc["id"],
+                "title": f"Postmortem saved for {inc['title']}",
+                "detail": f"Learning: {learning_status}",
+                "event_at": now})
+            self._notify(conn, oid, None, "postmortem_saved",
+                         f"Postmortem: {inc['title']}", learning_status,
+                         inc["id"], exclude_user_id=u["id"])
+            pm = self._postmortem_row(conn.execute(
+                "SELECT * FROM postmortems WHERE organisation_id=? AND "
+                "incident_id=?", (oid, inc["id"])).fetchone())
+            return {"postmortem": pm, "organisation_id": oid,
+                    "incident": normalise_incident(inc)}
+
+    # ---- intelligence overview ----
+
+    def _intelligence_rows(self, conn, oid):
+        incidents = [normalise_incident(r) for r in conn.execute(
+            "SELECT * FROM incidents WHERE organisation_id=? ORDER BY id",
+            (oid,))]
+        memories = self._memories(conn, oid)
+        deps = [dict(r) for r in conn.execute(
+            "SELECT * FROM service_dependencies WHERE organisation_id=?",
+            (oid,))]
+        return incidents, memories, deps
+
+    @staticmethod
+    def _blast_radius(deps):
+        """dependents[X] = services that (transitively) depend on X."""
+        direct = {}
+        crit = {}
+        for d in deps:
+            direct.setdefault(d["depends_on"], set()).add(d["service"])
+            crit[(d["service"], d["depends_on"])] = d["criticality"]
+        weight = {"critical": 3, "high": 2, "medium": 1, "low": 0.5}
+        out = []
+        for service in sorted(direct):
+            seen, stack = set(), list(direct[service])
+            while stack:
+                cur = stack.pop()
+                if cur in seen or cur == service:
+                    continue
+                seen.add(cur)
+                stack.extend(direct.get(cur, ()))
+            score = round(sum(weight.get(crit.get((s, service), "medium"),
+                                         1) for s in seen), 1)
+            out.append({"service": service,
+                        "dependents": sorted(seen), "score": score})
+        return sorted(out, key=lambda x: -x["score"])
+
+    def runbook_recommendations(self, token, service=None):
+        books = self.list_runbooks(token)["items"]
+        eff = {e["runbook_id"]: e
+               for e in self.runbook_effectiveness(token)["items"]}
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            incidents, memories, _ = self._intelligence_rows(conn, oid)
+            runs = [dict(r) for r in conn.execute(
+                "SELECT * FROM runbook_runs WHERE organisation_id=?",
+                (oid,))]
+        services = [service] if service else sorted(
+            {i["service"] for i in incidents if i["status"] != "resolved"}
+            | {b["service"] for b in books if b["service"]})
+        recs = []
+        for svc in services:
+            candidates = [b for b in books
+                          if b["service"].lower() == svc.lower()]
+            if not candidates:
+                continue
+            def rank(b):
+                e = eff[b["id"]]
+                return (e["success_rate"] is not None,
+                        e["success_rate"] or 0, e["verified"], e["runs"])
+            best = max(candidates, key=rank)
+            e = eff[best["id"]]
+            # Baseline: how long comparable work took without this
+            # runbook succeeding — failed/inconclusive run minutes for
+            # the service, else resolved-incident durations. Honest
+            # estimate only when both sides have real data.
+            baseline_pool = [r["minutes"] for r in runs
+                             if r.get("minutes")
+                             and r["outcome_state"] != "verified_successful"]
+            basis = "average minutes of failed/inconclusive runbook runs"
+            if not baseline_pool:
+                durations = []
+                for i in incidents:
+                    if i["service"].lower() == svc.lower() \
+                            and i["status"] == "resolved":
+                        c, up = parse_iso(i["created_at_text"]), \
+                            parse_iso(i["updated_at_text"])
+                        if c and up and up > c:
+                            durations.append(
+                                (up - c).total_seconds() / 60)
+                baseline_pool = durations
+                basis = "average resolved-incident duration for service"
+            baseline = (round(sum(baseline_pool) / len(baseline_pool), 1)
+                        if baseline_pool else None)
+            saved = (max(0, round(baseline - e["avg_minutes"], 1))
+                     if baseline is not None and e["avg_minutes"]
+                     else None)
+            if e["runs"]:
+                reason = (f"{e['verified']}/{e['runs']} confirmed runs "
+                          f"verified successful (verdict: {e['verdict']})")
+            else:
+                reason = ("Starter runbook for this service; untested "
+                          "until an engineer confirms a run outcome")
+            recs.append({
+                "service": svc, "runbook_id": best["id"],
+                "title": best["title"], "success_rate": e["success_rate"],
+                "verdict": e["verdict"], "avg_minutes": e["avg_minutes"],
+                "baseline_minutes": baseline,
+                "estimated_minutes_saved": saved,
+                "time_saved_estimate": saved,
+                "estimate_basis": basis if saved is not None else None,
+                "reason": reason})
+        return recs
+
+    def intelligence_overview(self, token):
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            incidents, memories, deps = self._intelligence_rows(conn, oid)
+            outbox = {"pending": 0, "failed": 0}
+            for r in conn.execute(
+                    "SELECT status, COUNT(*) FROM outbox WHERE "
+                    "organisation_id=? GROUP BY status", (oid,)):
+                if r[0] in outbox:
+                    outbox[r[0]] = r[1]
+        # Recurrence risk per service from real org data only.
+        by_service = {}
+        for i in incidents:
+            by_service.setdefault(i["service"], []).append(i)
+        mem_by_service = {}
+        for m in memories:
+            if m.get("service"):
+                mem_by_service.setdefault(m["service"], []).append(m)
+        recurrence = []
+        for svc in sorted(set(by_service) | set(mem_by_service)):
+            incs = by_service.get(svc, [])
+            mems = mem_by_service.get(svc, [])
+            failed = sum(1 for m in mems
+                         if m.get("outcome_state") in ("failed",
+                                                       "inconclusive"))
+            temporary = sum(1 for m in mems
+                            if m.get("outcome") == "temporary")
+            open_inc = sum(1 for i in incs if i["status"] != "resolved")
+            score = min(100, len(incs) * 8 + open_inc * 10
+                        + failed * 12 + temporary * 8)
+            reasons = []
+            if len(incs) >= 2:
+                reasons.append(f"{len(incs)} incidents recorded")
+            if open_inc:
+                reasons.append(f"{open_inc} still open")
+            if failed:
+                reasons.append(f"{failed} failed/inconclusive fixes "
+                               "remembered")
+            if temporary:
+                reasons.append(f"{temporary} temporary fixes that "
+                               "recurred")
+            if not reasons:
+                reasons.append("No recurrence signals yet")
+            recurrence.append({
+                "service": svc, "score": score,
+                "level": ("high" if score >= 60 else
+                          "medium" if score >= 30 else "low"),
+                "reasons": reasons, "incidents": len(incs),
+                "open_incidents": open_inc, "failed_fixes": failed,
+                "temporary_fixes": temporary,
+                "memories": len(mems)})
+        recurrence.sort(key=lambda x: -x["score"])
+        # Similar-incident graph (bounded).
+        nodes = [{"id": i["id"], "title": i["title"],
+                  "service": i["service"], "status": i["status"],
+                  "severity": i["severity"],
+                  "workflow_stage": i["workflow_stage"]}
+                 for i in incidents[-50:]]
+        def tokens(i):
+            return {w for w in re.findall(r"[a-z0-9]+",
+                    (i["title"] + " " + (i.get("symptoms") or "")).lower())
+                    if len(w) > 3}
+        recent = incidents[-50:]
+        edges = []
+        for a in range(len(recent)):
+            for b in range(a + 1, len(recent)):
+                ia, ib = recent[a], recent[b]
+                ta, tb = tokens(ia), tokens(ib)
+                jaccard = (len(ta & tb) / len(ta | tb)) if ta | tb else 0
+                same_arc = bool(ia.get("arc") and ia["arc"] == ib.get("arc"))
+                if same_arc or jaccard >= 0.3:
+                    edges.append({
+                        "source": ia["id"], "target": ib["id"],
+                        "weight": round(max(jaccard, 0.5 if same_arc else 0),
+                                        3),
+                        "reason": ("same_arc" if same_arc
+                                   else "similar_symptoms"),
+                        "same_service": ia["service"] == ib["service"]})
+                if len(edges) >= 100:
+                    break
+            if len(edges) >= 100:
+                break
+        # What changed: incidents grouped by reported recent change.
+        changes = {}
+        for i in incidents:
+            change = (i.get("recent_change") or "").strip()
+            if change:
+                entry = changes.setdefault(
+                    change, {"change": change, "incidents": 0,
+                             "services": set()})
+                entry["incidents"] += 1
+                entry["services"].add(i["service"])
+        what_changed = sorted(
+            ({**v, "services": sorted(v["services"])}
+             for v in changes.values()),
+            key=lambda x: -x["incidents"])[:20]
+        return {
+            "recurrence_risk": recurrence,
+            "blast_radius": self._blast_radius(deps),
+            "similar_graph": {"nodes": nodes, "edges": edges},
+            "runbook_recommendations": self.runbook_recommendations(token),
+            "what_changed": what_changed,
+            "sla": self._sla_counts(incidents),
+            "outbox": outbox,
+            "note": "Computed from this organisation's stored incidents, "
+                    "memories, dependencies and runbook runs. Empty "
+                    "lists mean no data yet, not zero risk."}
+
+    # ---- SHIELD / SELF-HEAL / FUTUREGUARD (P1/P2) ----
+    # No new tables: security/recovery/prediction events live in the
+    # existing audit + notifications tables (org-scoped), and a
+    # confirmed FUTUREGUARD outcome becomes a normal memory row so it
+    # is recallable through the same provider path as any outcome.
+
+    _SECURITY_ACTIONS = (
+        "login_failed", "shield_prompt_injection", "api_key_created",
+        "api_key_revoked", "api_key_rotated", "org_settings_updated",
+        "retention_purge", "security_confirmed",
+        "futureguard_ack", "futureguard_outcome_occurred",
+        "futureguard_outcome_prevented",
+        "futureguard_outcome_false_alarm", "selfheal_recover")
+
+    def record_failed_login(self, email, ip=None):
+        """Audit a failed sign-in against the account's organisation
+        and notify the org at threshold crossings (5, 10, 15... in
+        15 minutes). Unknown emails record nothing (no organisation
+        to attribute to, and no enumeration oracle: the login response
+        is unchanged either way). Returns the recent count or None."""
+        email = (email or "").strip().lower()
+        with self._connect(write=True) as conn:
+            row = conn.execute("SELECT * FROM users WHERE email = ?",
+                               (email,)).fetchone()
+            if row is None:
+                return None
+            user = dict(row)
+            self._audit_only(
+                conn, user, "login_failed",
+                "Failed sign-in attempt"
+                + (f" from {ip}" if ip else ""))
+            cutoff = fmt_iso(datetime.now(timezone.utc)
+                             - timedelta(minutes=15))
+            count = conn.execute(
+                "SELECT COUNT(*) FROM audit WHERE organisation_id=? "
+                "AND action='login_failed' AND actor_email=? "
+                "AND event_at>=?",
+                (user["organisation_id"], email, cutoff)).fetchone()[0]
+            if count >= 5 and count % 5 == 0:
+                self._notify(
+                    conn, user["organisation_id"], None,
+                    "security_suspicious",
+                    f"Suspicious sign-in activity: {count} failed "
+                    f"attempts for {email} in 15 minutes",
+                    "ATHRIX SHIELD: confirm with the account owner. "
+                    "No account was auto-disabled; revoke sessions "
+                    "or reset the password if unrecognised.")
+            return count
+
+    def audit_and_notify(self, token, action, detail, kind=None,
+                         title=None):
+        """One org-scoped audit row (+ optional org notification).
+        Used by SHIELD/SELF-HEAL/FUTUREGUARD events."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            self._audit_only(conn, u, action, detail[:1000])
+            if kind:
+                self._notify(conn, u["organisation_id"], None, kind,
+                             (title or detail)[:300], detail[:1000])
+            return {"organisation_id": u["organisation_id"],
+                    "actor_email": u["email"], "action": action}
+
+    def record_org_event(self, org_id, action, detail,
+                         actor_name="api-key", actor_email=None):
+        """Audit row without a session user (e.g. API-key ingest)."""
+        with self._connect(write=True) as conn:
+            conn.execute(
+                "INSERT INTO audit (organisation_id, user_id, "
+                "actor_name, actor_email, action, detail, event_at) "
+                "VALUES (?, NULL, ?, ?, ?, ?, ?)",
+                (org_id, actor_name, actor_email, action,
+                 detail[:1000], now_iso()))
+            return {"organisation_id": org_id, "action": action}
+
+    def shield_data(self, token):
+        """Org-scoped SHIELD aggregates. Owner/admin only: this
+        surfaces audit-derived security events, which members cannot
+        read through /api/audit either."""
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            self._require_role(u, ("owner", "admin"))
+            oid = u["organisation_id"]
+            org = self._org(conn, oid)
+            now = now_iso()
+            sessions = conn.execute(
+                "SELECT COUNT(*) FROM sessions s JOIN users usr "
+                "ON usr.id=s.user_id WHERE usr.organisation_id=? "
+                "AND s.expires_at>?", (oid, now)).fetchone()[0]
+            soon = fmt_iso(datetime.now(timezone.utc)
+                           + timedelta(days=14))
+            keys = [self._api_key_row(r) for r in conn.execute(
+                "SELECT * FROM api_keys WHERE organisation_id=?",
+                (oid,))]
+            marks = ",".join("?" * len(self._SECURITY_ACTIONS))
+            events = [dict(r) for r in conn.execute(
+                f"SELECT * FROM audit WHERE organisation_id=? AND "
+                f"action IN ({marks}) ORDER BY id DESC LIMIT 50",
+                (oid, *self._SECURITY_ACTIONS))]
+            cutoff = fmt_iso(datetime.now(timezone.utc)
+                             - timedelta(minutes=15))
+            failed_recent = conn.execute(
+                "SELECT COUNT(*) FROM audit WHERE organisation_id=? "
+                "AND action='login_failed' AND event_at>=?",
+                (oid, cutoff)).fetchone()[0]
+            notifications = [self._notification_row(r) for r in
+                             conn.execute(
+                                 "SELECT * FROM notifications WHERE "
+                                 "organisation_id=? AND user_id=? AND "
+                                 "kind LIKE 'security%' ORDER BY id "
+                                 "DESC LIMIT 20", (oid, u["id"]))]
+            users = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(mfa_enabled),0) FROM "
+                "users WHERE organisation_id=?", (oid,)).fetchone()
+            return {
+                "organisation_id": oid, "role": u.get("role"),
+                "mfa_required": bool(org["mfa_required"]),
+                "users": users[0], "users_mfa_enabled": users[1],
+                "sessions_active": sessions,
+                "api_keys": {
+                    "active": sum(1 for k in keys if k["active"]),
+                    "expiring_within_14d": sum(
+                        1 for k in keys if k["active"]
+                        and k.get("expires_at")
+                        and k["expires_at"] <= soon),
+                    "revoked": sum(1 for k in keys if k["revoked"]),
+                    "expired": sum(1 for k in keys if k["expired"])},
+                "failed_logins_recent": failed_recent,
+                "recent_security_events": events,
+                "security_notifications": notifications}
+
+    def selfheal_data(self, token):
+        """Org-scoped SELF-HEAL aggregates: outbox state, recent
+        failed operations and the recovery log (audit-derived)."""
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            counts = {"pending": 0, "done": 0, "failed": 0}
+            for r in conn.execute(
+                    "SELECT status, COUNT(*) FROM outbox WHERE "
+                    "organisation_id=? GROUP BY status", (oid,)):
+                counts[r[0]] = r[1]
+            cutoff = fmt_iso(datetime.now(timezone.utc)
+                             - timedelta(hours=24))
+            failed_ops = conn.execute(
+                "SELECT COUNT(*) FROM outbox WHERE organisation_id=? "
+                "AND status='failed' AND updated_at>=?",
+                (oid, cutoff)).fetchone()[0]
+            recovery_log = [dict(r) for r in conn.execute(
+                "SELECT * FROM audit WHERE organisation_id=? AND "
+                "action='selfheal_recover' ORDER BY id DESC LIMIT 20",
+                (oid,))]
+            return {"organisation_id": oid, "outbox": counts,
+                    "failed_ops_recent": failed_ops,
+                    "recovery_log": recovery_log}
+
+    def futureguard_events(self, token):
+        """Latest ack/outcome per service from audit (detail is
+        'service: ...' by construction in main.py)."""
+        with self._connect() as conn:
+            u = self._user(conn, token)
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM audit WHERE organisation_id=? AND "
+                "action LIKE 'futureguard_%' ORDER BY id DESC "
+                "LIMIT 200", (u["organisation_id"],))]
+            return rows
+
+    def insert_learning_memory(self, token, memory_key, fields):
+        """Persist a confirmed learning (e.g. FUTUREGUARD outcome)
+        as a normal memory row; caller retains via provider/outbox."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            oid = u["organisation_id"]
+            fields = {**fields,
+                      "confirmed_by_name": u["name"],
+                      "confirmed_by_email": u["email"]}
+            self._insert_memory(conn, oid, memory_key, fields)
+            memory = _memory_from_row(conn.execute(
+                "SELECT * FROM incident_memories WHERE "
+                "organisation_id=? AND memory_key=?",
+                (oid, memory_key)).fetchone())
+            return {"memory": memory, "organisation_id": oid}

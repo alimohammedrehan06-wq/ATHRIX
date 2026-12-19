@@ -281,7 +281,7 @@ def test_migration_from_v1_shape_and_newer_refused(tmp_path):
     conn.execute("PRAGMA user_version = 1")
     conn.commit(); conn.close()
     store = SQLiteStore(db)  # adds missing columns/tables, no half-apply
-    assert store.schema_info()["schema_version"] == 4
+    assert store.schema_info()["schema_version"] == 5
     conn = sqlite3.connect(db)
     conn.execute("PRAGMA user_version = 99"); conn.commit(); conn.close()
     with pytest.raises(StoreError):

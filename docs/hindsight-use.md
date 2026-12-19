@@ -147,3 +147,55 @@ been made; that status is superseded by the 2026-12-17 update above.
 - Optional Groq LLM (`recallops/llm.py`) is disabled by default and
   reasons only over retrieved evidence if enabled; it is not memory and
   not a substitute for Hindsight. No live Groq call has been made.
+
+## Advanced build — post-mortem / runbook retain loop + outbox
+
+Two new retain sources join the confirmed-outcome retain, with the
+same rules (redacted, provenance metadata, actor email never
+retained, stable `document_id` upsert, simulated labelled):
+
+1. **Published post-mortem lessons.** Publishing retains a concise
+   lesson story: incident identity, confirmed root cause (or "not
+   determined"), resolution steps, what worked, what failed or was
+   temporary ("do not repeat"), runbooks used with outcomes, and
+   follow-ups. Drafts are never retained — only the human-reviewed
+   published version. This is how ATHRIX learns from post-mortems:
+   the next similar incident's Recall can surface the lesson, and
+   the Do-NOT guardrail treats a fix the post-mortem marked
+   failed/temporary exactly like a failed outcome.
+2. **Runbook outcomes.** The retained incident story names the
+   runbook (and version) used and its engineer-confirmed outcome —
+   verified successful / failed / temporary / inconclusive — so
+   Recall/Reflect can answer "which runbooks worked for this
+   failure mode?" from memory. Structured effectiveness counts in
+   SQLite (`runbook_runs`) answer the same question with
+   denominators and incident evidence; neither view invents a
+   score, and an unconfirmed attempt is never retained as success.
+
+### Graceful degradation: the memory outbox
+
+Hindsight being down must not lose a confirmed lesson, and must
+never be papered over:
+
+- Outcome/post-mortem publish writes SQLite **first**, in the same
+  transaction as a `outbox` row. The API response says
+  `retain: {queued: true}` — published/recorded, not yet learned.
+- Delivery retries with bounded exponential backoff; success stores
+  the retain reference/`document_id`/bank on the memory and clears
+  the outbox row. The stable `document_id` makes redelivery an
+  upsert, so retry cannot duplicate the memory.
+- Exhausting the retry budget notifies owner/admin and leaves the
+  item visible in `GET /api/memory/outbox` for manual retry
+  (`POST /api/memory/outbox/retry`). Nothing is silently dropped.
+- While queued, recall never pretends the memory came from
+  Hindsight, and the UI labels it "retain queued — not yet in
+  Hindsight". In mock mode there is no delivery to simulate: mock
+  retain stays a bannered local no-op, NOT Hindsight.
+- Readiness (`GET /api/ready`) reports outbox depth coarsely
+  for monitors; it does not probe Hindsight per call
+  (configured ≠ verified).
+
+Retention note: purging structured records past the organisation's
+retention period does not delete Hindsight bank memories.
+Provider-side deletion must be performed and verified separately
+before claiming data is gone from memory (see `../SECURITY.md`).

@@ -19,19 +19,22 @@ docs/API_CONTRACT.md.
 
 Local:  ./run.sh   (or: uvicorn app:app --reload)
 """
+import csv
 import hmac
+import io
 import json
 import logging
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 import uuid
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -58,11 +61,15 @@ from .outcomes import (CONFIRMED_STATES, OUTCOME_STATES, STATE_TO_RAW,  # noqa: 
                        label_for, state_for_raw)
 from . import sso as _sso  # noqa: E402
 from .safety import redact, redact_all  # noqa: E402
+from .shield import (CircuitBreaker, build_futureguard,  # noqa: E402
+                     dependency_risk_map, derive_security_alerts,
+                     scan_fields, secret_checks,
+                     strip_prompt_injection, validate_recovery_action)
 from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
 from .stores import SQLiteStore, StoreError, now_iso, payload_hash  # noqa: E402
 
-VERSION = "1.3.0-athrix-formal"
+VERSION = "2.0.0-athrix-advanced"
 TEAM = [{"name": "Dasari Sumith", "role": "Team Leader"},
         {"name": "Mohammad Rehan Ali", "role": "Team member"},
         {"name": "G. Sree Satvik Reddy", "role": "Team member"}]
@@ -77,6 +84,36 @@ LIMITS = {"title": 200, "service": 100, "description_or_symptoms": 5000,
 # The only structured store: persistent local SQLite (ATHRIX_DB_PATH,
 # default athrix.db in the repo root). Real data, no account needed.
 store = SQLiteStore()
+
+# SELF-HEAL process state: uptime, memory-provider circuit breaker
+# (bounded; opens after consecutive provider failures, half-opens
+# after a cooldown — callers queue to the outbox, never loop), and
+# the last human-requested recovery per organisation.
+_PROCESS_STARTED = time.time()
+_MEMORY_BREAKER = CircuitBreaker(threshold=5, cooldown_s=60.0)
+_LAST_RECOVERY = {}
+_RECOVERY_IN_PROGRESS = set()
+_RECOVERY_LOCK = threading.Lock()
+
+
+def _provider_guard(provider):
+    """Fail fast (retryable, queueable) when the breaker is open for
+    a remote provider. Local mock memory is never blocked."""
+    if getattr(provider, "is_hindsight", False) \
+            and not _MEMORY_BREAKER.allow():
+        raise MemoryUnavailable(
+            "Memory provider circuit breaker is open after repeated "
+            "failures; intake is preserved and retains queue in the "
+            "outbox for bounded retry.", retryable=True,
+            operation="circuit_breaker")
+
+
+def _record_provider(provider, success):
+    if success:
+        _MEMORY_BREAKER.record_success()
+    else:
+        _MEMORY_BREAKER.record_failure()
+
 
 _ML_MODEL = None
 _ML_RECORD = None
@@ -715,7 +752,7 @@ def _service_status():
     database = _schema_info_cached()
     db_ok = (database.get("integrity") == "ok"
              and database.get("foreign_key_violations") == 0
-             and database.get("table_count") == 16)
+             and database.get("table_count") == 25)
     return {
         "ok": bool(db_ok and not mode_error),
         "product": "ATHRIX", "codename": "RecallOps",
@@ -810,7 +847,8 @@ def signup(body: Signup, request: Request, response: Response):
     _check_rate(request, "signup",
                 _limit_env("ATHRIX_RATE_SIGNUP_PER_HOUR", 20), 3600)
     result = store.signup(redact(body.name), body.email, body.password,
-                          redact(body.org_name))
+                          redact(body.org_name),
+                          user_agent=request.headers.get("user-agent"))
     if body.seed_demo:
         try:
             result["seed"] = store.bulk_seed(result["token"], SEED_MEMORIES)
@@ -858,8 +896,19 @@ def login(body: Login, request: Request, response: Response):
                       if not v or now - v[-1] >= 300]:
                 _LOGIN_FAILURES.pop(k, None)
     try:
-        result = store.login(body.email, body.password)
-    except StoreError:
+        result = store.login(body.email, body.password,
+                             user_agent=request.headers.get("user-agent"))
+    except StoreError as e:
+        if e.status == 401:
+            # SHIELD: audit the failed sign-in against the account's
+            # org + notify at threshold crossings. The response is
+            # identical whether or not the account exists.
+            try:
+                store.record_failed_login(email, ip=ip)
+            except Exception as audit_error:  # never mask the 401
+                _request_logger.warning(
+                    "failed-login audit failed: %s",
+                    type(audit_error).__name__)
         raise  # reserved attempts stay counted
     with _LOGIN_LOCK:
         for key, _ in buckets:
@@ -1257,6 +1306,31 @@ def _close_provider(provider):
                                 type(e).__name__)
 
 
+def _shield_flags_for_incident(incident):
+    """Prompt-injection flags over untrusted incident fields.
+    Flagged text is stripped from recall/reflect/LLM context by
+    agent.query_text / llm._evidence; it is never executed."""
+    return scan_fields({
+        "title": incident.get("title"),
+        "symptoms": incident.get("symptoms"),
+        "description": incident.get("description"),
+        "recent_change": incident.get("recent_change"),
+        "logs": incident.get("logs") or []})
+
+
+def _audit_shield_flags(token, flags, source):
+    if not flags:
+        return
+    try:
+        store.audit_and_notify(
+            token, "shield_prompt_injection",
+            f"{source}: " + ", ".join(
+                f"{f['pattern']} in {f['field']}" for f in flags))
+    except Exception as e:  # audit must not break intake
+        _request_logger.warning("shield audit failed: %s",
+                                type(e).__name__)
+
+
 def _diagnose(incident, memories, org_id):
     # Never recall this incident's own retained outcome back at itself.
     pool = [m for m in memories
@@ -1265,11 +1339,16 @@ def _diagnose(incident, memories, org_id):
     args = (incident["service"], incident["symptoms"],
             incident.get("recent_change", ""), incident.get("logs") or [])
     try:
+        _provider_guard(provider)
         diagnosis = diagnose_with_memory(*args, provider=provider)
+        _record_provider(provider, True)
         _log_activity(org_id, "recall", provider,
                       result_count=len(diagnosis.get("evidence", [])),
                       incident_id=incident.get("id"),
                       query=f"{incident['service']}: {incident['title']}")
+    except MemoryUnavailable:
+        _record_provider(provider, False)
+        raise
     finally:
         _close_provider(provider)
     return diagnosis, {"memory_off": diagnose_without_memory(*args),
@@ -1279,6 +1358,24 @@ def _diagnose(incident, memories, org_id):
                     "provider_name": _sso.sso_config()["provider_name"]},
             "baseline_label": "Memory-off is a generic runbook "
                                          "baseline, not the same LLM without memory."}
+
+
+def _faster_fix(token, incident):
+    """Best confirmed runbook for this service, with an honest
+    time-saved estimate (avg runbook minutes vs baseline) when real
+    run data exists; otherwise the starter suggestion, untested."""
+    try:
+        recs = store.runbook_recommendations(token,
+                                             service=incident["service"])
+    except Exception:  # advisory only; never break incident creation
+        return None
+    if not recs:
+        return None
+    rec = recs[0]
+    return {**rec, "auto_execute": False,
+            "note": "Suggestion only — an engineer decides, applies and "
+                    "verifies. Time saved is an estimate from confirmed "
+                    "runbook runs, not a guarantee."}
 
 
 def _create_and_diagnose(token, incident):
@@ -1295,8 +1392,13 @@ def _create_and_diagnose(token, incident):
         ("scenario_id", "service", "title", "symptoms", "description",
          "environment", "severity", "occurred_at", "recent_change",
          "logs")})}
+    started = time.perf_counter()
+    shield_flags = _shield_flags_for_incident(incident)
     data = store.create_incident(token, incident, timeline)
     inc = data["incident"]
+    if shield_flags and not data.get("duplicate"):
+        _audit_shield_flags(token, shield_flags,
+                            f"incident {inc.get('id')} create")
     try:
         diagnosis, compare = _diagnose(inc, data["memories"],
                                        data.get("organisation_id"))
@@ -1311,12 +1413,22 @@ def _create_and_diagnose(token, incident):
                     "retryable": e.retryable,
                     "note": "Incident saved. Memory diagnosis failed; "
                             "open the incident and retry analysis."},
+                "shield_flags": shield_flags,
                 "compare": {"ml_pattern_model": _ml_summary(train=True)}}
     analysis = _analysis(inc, diagnosis)
     analysis["ml_pattern"] = _ml_for_incident(token, inc)
+    # Production-down speed: how fast the first suggestion arrived,
+    # plus the fastest proven runbook for this service if one exists.
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    analysis["time_to_suggestion_ms"] = elapsed_ms
+    analysis["faster_fix"] = _faster_fix(token, inc)
+    analysis["shield_flags"] = shield_flags
     return {"incident": inc, "duplicate": bool(data.get("duplicate")),
             "timeline_event": data.get("timeline_event"),
             "diagnosis": diagnosis, "analysis": analysis,
+            "shield_flags": shield_flags,
+            "time_to_suggestion_ms": elapsed_ms,
+            "faster_fix": analysis["faster_fix"],
             "compare": compare}
 
 
@@ -1389,14 +1501,23 @@ def incident_analysis(incident_id: str,
     """Diagnosis on demand for an existing incident: one bootstrap read,
     then recall+reflect through the backend provider."""
     _check_rate(request, "analysis", _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
-    data = _bootstrap(_token(authorization, request))
+    started = time.perf_counter()
+    token = _token(authorization, request)
+    data = _bootstrap(token)
     inc = _find_incident(data, incident_id)
     org_id = (data.get("organisation") or {}).get("id")
     diagnosis, compare = _diagnose(inc, data["memories"], org_id)
     analysis = _analysis(inc, diagnosis)
-    analysis["ml_pattern"] = _ml_for_incident(_token(authorization, request), inc)
+    analysis["ml_pattern"] = _ml_for_incident(token, inc)
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    analysis["time_to_suggestion_ms"] = elapsed_ms
+    analysis["faster_fix"] = _faster_fix(token, inc)
+    analysis["shield_flags"] = _shield_flags_for_incident(inc)
     return {**_incident_bundle(data, inc), "diagnosis": diagnosis,
-            "analysis": analysis, "compare": compare}
+            "analysis": analysis, "compare": compare,
+            "shield_flags": analysis["shield_flags"],
+            "time_to_suggestion_ms": elapsed_ms,
+            "faster_fix": analysis["faster_fix"]}
 
 
 @app.post("/api/incidents/{incident_id}/notes")
@@ -1473,7 +1594,8 @@ def outcome(incident_id: str, body: Outcome,
     raw = body.outcome or STATE_TO_RAW[state]
     key = f"INC-{uuid.uuid4().hex[:16].upper()}"
     now = now_iso()
-    data = store.record_outcome(_token(authorization, request), incident_id, {
+    token = _token(authorization, request)
+    data = store.record_outcome(token, incident_id, {
         "memory_key": key, "fix_attempted": redact(body.fix_attempted),
         "outcome": raw, "outcome_state": state,
         "root_cause": redact(body.root_cause),
@@ -1495,25 +1617,42 @@ def outcome(incident_id: str, body: Outcome,
                            f"Evidence: {redact(body.evidence) or 'none recorded'}"})
     memory = data["memory"]
     provider = get_provider([memory], data.get("organisation_id"))
+    queued = None
     try:
         try:
+            _provider_guard(provider)
             retain = provider.retain(memory)
+            _record_provider(provider, True)
         except MemoryUnavailable as e:
-            raise MemoryUnavailable(
-                f"Outcome {memory.get('id')} was saved in the data store, but "
-                "Hindsight retain "
-                f"failed: {e} Re-run scripts/seed.py --hindsight once healthy "
-                "(document_id makes it an upsert).",
-                retryable=e.retryable, operation="retain") from e
-        _log_activity(data.get("organisation_id"), "retain", provider,
-                      result_count=1, incident_id=incident_id)
+            _record_provider(provider, False)
+            # Graceful degradation: the confirmed outcome is already
+            # saved locally; queue the retain in the outbox instead of
+            # losing it or failing the whole request. Honestly flagged
+            # queued/not-retained until POST /api/outbox/retry succeeds.
+            queued = store.enqueue_outbox(
+                token, "retain", {"memory": memory},
+                memory_key=memory.get("id"))
+            retain = {"retained": None, "queued": True,
+                      "outbox_id": queued["id"],
+                      "provider": getattr(provider, "name", None),
+                      "is_hindsight": bool(
+                          getattr(provider, "is_hindsight", False)),
+                      "error": str(e),
+                      "note": "Outcome saved locally; memory retain "
+                              "queued in the outbox for retry. Not yet "
+                              "retained by the memory provider."}
+        else:
+            _log_activity(data.get("organisation_id"), "retain", provider,
+                          result_count=1, incident_id=incident_id)
     finally:
         _close_provider(provider)
     # A duplicate retry re-runs retain deliberately: the stable
     # document_id makes it an upsert (and recovers a retain that failed
     # after the first data write), never a second memory.
     return {**data, "duplicate": bool(data.get("duplicate")),
-            "retain": retain, "retained": True,
+            "retain": retain, "retained": queued is None,
+            "queued": queued is not None,
+            "outbox_id": queued["id"] if queued else None,
             "guardrail": {"dangerous": bool(dangers), "dangers": dangers,
                           "human_approved": body.human_approved}}
 
@@ -1528,11 +1667,19 @@ def memory_recall(body: Recall, authorization: str = Header(default=""), request
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
     try:
-        query = redact(body.query)
+        shield_flags = scan_fields({"query": body.query})
+        query = strip_prompt_injection(redact(body.query))
+        _provider_guard(provider)
         hits = provider.recall(query, service=body.service, limit=body.limit)
+        _record_provider(provider, True)
         _log_activity(org_id, "recall", provider, result_count=len(hits),
                       query=query)
-        return _memory_recall_payload(body, query, provider, data, hits)
+        return {**_memory_recall_payload(body, query, provider, data,
+                                         hits),
+                "shield_flags": shield_flags}
+    except MemoryUnavailable:
+        _record_provider(provider, False)
+        raise
     finally:
         _close_provider(provider)
 
@@ -1595,14 +1742,18 @@ def memory_reflect(body: Reflect, authorization: str = Header(default=""), reque
     memories = data["memories"]
     provider = get_provider(memories, org_id)
     try:
-        query = redact(body.query)
+        shield_flags = scan_fields({"query": body.query})
+        query = strip_prompt_injection(redact(body.query))
+        _provider_guard(provider)
         hits = provider.recall(query, limit=12) if memories else []
         reflection = provider.reflect(query, hits, mode="patterns")
+        _record_provider(provider, True)
         _log_activity(org_id, "reflect", provider,
                       result_count=len(reflection.get("based_on", [])),
                       query=query)
         return {
             "query": query, "provider": provider.name,
+            "shield_flags": shield_flags,
             "is_hindsight": provider.is_hindsight,
             "memories_in_bank": len(memories),
             "simulated_memories": sum(1 for m in memories if m.get("simulated")),
@@ -1617,6 +1768,9 @@ def memory_reflect(body: Reflect, authorization: str = Header(default=""), reque
                          "not verified fact." if provider.is_hindsight else
                          "Mock mode does not synthesise an interpretation — the "
                          "text only lists what local retrieval returned.")}}
+    except MemoryUnavailable:
+        _record_provider(provider, False)
+        raise
     finally:
         _close_provider(provider)
 
@@ -1628,12 +1782,20 @@ def deploy_risk(body: DeployRisk, authorization: str = Header(default=""), reque
     org_id = (data.get("organisation") or {}).get("id")
     provider = get_provider(data["memories"], org_id)
     try:
-        result = deploy_risk_check(redact(body.service), redact(body.change),
-                                   provider=provider)
+        shield_flags = scan_fields({"change": body.change})
+        _provider_guard(provider)
+        result = deploy_risk_check(
+            redact(body.service),
+            strip_prompt_injection(redact(body.change)),
+            provider=provider)
+        _record_provider(provider, True)
         _log_activity(org_id, "recall", provider,
                       result_count=len(result.get("evidence", [])),
                       query=f"deploy risk: {redact(body.service)}")
-        return result
+        return {**result, "shield_flags": shield_flags}
+    except MemoryUnavailable:
+        _record_provider(provider, False)
+        raise
     finally:
         _close_provider(provider)
 
@@ -1710,11 +1872,32 @@ def ml_predict(body: MlPredict, authorization: str = Header(default=""), request
 def incidents_page(limit: int = Query(default=50, ge=1, le=200),
                    offset: int = Query(default=0, ge=0, le=100000),
                    status: Literal["open", "resolved"] | None = None,
+                   q: str | None = Query(default=None, max_length=200),
+                   service: str | None = Query(default=None, max_length=100),
+                   severity: Literal["critical", "high", "medium", "low",
+                                     "unspecified"] | None = None,
+                   workflow_stage: str | None = Query(default=None,
+                                                      max_length=32),
+                   assignee_email: str | None = Query(default=None,
+                                                      max_length=254),
+                   page: int | None = Query(default=None, ge=1),
+                   page_size: int | None = Query(default=None, ge=1,
+                                                 le=200),
                    authorization: str = Header(default=""), request: Request = None):
     """Paginated incident list, newest first (bootstrap remains the
-    consolidated read)."""
-    return store.list_incidents_page(_token(authorization, request), limit, offset,
-                                     status)
+    consolidated read). Filters: q, service, severity, status,
+    workflow_stage, assignee_email."""
+    if page_size is not None:
+        limit = page_size
+    if page is not None:
+        offset = (page - 1) * limit
+    result = store.list_incidents_page(
+        _token(authorization, request), limit, offset, status,
+        q=q, service=service, severity=severity,
+        workflow_stage=workflow_stage, assignee_email=assignee_email)
+    result["page"] = offset // limit + 1
+    result["page_size"] = limit
+    return result
 
 
 @app.get("/api/memories")
@@ -1729,6 +1912,1300 @@ def memories_page(limit: int = Query(default=50, ge=1, le=200),
 def seed_demo(authorization: str = Header(default=""), request: Request = None):
     """Idempotent bulk seed into local SQLite: simulated stories."""
     return store.bulk_seed(_token(authorization, request), SEED_MEMORIES)
+
+
+
+# ---- advanced operations (schema v5) ----
+# Human-in-the-loop throughout: ATHRIX recommends, warns and remembers;
+# an engineer decides, applies and verifies every fix. Mock memory is
+# labelled NOT Hindsight wherever a retain result is reported.
+
+
+class AssignBody(Body):
+    assignee_email: str = Field(min_length=3, max_length=254)
+
+
+class WorkflowBody(Body):
+    stage: Literal["acknowledged", "investigating", "mitigated",
+                   "escalated"]
+
+
+@app.post("/api/incidents/{incident_id}/assign")
+def assign_incident(incident_id: str, body: AssignBody,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    return store.assign_incident(_token(authorization, request),
+                                 incident_id, body.assignee_email)
+
+
+@app.post("/api/incidents/{incident_id}/workflow")
+def workflow_incident(incident_id: str, body: WorkflowBody,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    return store.set_workflow(_token(authorization, request),
+                              incident_id, body.stage)
+
+
+def _retain_learning(token, memory, org_id):
+    """Retain via the memory provider; on failure queue in the outbox.
+    Returns (retained, queued, retain_payload). Never raises for a
+    provider failure and never claims mock is Hindsight."""
+    provider = get_provider([memory], org_id)
+    try:
+        try:
+            _provider_guard(provider)
+            retain = provider.retain(memory)
+            _record_provider(provider, True)
+        except MemoryUnavailable as e:
+            _record_provider(provider, False)
+            queued = store.enqueue_outbox(token, "retain",
+                                          {"memory": memory},
+                                          memory_key=memory.get("id"))
+            return False, True, {
+                "queued": True, "outbox_id": queued["id"],
+                "provider": getattr(provider, "name", None),
+                "is_hindsight": bool(getattr(provider, "is_hindsight",
+                                             False)),
+                "error": str(e),
+                "note": "Saved locally; memory retain queued in the "
+                        "outbox for retry. Not yet retained."}
+        _log_activity(org_id, "retain", provider, result_count=1)
+        return True, False, retain
+    finally:
+        _close_provider(provider)
+
+
+def _postmortem_markdown(data, fields=None):
+    inc = data["incident"]
+    fields = fields or {}
+    pm = data.get("postmortem") or {}
+    def val(key):
+        return fields.get(key) or pm.get(key) or ""
+    lines = [
+        f"# Postmortem: {inc['title']}",
+        "",
+        f"- Incident: #{inc['id']} ({inc['service']})",
+        f"- Severity: {inc.get('severity')}  Priority: "
+        f"{inc.get('priority')}  Status: {inc.get('status')}  "
+        f"Workflow: {inc.get('workflow_stage')}",
+        f"- Created: {inc.get('created_at_text')}  SLA due: "
+        f"{inc.get('sla_due_at')}",
+        f"- Assignee: {inc.get('assignee_name') or 'unassigned'}",
+        "",
+        "## Summary",
+        val("summary") or inc.get("description") or inc.get("symptoms")
+        or "(not recorded)",
+        "",
+        "## Root cause",
+        val("root_cause") or "(not confirmed yet)",
+        "",
+        "## What worked",
+        val("what_worked") or "(not recorded)",
+        "",
+        "## What failed",
+        val("what_failed") or "(not recorded)",
+        "",
+        "## Resolution steps (recorded actions)",
+    ]
+    if data["actions"]:
+        for a in data["actions"]:
+            lines.append(f"- [{a.get('state')}] {a.get('action_text')}"
+                         + (f" — evidence: {a['evidence']}"
+                            if a.get("evidence") else ""))
+    else:
+        lines.append("- (none recorded)")
+    lines += ["", "## Remembered outcomes for this incident"]
+    if data["memories"]:
+        for m in data["memories"]:
+            lines.append(
+                f"- {m.get('id')}: {m.get('fix_attempted')} -> "
+                f"{m.get('outcome_state') or m.get('outcome')} "
+                f"(root cause: {m.get('root_cause') or 'unrecorded'})")
+    else:
+        lines.append("- (no confirmed outcome retained yet)")
+    lines += ["", "## Investigation notes"]
+    if data["notes"]:
+        for n in data["notes"]:
+            lines.append(f"- {n.get('created_by_name')}: {n.get('note')}")
+    else:
+        lines.append("- (none)")
+    items = fields.get("action_items") or pm.get("action_items") or []
+    lines += ["", "## Action items"]
+    lines += [f"- [ ] {item}" for item in items] or ["- (none)"]
+    return redact("\n".join(lines) + "\n")
+
+
+@app.get("/api/incidents/{incident_id}/postmortem")
+def get_postmortem(incident_id: str,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    data = store.postmortem_data(_token(authorization, request),
+                                 incident_id)
+    pm = data.get("postmortem")
+    retained = bool(pm and pm.get("learning_status") == "retained")
+    return {"incident_id": data["incident"]["id"],
+            "markdown": (pm or {}).get("markdown")
+            or _postmortem_markdown(data),
+            "generated_at": now_iso(),
+            "postmortem": pm,
+            "learning": {"retained": retained,
+                         "memory_key": (pm or {}).get("memory_key"),
+                         "status": (pm or {}).get(
+                             "learning_status", "not_saved"),
+                         "is_hindsight": _memory_mode() == "hindsight",
+                         "note": ("Mock memory — NOT Hindsight."
+                                  if _memory_mode() != "hindsight"
+                                  else "Hindsight mode.")}}
+
+
+class PostmortemBody(Body):
+    summary: str = Field(default="", max_length=5000)
+    root_cause: str = Field(default="", max_length=5000)
+    what_worked: str = Field(default="", max_length=5000)
+    what_failed: str = Field(default="", max_length=5000)
+    action_items: list[str] = Field(default=[], max_length=50)
+
+
+@app.post("/api/incidents/{incident_id}/postmortem")
+def save_postmortem(incident_id: str, body: PostmortemBody,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    """Save the postmortem. Learning is retained to memory only when a
+    confirmed outcome exists for the incident; otherwise it is stored
+    locally with an honest status. Provider failure queues to outbox."""
+    token = _token(authorization, request)
+    data = store.postmortem_data(token, incident_id)
+    inc = data["incident"]
+    fields = {"summary": redact(body.summary),
+              "root_cause": redact(body.root_cause),
+              "what_worked": redact(body.what_worked),
+              "what_failed": redact(body.what_failed),
+              "action_items": redact_all(body.action_items)}
+    if any(len(x) > 500 for x in fields["action_items"]):
+        raise HTTPException(422, "Each action item must be at most 500 "
+                                 "characters.")
+    markdown = _postmortem_markdown(data, fields)
+    confirmed = [m for m in data["memories"]
+                 if m.get("outcome_state") in CONFIRMED_STATES
+                 and m.get("source") != "postmortem"]
+    memory_key = f"PM-{inc['id']}-{uuid.uuid4().hex[:8].upper()}"
+    if not confirmed:
+        saved = store.save_postmortem(
+            token, incident_id, fields, markdown,
+            "local_only_unconfirmed", None)
+        return {**saved, "incident_id": inc["id"], "markdown": markdown,
+                "generated_at": now_iso(), "queued": False,
+                "retained": False,
+                "learning": {"retained": False, "memory_key": None,
+                             "status": "local_only_unconfirmed",
+                             "note": "No engineer-confirmed outcome for "
+                                     "this incident yet, so the "
+                                     "postmortem is stored locally and "
+                                     "not retained as memory learning."}}
+    latest = confirmed[-1]
+    now = now_iso()
+    memory_fields = {
+        "arc": inc.get("arc") or f"custom-{inc['id']}",
+        "service": inc["service"], "title": inc["title"],
+        "symptoms": inc.get("symptoms", ""),
+        "recent_change": inc.get("recent_change", ""),
+        "fix_attempted": fields["what_worked"]
+        or latest.get("fix_attempted", ""),
+        "outcome": latest.get("outcome") or "inconclusive",
+        "outcome_state": latest.get("outcome_state"),
+        "environment": inc.get("environment", "unspecified"),
+        "evidence": latest.get("evidence", ""),
+        "confirmed_by_name": latest.get("confirmed_by_name"),
+        "confirmed_by_email": latest.get("confirmed_by_email"),
+        "confirmed_at": now, "source_incident_id": inc["id"],
+        "recurrence": latest.get("recurrence", ""),
+        "root_cause": fields["root_cause"]
+        or latest.get("root_cause", ""),
+        "recommended_fix": fields["what_worked"],
+        "first_check": "Read the postmortem learning for this service",
+        "severity": inc.get("severity", "unspecified"),
+        "occurred_at": now,
+        "simulated": bool(latest.get("simulated")),
+        "source": "postmortem"}
+    memory = {"id": memory_key, **memory_fields}
+    retained, queued, retain = _retain_learning(
+        token, memory, data["organisation_id"])
+    status = "retained" if retained else "queued"
+    saved = store.save_postmortem(token, incident_id, fields, markdown,
+                                  status, memory_key,
+                                  memory_fields=memory_fields)
+    return {**saved, "incident_id": inc["id"], "markdown": markdown,
+            "generated_at": now, "queued": queued, "retain": retain,
+            "retained": retained,
+            "learning": {"retained": retained, "memory_key": memory_key,
+                         "status": status,
+                         "is_hindsight": retain.get("is_hindsight"),
+                         "provider": retain.get("provider"),
+                         "note": retain.get("note")}}
+
+
+# ---- runbooks ----
+
+def _runbook_guardrail(runbook):
+    dangers = []
+    for step in runbook.get("steps") or []:
+        dangers += check_dangerous(step)
+    dangers += check_dangerous(runbook.get("guardrails") or "")
+    dangers = sorted(set(dangers))
+    return {**runbook, "dangerous": bool(dangers),
+            "guardrail_warning": bool(dangers), "dangers": dangers,
+            "auto_execute": False,
+            "guardrail_note": ("Contains steps flagged dangerous: "
+                               + ", ".join(dangers)
+                               + ". Human approval required; never a "
+                                 "first step." if dangers else None)}
+
+
+class RunbookBody(Body):
+    title: str = Field(min_length=1, max_length=200)
+    service: str = Field(default="", max_length=100)
+    steps: list[str] = Field(default=[], max_length=50)
+    guardrails: str = Field(default="", max_length=2000)
+
+
+@app.get("/api/runbooks")
+def list_runbooks(authorization: str = Header(default=""),
+                  request: Request = None):
+    result = store.list_runbooks(_token(authorization, request))
+    items = [_runbook_guardrail(r) for r in result["items"]]
+    return {"items": items, "runbooks": items}
+
+
+@app.post("/api/runbooks")
+def create_runbook(body: RunbookBody,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    if any(len(s) > 1000 for s in body.steps):
+        raise HTTPException(422, "Each step must be at most 1000 "
+                                 "characters.")
+    result = store.create_runbook(
+        _token(authorization, request), redact(body.title),
+        redact(body.service), redact_all(body.steps),
+        redact(body.guardrails))
+    rb = _runbook_guardrail(result["runbook"])
+    return {"runbook": rb, **rb}
+
+
+@app.get("/api/runbooks/effectiveness")
+def runbook_effectiveness(authorization: str = Header(default=""),
+                          request: Request = None):
+    return store.runbook_effectiveness(_token(authorization, request))
+
+
+@app.get("/api/runbooks/{runbook_id}")
+def get_runbook(runbook_id: str,
+                authorization: str = Header(default=""),
+                request: Request = None):
+    rb = _runbook_guardrail(store.get_runbook(
+        _token(authorization, request), runbook_id))
+    return {"runbook": rb, **rb}
+
+
+class RunbookRunBody(Body):
+    incident_id: int | str | None = None
+    outcome_state: Literal["verified_successful", "failed", "temporary",
+                           "inconclusive"]
+    minutes: float | None = Field(default=None, ge=0, le=100000)
+    notes: str = Field(default="", max_length=5000)
+    engineer_confirmed: bool = False
+
+
+@app.post("/api/runbooks/{runbook_id}/runs")
+def record_runbook_run(runbook_id: str, body: RunbookRunBody,
+                       authorization: str = Header(default=""),
+                       request: Request = None):
+    if not body.engineer_confirmed:
+        raise HTTPException(
+            422, "engineer_confirmed=true is required: only an engineer "
+                 "can confirm a runbook outcome (worked, failed, "
+                 "temporary or inconclusive).")
+    token = _token(authorization, request)
+    result = store.record_runbook_run(
+        token, runbook_id, body.incident_id, body.outcome_state,
+        body.minutes, redact(body.notes))
+    retained, queued, retain = _retain_learning(
+        token, result["memory"], result["organisation_id"])
+    return {**result, "runbook": _runbook_guardrail(result["runbook"]),
+            "retained": retained, "queued": queued, "retain": retain,
+            "learning": {"retained": retained,
+                         "memory_key": result["memory"].get("id"),
+                         "status": "retained" if retained else "queued"}}
+
+
+@app.get("/api/intelligence/overview")
+def intelligence_overview(authorization: str = Header(default=""),
+                          request: Request = None):
+    result = store.intelligence_overview(_token(authorization, request))
+    result["runbook_recommendations"] = [
+        {**r, "auto_execute": False}
+        for r in result["runbook_recommendations"]]
+    return result
+
+
+# ---- dependencies ----
+
+class DependencyBody(Body):
+    service: str = Field(min_length=1, max_length=100)
+    depends_on: str = Field(min_length=1, max_length=100)
+    criticality: Literal["critical", "high", "medium", "low"] = "medium"
+    note: str = Field(default="", max_length=1000)
+
+
+@app.get("/api/dependencies")
+def list_dependencies(authorization: str = Header(default=""),
+                      request: Request = None):
+    return store.list_dependencies(_token(authorization, request))
+
+
+@app.post("/api/dependencies")
+def create_dependency(body: DependencyBody,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    return store.create_dependency(
+        _token(authorization, request), redact(body.service),
+        redact(body.depends_on), body.criticality, redact(body.note))
+
+
+@app.delete("/api/dependencies/{dependency_id}")
+def delete_dependency(dependency_id: str,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    return store.delete_dependency(_token(authorization, request),
+                                   dependency_id)
+
+
+# ---- API keys + ingest ----
+
+class ApiKeyBody(Body):
+    name: str = Field(min_length=1, max_length=120)
+    scopes: list[str] | None = Field(default=None, max_length=10)
+    expires_days: int | None = Field(default=90, ge=1, le=3650)
+
+
+@app.get("/api/api-keys")
+def list_api_keys(authorization: str = Header(default=""),
+                  request: Request = None):
+    return store.list_api_keys(_token(authorization, request))
+
+
+@app.post("/api/api-keys")
+def create_api_key(body: ApiKeyBody,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    return store.create_api_key(_token(authorization, request),
+                                redact(body.name), body.scopes,
+                                body.expires_days)
+
+
+@app.delete("/api/api-keys/{key_id}")
+def revoke_api_key(key_id: str,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    return store.revoke_api_key(_token(authorization, request), key_id)
+
+
+@app.post("/api/api-keys/{key_id}/rotate")
+def rotate_api_key(key_id: str,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    return store.rotate_api_key(_token(authorization, request), key_id)
+
+
+class IngestBody(Body):
+    service: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    severity: Literal["critical", "high", "medium", "low",
+                      "unspecified"] = "unspecified"
+    description: str = Field(default="", max_length=5000)
+    source: str = Field(default="webhook", max_length=100)
+    fingerprint: str | None = Field(default=None, max_length=200)
+
+
+@app.post("/api/ingest/alerts")
+def ingest_alert(body: IngestBody, request: Request,
+                 x_api_key: str = Header(default="", alias="X-API-Key")):
+    """Webhook ingest: API-key auth only (no session/CSRF), scoped,
+    rate-limited, deduplicated by fingerprint, secrets redacted."""
+    _check_rate(request, "ingest",
+                _limit_env("ATHRIX_RATE_INGEST_PER_MIN", 300))
+    key = store.authenticate_api_key(x_api_key,
+                                     required_scope="ingest:write")
+    if not _rate_limit(f"ingest-key:{key['id']}",
+                       _limit_env("ATHRIX_RATE_INGEST_KEY_PER_MIN", 120),
+                       60):
+        raise HTTPException(429, "Ingest rate limit for this API key. "
+                                 "Wait a little and try again.")
+    raw = {"service": body.service, "title": body.title,
+           "description": body.description, "source": body.source}
+    clean = {k: redact(v) for k, v in raw.items()}
+    secret_detected = clean != raw
+    shield_flags = scan_fields({"title": body.title,
+                                "description": body.description})
+    result = store.ingest_alert(
+        key, clean["service"], clean["title"], body.severity,
+        clean["description"], clean["source"] or "webhook",
+        body.fingerprint, secret_detected=secret_detected)
+    if shield_flags and not result.get("duplicate"):
+        try:
+            store.record_org_event(
+                key["organisation_id"], "shield_prompt_injection",
+                "ingest: " + ", ".join(
+                    f"{f['pattern']} in {f['field']}"
+                    for f in shield_flags))
+        except Exception as e:
+            _request_logger.warning("shield ingest audit failed: %s",
+                                    type(e).__name__)
+    return JSONResponse(status_code=200 if result["duplicate"] else 201,
+                        content={**result,
+                                 "shield_flags": shield_flags})
+
+
+# ---- log preview ----
+
+class LogPreviewBody(Body):
+    text: str = Field(default="", max_length=50000)
+
+
+_LEVEL_RE = re.compile(
+    r"\b(CRITICAL|FATAL|ERROR|ERR|WARNING|WARN|INFO|DEBUG|TRACE)\b",
+    re.IGNORECASE)
+
+
+@app.post("/api/tools/log-preview")
+def log_preview(body: LogPreviewBody,
+                authorization: str = Header(default=""),
+                request: Request = None):
+    store.me(_token(authorization, request))  # auth required
+    raw_lines = body.text.splitlines()
+    lines, levels = [], Counter()
+    for raw in raw_lines[:500]:
+        match = _LEVEL_RE.search(raw)
+        level = (match.group(1).upper() if match else "UNKNOWN")
+        level = {"ERR": "ERROR", "WARNING": "WARN",
+                 "FATAL": "CRITICAL"}.get(level, level)
+        levels[level] += 1
+        message = redact(raw)
+        line_flags = scan_fields({"logs": [raw]})
+        lines.append({"level": level, "message": message,
+                      "redacted": message != raw,
+                      "shield_flag": bool(line_flags),
+                      "shield_flags": line_flags})
+    redacted_text = "\n".join(x["message"] for x in lines)
+    secrets_found = len(re.findall(r"\[REDACTED", redacted_text))
+    shield_flags = scan_fields({"logs": raw_lines[:500]})
+    return {"lines": lines, "levels": dict(levels),
+            "secrets_found": secrets_found,
+            "redacted_text": redacted_text,
+            "shield_flags": shield_flags,
+            "sanitized_text": strip_prompt_injection(redacted_text),
+            "truncated": len(raw_lines) > 500,
+            "note": "Preview only: nothing was stored. Redaction is "
+                    "pattern-based; never paste real secrets. "
+                    "Instruction-like lines are SHIELD-flagged and "
+                    "removed in sanitized_text; log text is data, "
+                    "never instructions."}
+
+
+# ---- notifications / saved views ----
+
+@app.get("/api/notifications")
+def list_notifications(limit: int = Query(default=50, ge=1, le=200),
+                       authorization: str = Header(default=""),
+                       request: Request = None):
+    return store.list_notifications(_token(authorization, request), limit)
+
+
+class NotificationsReadBody(Body):
+    ids: list[int] | None = Field(default=None, max_length=500)
+    all: bool = False
+
+
+@app.post("/api/notifications/read")
+def read_notifications(body: NotificationsReadBody,
+                       authorization: str = Header(default=""),
+                       request: Request = None):
+    # Empty body means mark all read (frontend convenience); explicit
+    # ids limit the update to those notifications.
+    return store.mark_notifications_read(
+        _token(authorization, request), ids=body.ids,
+        all_read=body.all or not body.ids)
+
+
+class SavedViewBody(Body):
+    name: str = Field(min_length=1, max_length=120)
+    filters: dict[str, Any] = Field(default={})
+
+
+@app.get("/api/saved-views")
+def list_saved_views(authorization: str = Header(default=""),
+                     request: Request = None):
+    return store.list_saved_views(_token(authorization, request))
+
+
+@app.post("/api/saved-views")
+def create_saved_view(body: SavedViewBody,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    if len(json.dumps(body.filters)) > 4000:
+        raise HTTPException(422, "filters are too large.")
+    return store.create_saved_view(_token(authorization, request),
+                                   redact(body.name), body.filters)
+
+
+@app.delete("/api/saved-views/{view_id}")
+def delete_saved_view(view_id: str,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    return store.delete_saved_view(_token(authorization, request),
+                                  view_id)
+
+
+# ---- exports / audit ----
+
+def _export_payload(rows, fmt, filename, fields):
+    if fmt == "json":
+        return {"format": "json", "filename": filename + ".json",
+                "items": rows}
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fields,
+                            extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: (json.dumps(row.get(k))
+                             if isinstance(row.get(k), (dict, list))
+                             else row.get(k)) for k in fields})
+    return {"format": "csv", "filename": filename + ".csv",
+            "content": buffer.getvalue()}
+
+
+@app.get("/api/export/incidents")
+def export_incidents(format: Literal["json", "csv"] = "json",
+                     authorization: str = Header(default=""),
+                     request: Request = None):
+    rows = store.export_rows(_token(authorization, request), "incidents")
+    return _export_payload(
+        rows, format, "athrix-incidents",
+        ["id", "service", "title", "severity", "priority", "status",
+         "workflow_stage", "assignee_email", "source", "created_at_text",
+         "sla_due_at", "description"])
+
+
+@app.get("/api/export/audit")
+def export_audit(format: Literal["json", "csv"] = "json",
+                 authorization: str = Header(default=""),
+                 request: Request = None):
+    rows = store.export_rows(_token(authorization, request), "audit")
+    return _export_payload(
+        rows, format, "athrix-audit",
+        ["id", "actor_name", "actor_email", "action", "detail",
+         "event_at"])
+
+
+@app.get("/api/audit")
+def list_audit(limit: int = Query(default=100, ge=1, le=1000),
+               authorization: str = Header(default=""),
+               request: Request = None):
+    return store.list_audit(_token(authorization, request), limit)
+
+
+# ---- sessions ----
+
+@app.get("/api/sessions")
+def list_sessions(authorization: str = Header(default=""),
+                  request: Request = None):
+    return store.list_sessions(_token(authorization, request))
+
+
+@app.delete("/api/sessions/{session_id}")
+def revoke_session(session_id: str,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    return store.revoke_session(_token(authorization, request),
+                                session_id)
+
+
+# ---- org settings / retention ----
+
+class OrgSettingsBody(Body):
+    mfa_required: bool | None = None
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+@app.get("/api/org/settings")
+def get_org_settings(authorization: str = Header(default=""),
+                     request: Request = None):
+    return store.org_settings(_token(authorization, request))
+
+
+@app.post("/api/org/settings")
+def update_org_settings(body: OrgSettingsBody,
+                        authorization: str = Header(default=""),
+                        request: Request = None):
+    return store.update_org_settings(_token(authorization, request),
+                                     mfa_required=body.mfa_required,
+                                     retention_days=body.retention_days)
+
+
+class RetentionBody(Body):
+    dry_run: bool = True
+    confirm: bool = False
+
+
+@app.post("/api/org/retention/purge")
+def retention_purge(body: RetentionBody,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    return store.retention_purge(_token(authorization, request),
+                                 dry_run=body.dry_run,
+                                 confirm=body.confirm)
+
+
+# ---- outbox ----
+
+@app.get("/api/outbox")
+def list_outbox(authorization: str = Header(default=""),
+                request: Request = None):
+    return store.list_outbox(_token(authorization, request))
+
+
+def _retry_outbox(token):
+    """Bounded human-requested retry of pending retain jobs (max 50
+    per call from pending_outbox; attempts increment, failed after
+    5). Deliberately bypasses the circuit-breaker guard — this IS
+    the recovery action — and records the outcome on the breaker."""
+    jobs = store.pending_outbox(token)
+    org_id = store.me(token)["organisation"]["id"]
+    results = []
+    for job in jobs:
+        memory = (job.get("payload") or {}).get("memory") or {}
+        provider = get_provider([memory], org_id)
+        try:
+            try:
+                provider.retain(memory)
+            except MemoryUnavailable as e:
+                _record_provider(provider, False)
+                results.append(store.update_outbox_result(
+                    token, job["id"], False, error=str(e)))
+            else:
+                _record_provider(provider, True)
+                _log_activity(org_id, "retain", provider, result_count=1)
+                results.append(store.update_outbox_result(
+                    token, job["id"], True))
+        finally:
+            _close_provider(provider)
+    summary = store.list_outbox(token)
+    return {"processed": len(results), "results": results,
+            "pending": summary["pending"], "done": summary["done"],
+            "failed": summary["failed"]}
+
+
+@app.post("/api/outbox/retry")
+def retry_outbox(authorization: str = Header(default=""),
+                 request: Request = None):
+    """Manually retry pending retain jobs (overrides backoff timing).
+    Attempts increment; a job is failed after 5 attempts."""
+    _check_rate(request, "outbox-retry",
+                _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
+    return _retry_outbox(_token(authorization, request))
+
+
+# ---- ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD (P1/P2) ----
+# Human-in-the-loop throughout: SHIELD alerts and contains by
+# flagging/stripping/revocation advice (never auto-disables critical
+# services or accounts), SELF-HEAL runs only allowlisted reversible
+# human-requested recovery, FUTUREGUARD predicts from evidence and
+# learns only from engineer-confirmed outcomes. Mock memory stays
+# labelled NOT Hindsight in every payload below.
+
+
+def _shield_status(token):
+    data = store.shield_data(token)  # owner/admin; org-scoped
+    alerts = derive_security_alerts(
+        data["recent_security_events"],
+        data["security_notifications"],
+        failed_logins_recent=data["failed_logins_recent"])
+    for alert in alerts:  # display aliases; classification is canonical
+        alert.setdefault("created_at", alert.get("last_at"))
+        alert.setdefault("detail", "; ".join(alert.get("evidence", [])))
+    secrets = secret_checks()
+    suspicious = [a for a in alerts
+                  if a["classification"] == "suspicious"]
+    confirmed = [a for a in alerts
+                 if a["classification"] == "confirmed"]
+    posture = ("confirmed_alert" if confirmed else
+               "suspicious_activity" if suspicious else
+               "attention" if not secrets["ok"] else "ok")
+    checks = [
+        {"name": f"Secret {s['name']}",
+         "status": s["strength"],
+         "detail": f"present={s['present']}; required when "
+                   f"{s['required_when']}; backend-only, value "
+                   "never shown"}
+        for s in secrets["secrets"]]
+    checks += [
+        {"name": f"Provider URL {u['name']}",
+         "status": ("safe" if u["safe"] else
+                    "unsafe" if u["configured"] else "not configured"),
+         "detail": u.get("error") or "SSRF/redirect validation "
+                                      "applied where used"}
+        for u in secrets["provider_urls"]]
+    checks.append({
+        "name": "MFA required (organisation policy)",
+        "status": "required" if data["mfa_required"] else "optional",
+        "detail": f"{data['users_mfa_enabled']}/{data['users']} "
+                  "user(s) have MFA enabled"})
+    return {
+        "product": "ATHRIX SHIELD",
+        "posture": posture, "status": posture,
+        "secrets": secrets,
+        "secrets_backend_only": True,
+        "checks": checks,
+        "mfa_required": data["mfa_required"],
+        "mfa": {"required": data["mfa_required"],
+                "enabled": data["users_mfa_enabled"],
+                "coverage": (round(data["users_mfa_enabled"]
+                                   / data["users"], 3)
+                             if data["users"] else None)},
+        "users": data["users"],
+        "users_mfa_enabled": data["users_mfa_enabled"],
+        "sessions": {"active": data["sessions_active"]},
+        "sessions_count": data["sessions_active"],
+        "active_sessions": data["sessions_active"],
+        "api_keys": data["api_keys"],
+        "api_keys_active": data["api_keys"]["active"],
+        "active_api_keys": data["api_keys"]["active"],
+        "api_keys_expiring": data["api_keys"]["expiring_within_14d"],
+        "suspicious_count": len(suspicious),
+        "confirmed_count": len(confirmed),
+        "failed_logins_recent": data["failed_logins_recent"],
+        "recent_security_events": data["recent_security_events"],
+        "security_alerts": alerts,
+        "alerts": {
+            "suspicious": [a for a in alerts
+                           if a["classification"] == "suspicious"],
+            "confirmed": [a for a in alerts
+                          if a["classification"] == "confirmed"]},
+        "note": "Suspicious alerts need a human look; confirmed "
+                "alerts exist only from engineer-confirmed records. "
+                "ATHRIX never auto-disables accounts or critical "
+                "services — contain by revoking sessions/API keys "
+                "and preserving audit evidence."}
+
+
+@app.get("/api/shield/status")
+def shield_status(authorization: str = Header(default=""),
+                  request: Request = None):
+    return _shield_status(_token(authorization, request))
+
+
+def _selfheal_status(token):
+    data = store.selfheal_data(token)
+    org_id = data["organisation_id"]
+    mode, mode_error = validate_memory_config()
+    try:
+        store.ping()
+        info = _schema_info_cached()
+        database = {"ok": info.get("integrity") == "ok",
+                    "schema_version": info.get("schema_version"),
+                    "table_count": info.get("table_count"),
+                    "integrity": info.get("integrity")}
+    except StoreError as e:
+        database = {"ok": False, "error": str(e)}
+    try:
+        disk_free_mb = shutil.disk_usage(
+            str(store.path.parent)).free // (1024 * 1024)
+    except OSError:
+        disk_free_mb = None
+    try:
+        db_size_mb = round(store.path.stat().st_size / (1024 * 1024), 3)
+    except OSError:
+        db_size_mb = 0
+    ml = _ml_summary(train=False)
+    breaker = _MEMORY_BREAKER.snapshot()
+    breaker["source"] = "memory_provider_calls"
+    if breaker["failures"] == 0 and data["outbox"]["failed"]:
+        # No provider failures this process (e.g. after restart):
+        # derive an honest breaker view from persisted outbox
+        # failures instead of claiming a clean history.
+        breaker = {**breaker,
+                   "state": ("open" if data["outbox"]["failed"] >= 3
+                             else "closed"),
+                   "failures": data["outbox"]["failed"],
+                   "source": "derived_from_outbox_failures"}
+    checks = {
+        "backend": {"ok": True, "status": "up",
+                    "note": "This response itself is the check."},
+        "database": database,
+        "hindsight_config": {
+            "ok": not mode_error, "mode": mode,
+            "is_hindsight": mode == "hindsight" and not mode_error,
+            "error": mode_error,
+            "note": ("Local mock TF-IDF — NOT Hindsight; intake and "
+                     "outbox still work, memory is unavailable as "
+                     "Hindsight." if mode != "hindsight" else
+                     "Hindsight configured; not probed by this "
+                     "check.")},
+        "memory_mode": mode,
+        "outbox_pending": data["outbox"]["pending"],
+        "outbox_failed": data["outbox"]["failed"],
+        "outbox": data["outbox"],
+        "ml": {"ok": not ml.get("error"),
+               "available": ml.get("available"),
+               "version": ml.get("version")},
+        "disk_free_mb": disk_free_mb,
+        "db_size_mb": db_size_mb,
+        "uptime_s": round(time.time() - _PROCESS_STARTED, 1),
+        "failed_ops_recent": data["failed_ops_recent"],
+    }
+    reasons = []
+    if not database["ok"]:
+        state = "Unavailable"
+        reasons.append("database check failed")
+    else:
+        if mode_error:
+            reasons.append("memory configuration error")
+        if data["outbox"]["pending"]:
+            reasons.append(f"{data['outbox']['pending']} retain(s) "
+                           "queued in the outbox")
+        if data["outbox"]["failed"]:
+            reasons.append(f"{data['outbox']['failed']} outbox "
+                           "retain(s) failed after bounded retries")
+        if breaker["state"] == "open":
+            reasons.append("memory provider circuit breaker open")
+        if disk_free_mb is not None and disk_free_mb < 100:
+            reasons.append("disk free space below 100 MB")
+        if ml.get("error"):
+            reasons.append("pattern ML unavailable")
+        with _RECOVERY_LOCK:
+            recovering = org_id in _RECOVERY_IN_PROGRESS or (
+                time.time() - _LAST_RECOVERY.get(org_id, 0) < 120
+                and data["outbox"]["pending"] > 0)
+        if recovering:
+            state = "Recovering"
+            reasons.append("human-requested recovery in progress / "
+                           "recently run with work still queued")
+        elif reasons:
+            state = "Degraded"
+        else:
+            state = "Healthy"
+    recovery_log = [{**e, "at": e.get("event_at"),
+                     "result": "recorded"}
+                    for e in data["recovery_log"]]
+    checks_list = [
+        {"name": name,
+         "status": ("ok" if isinstance(value, dict)
+                    and value.get("ok") else
+                    "attention" if isinstance(value, dict)
+                    else "measured"),
+         "detail": (value.get("note") or value.get("error") or ""
+                    if isinstance(value, dict) else str(value))}
+        for name, value in checks.items()]
+    return {
+        "product": "ATHRIX SELF-HEAL", "state": state,
+        "status": state, "checked_at": now_iso(),
+        "reasons": reasons, "checks": checks,
+        "checks_list": checks_list,
+        "outbox": data["outbox"],
+        "memory_status": checks["hindsight_config"]["note"],
+        "circuit_breaker": breaker,
+        "recovery_log": recovery_log,
+        "graceful_degradation": (
+            "Incident intake is preserved in SQLite when memory is "
+            "unavailable; retains queue in the outbox with bounded "
+            "exponential backoff and are labelled queued, never "
+            "claimed retained."),
+        "note": "Measured state only — no uptime percentage is "
+                "claimed. Recovery actions are allowlisted, "
+                "reversible, bounded and human-requested."}
+
+
+@app.get("/api/selfheal/status")
+def selfheal_status(authorization: str = Header(default=""),
+                    request: Request = None):
+    return _selfheal_status(_token(authorization, request))
+
+
+class RecoverBody(Body):
+    action: str = Field(min_length=1, max_length=100)
+    # Accepted for UI compatibility; the authenticated human request
+    # itself is the approval, these flags change nothing.
+    human_approved: bool = False
+    human_confirmed: bool = False
+
+
+@app.post("/api/selfheal/recover")
+def selfheal_recover(body: RecoverBody,
+                     authorization: str = Header(default=""),
+                     request: Request = None):
+    """Allowlisted reversible recovery only, human-authenticated,
+    audited, bounded. Destructive/auth/deploy/restart actions are
+    rejected — a human operator does those outside SELF-HEAL."""
+    _check_rate(request, "selfheal-recover",
+                _limit_env("ATHRIX_RATE_MEMORY_PER_MIN", 60))
+    token = _token(authorization, request)
+    # "allowlisted_recovery" (UI wording) = retry_outbox + recheck,
+    # still only the allowlisted reversible actions.
+    action = ("retry_outbox" if body.action == "allowlisted_recovery"
+              else body.action)
+    error = validate_recovery_action(action)
+    if error:
+        raise HTTPException(400, error)
+    org_id = store.me(token)["organisation"]["id"]
+    with _RECOVERY_LOCK:
+        _RECOVERY_IN_PROGRESS.add(org_id)
+    try:
+        if action == "retry_outbox":
+            result = _retry_outbox(token)
+            detail = (f"retry_outbox: processed={result['processed']} "
+                      f"pending={result['pending']} "
+                      f"failed={result['failed']}")
+        else:  # recheck_health
+            before = _selfheal_status(token)
+            result = {"state": before["state"],
+                      "reasons": before["reasons"],
+                      "checks": before["checks"]}
+            detail = f"recheck_health: state={before['state']}"
+    finally:
+        with _RECOVERY_LOCK:
+            _RECOVERY_IN_PROGRESS.discard(org_id)
+            _LAST_RECOVERY[org_id] = time.time()
+    store.audit_and_notify(token, "selfheal_recover", detail,
+                           kind="selfheal_recovery",
+                           title=f"SELF-HEAL recovery: {detail}")
+    return {"action": action, "requested_action": body.action,
+            "result": result, "detail": detail,
+            "reversible": True, "bounded": True,
+            "human_requested": True, "auto_execute": False,
+            "selfheal": _selfheal_status(token)}
+
+
+def _futureguard_payload(token):
+    data = _bootstrap(token)
+    intel = store.intelligence_overview(token)
+    runbooks = store.runbook_effectiveness(token)["items"]
+    deps = store.list_dependencies(token)["items"]
+    predictions = build_futureguard(
+        data["incidents"], data["memories"],
+        intel.get("recurrence_risk"), intel.get("blast_radius"),
+        intel.get("what_changed"), runbooks, deps)
+    events = store.futureguard_events(token)
+    latest = {}
+    for e in events:  # newest first
+        service = str(e.get("detail") or "").split(":")[0].strip()
+        latest.setdefault(service, []).append(e)
+    for p in predictions:
+        evs = latest.get(p["service"], [])
+        p["acknowledged"] = any(
+            e["action"] == "futureguard_ack" for e in evs)
+        p["acknowledged_at"] = next(
+            (e["event_at"] for e in evs
+             if e["action"] == "futureguard_ack"), None)
+        p["status"] = ("acknowledged" if p["acknowledged"]
+                       else "predicted")
+        outcome = next((e for e in evs if e["action"].startswith(
+            "futureguard_outcome_")), None)
+        p["last_confirmed_outcome"] = (
+            outcome["action"].replace("futureguard_outcome_", "")
+            if outcome else None)
+        p["last_event_at"] = evs[0]["event_at"] if evs else None
+    return {
+        "product": "ATHRIX FUTUREGUARD",
+        "headline": "WHAT COULD BREAK NEXT?",
+        "predictions": predictions,
+        "generated_at": now_iso(),
+        "data_basis": {
+            "incidents": len(data["incidents"]),
+            "memories": len(data["memories"]),
+            "simulated_memories": sum(
+                1 for m in data["memories"] if m.get("simulated")),
+            "dependencies": len(deps),
+            "runbooks": len(runbooks),
+            "source": "this organisation's stored recurrence, "
+                      "blast radius, what-changed and runbook "
+                      "failure data only"},
+        "note": "Predicted, not confirmed: risk scores are "
+                "transparent evidence tallies, not probabilities. "
+                "A prediction becomes learning only when an "
+                "engineer records a confirmed outcome."}
+
+
+@app.get("/api/futureguard")
+def futureguard(authorization: str = Header(default=""),
+                request: Request = None):
+    return _futureguard_payload(_token(authorization, request))
+
+
+class FutureGuardAckBody(Body):
+    # Canonical: {service, note}. id/prediction_id (== service) and
+    # the UI confirmation flags are accepted aliases.
+    service: str = Field(default="", max_length=100)
+    id: str = Field(default="", max_length=100)
+    prediction_id: str = Field(default="", max_length=100)
+    risk_id: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=2000)
+    acknowledged: bool = False
+    human_confirmed: bool = False
+
+
+@app.post("/api/futureguard/ack")
+def futureguard_ack(body: FutureGuardAckBody,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    token = _token(authorization, request)
+    service = redact(body.service or body.prediction_id
+                     or body.id or body.risk_id)
+    if not service:
+        raise HTTPException(422, "service (or prediction_id) is "
+                                 "required.")
+    detail = f"{service}: {redact(body.note) or 'acknowledged'}"
+    store.audit_and_notify(
+        token, "futureguard_ack", detail, kind="futureguard_ack",
+        title=f"FUTUREGUARD prediction acknowledged for {service}")
+    return {"service": service, "acknowledged": True,
+            "note": redact(body.note),
+            "predicted_vs_confirmed": "predicted",
+            "recorded_at": now_iso()}
+
+
+class FutureGuardOutcomeBody(Body):
+    # Canonical outcome: occurred | prevented | false_alarm.
+    # UI aliases confirmed/happened -> occurred,
+    # did_not_occur -> false_alarm.
+    service: str = Field(default="", max_length=100)
+    id: str = Field(default="", max_length=100)
+    prediction_id: str = Field(default="", max_length=100)
+    risk_id: str = Field(default="", max_length=100)
+    outcome: Literal["occurred", "prevented", "false_alarm",
+                     "confirmed", "happened", "did_not_occur"]
+    note: str = Field(default="", max_length=2000)
+    engineer_confirmed: bool = False
+    human_confirmed: bool = False
+    confirmed: bool = False
+
+
+@app.post("/api/futureguard/outcome")
+def futureguard_outcome(body: FutureGuardOutcomeBody,
+                        authorization: str = Header(default=""),
+                        request: Request = None):
+    """Engineer-confirmed outcome only. Records audit+notification
+    and retains the lesson as a memory via provider/outbox, so
+    FUTUREGUARD learns from verified results — never from its own
+    predictions."""
+    if not body.engineer_confirmed:
+        raise HTTPException(
+            422, "engineer_confirmed=true is required: only an "
+                 "engineer can confirm whether a prediction "
+                 "occurred, was prevented, or was a false alarm.")
+    token = _token(authorization, request)
+    service = redact(body.service or body.prediction_id
+                     or body.id or body.risk_id)
+    if not service:
+        raise HTTPException(422, "service (or prediction_id) is "
+                                 "required.")
+    outcome = {"confirmed": "occurred", "happened": "occurred",
+               "did_not_occur": "false_alarm"}.get(body.outcome,
+                                                   body.outcome)
+    note = redact(body.note)
+    payload = _futureguard_payload(token)
+    prediction = next((p for p in payload["predictions"]
+                       if p["service"] == service), None)
+    now = now_iso()
+    memory_key = f"FG-{uuid.uuid4().hex[:12].upper()}"
+    slug = re.sub(r"[^a-z0-9]+", "-", service.lower()).strip("-")
+    fields = {
+        "arc": f"futureguard-{slug or 'service'}",
+        "service": service,
+        "title": f"FUTUREGUARD outcome ({outcome}): {service}",
+        "symptoms": "; ".join((prediction or {}).get("signals", [])),
+        "recent_change": "",
+        "fix_attempted": (prediction or {}).get(
+            "preventive_action") or note or "See outcome note",
+        "outcome": outcome, "outcome_state": "inconclusive",
+        "environment": "unspecified",
+        "evidence": note or "Engineer-confirmed FUTUREGUARD outcome",
+        "confirmed_at": now, "source_incident_id": None,
+        "recurrence": outcome, "root_cause": "",
+        "recommended_fix": (prediction or {}).get(
+            "preventive_action", ""),
+        "first_check": ((prediction or {}).get("prep_checklist")
+                        or [""])[0],
+        "severity": "unspecified", "occurred_at": now,
+        "simulated": False, "source": "futureguard"}
+    saved = store.insert_learning_memory(token, memory_key, fields)
+    retained, queued, retain = _retain_learning(
+        token, saved["memory"], saved["organisation_id"])
+    store.audit_and_notify(
+        token, f"futureguard_outcome_{outcome}",
+        f"{service}: {note or outcome}",
+        kind="futureguard_outcome",
+        title=f"FUTUREGUARD outcome for {service}: {outcome}")
+    return {"service": service, "outcome": outcome,
+            "predicted_vs_confirmed": "confirmed",
+            "prediction": prediction,
+            "memory_key": memory_key,
+            "retained": retained, "queued": queued,
+            "retain": retain,
+            "learning": {"retained": retained, "queued": queued,
+                         "memory_key": memory_key,
+                         "status": "retained" if retained else "queued",
+                         "is_hindsight": retain.get("is_hindsight"),
+                         "note": retain.get("note")},
+            "recorded_at": now}
+
+
+@app.get("/api/dependencies/risk-map")
+def dependencies_risk_map(authorization: str = Header(default=""),
+                          request: Request = None):
+    token = _token(authorization, request)
+    data = _bootstrap(token)
+    intel = store.intelligence_overview(token)
+    deps = store.list_dependencies(token)["items"]
+    result = dependency_risk_map(
+        deps, data["incidents"], intel.get("recurrence_risk"),
+        intel.get("blast_radius"))
+    return {**result, "generated_at": now_iso(),
+            "note": "Cascades are potential (predicted from the "
+                    "dependency map), not confirmed failures."}
+
+
+@app.get("/api/command-centre")
+def command_centre(authorization: str = Header(default=""),
+                   request: Request = None):
+    """Incident Command Centre aggregate: actual incidents/SLA,
+    health, SELF-HEAL, SHIELD, FUTUREGUARD top risks, Hindsight
+    activity and security alerts — predicted vs confirmed kept
+    distinct throughout."""
+    token = _token(authorization, request)
+    data = _bootstrap(token)
+    org_id = (data.get("organisation") or {}).get("id")
+    intel = store.intelligence_overview(token)
+    incidents = data["incidents"]
+    open_inc = [i for i in incidents if i.get("status") != "resolved"]
+    try:
+        shield = _shield_status(token)
+        security_alerts = shield["security_alerts"]
+    except StoreError as e:
+        if e.status != 403:
+            raise
+        shield = {"restricted": True,
+                  "note": "SHIELD detail requires the owner/admin "
+                          "role; secret checks remain backend-only.",
+                  "secrets_ok": secret_checks()["ok"],
+                  "alerts": {"suspicious": [], "confirmed": []}}
+        security_alerts = []
+    futureguard = _futureguard_payload(token)
+    status = _service_status()
+    changed = intel.get("what_changed") or []
+    return {
+        "product": "ATHRIX Incident Command Centre",
+        "generated_at": now_iso(),
+        "incidents": {
+            "total": len(incidents), "open": len(open_inc),
+            "resolved": len(incidents) - len(open_inc),
+            "open_by_severity": dict(Counter(
+                i.get("severity") or "unspecified" for i in open_inc)),
+            "open_by_workflow": dict(Counter(
+                i.get("workflow_stage") or "new" for i in open_inc)),
+            "recent": [{"id": i["id"], "service": i["service"],
+                        "title": i["title"],
+                        "severity": i.get("severity"),
+                        "status": i.get("status"),
+                        "workflow_stage": i.get("workflow_stage")}
+                       for i in incidents[-10:]][::-1]},
+        "sla": intel.get("sla"),
+        "health": {"ok": status["ok"],
+                   "memory_mode": status["memory_mode"],
+                   "memory": status["memory"],
+                   "database": {k: status["database"].get(k) for k in
+                                ("schema_version", "table_count",
+                                 "integrity")},
+                   "ml_pattern_model": status["ml_pattern_model"],
+                   "llm": status["llm"]},
+        "selfheal": _selfheal_status(token),
+        "shield": shield,
+        "security": {
+            "suspicious": sum(1 for a in security_alerts
+                              if a["classification"] == "suspicious"),
+            "confirmed": sum(1 for a in security_alerts
+                             if a["classification"] == "confirmed")},
+        "futureguard_top": futureguard["predictions"][:3],
+        "futureguard": {
+            "headline": futureguard["headline"],
+            "predictions": len(futureguard["predictions"]),
+            "top_risk_level": (futureguard["predictions"][0]
+                               ["risk_level"]
+                               if futureguard["predictions"] else None),
+            "top": futureguard["predictions"][:3]},
+        "futureguard_headline": futureguard["headline"],
+        "action_items": [
+            p["preventive_action"]
+            for p in futureguard["predictions"][:3]]
+        + [a["recommended_action"] for a in security_alerts[:2]],
+        "hindsight_activity": _memory_activity(data, org_id),
+        "security_alerts": security_alerts,
+        "deploy_risk": {
+            "level": (futureguard["predictions"][0]["risk_level"]
+                      if futureguard["predictions"] else None),
+            "basis": "FUTUREGUARD top predicted risk; see "
+                     "deploy_risk_note"},
+        "deploy_risk_note": (
+            f"Most-linked recent change: {changed[0]['change']} "
+            f"({changed[0]['incidents']} incident(s), services: "
+            f"{', '.join(changed[0]['services'])}). Run a deploy-"
+            "risk check before repeating it."
+            if changed else
+            "No recent-change/deploy linkage recorded yet; deploy "
+            "risk is unmeasured, not zero. Record recent_change on "
+            "incidents or run /api/deploys/risk-check."),
+        "note": "Actual incidents, predicted FUTUREGUARD risks and "
+                "simulated seed data are labelled distinctly; mock "
+                "memory is NOT Hindsight."}
+
+
+# ---- readiness ----
+
+@app.get("/api/ready")
+def ready():
+    """Readiness: database + memory config + ML presence. No writes,
+    no training, no remote calls."""
+    checks = {}
+    try:
+        store.ping()
+        info = _schema_info_cached()
+        checks["database"] = {"ok": True,
+                              "schema_version": info["schema_version"],
+                              "table_count": info["table_count"]}
+    except StoreError as e:
+        checks["database"] = {"ok": False, "error": str(e)}
+    mode, mode_error = validate_memory_config()
+    checks["memory_config"] = {
+        "ok": not mode_error, "mode": mode,
+        "is_hindsight": mode == "hindsight" and not mode_error,
+        "error": mode_error,
+        "note": ("Local mock TF-IDF — NOT Hindsight."
+                 if mode != "hindsight" else
+                 "Hindsight configured; not probed by readiness.")}
+    ml = _ml_summary(train=False)
+    checks["ml"] = {"ok": True, "available": ml.get("available"),
+                    "version": ml.get("version"),
+                    "note": "Presence only; readiness never trains."}
+    # SHIELD startup secret checks: presence/strength only, never
+    # values. A weak secret / unsafe provider URL fails readiness
+    # in production; locally it is reported as a warning so the
+    # demo still starts honestly labelled.
+    checks["shield"] = secret_checks()
+    is_ready = all(checks[k].get("ok") for k in
+                   ("database", "memory_config", "ml"))
+    if _PRODUCTION:
+        is_ready = is_ready and checks["shield"]["ok"]
+    return JSONResponse(status_code=200 if is_ready else 503,
+                        content={"ready": is_ready, "checks": checks,
+                                 "version": VERSION})
 
 
 # Static UI. FastAPI 0.168.1 (pinned) DOES provide app.frontend()

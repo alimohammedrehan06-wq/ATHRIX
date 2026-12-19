@@ -100,6 +100,16 @@
 
   const get = (p) => request(p);
   const post = (p, body) => request(p, { method: "POST", body: body || {} });
+  const del = (p) => request(p, { method: "DELETE" });
+  const enc = encodeURIComponent;
+  /* Query string from defined, non-empty values only, so optional
+     filters never send "undefined" or blank parameters. */
+  const qs = (params) => {
+    const parts = Object.entries(params || {})
+      .filter(([, v]) => v !== undefined && v !== null && v !== "")
+      .map(([k, v]) => enc(k) + "=" + enc(v));
+    return parts.length ? "?" + parts.join("&") : "";
+  };
 
   window.PKApi = {
     ApiError,
@@ -142,7 +152,67 @@
     seedDemo: () => post("/api/seed-demo"),
     mlModel: () => get("/api/ml/model"),
     mlPredict: (b) => post("/api/ml/predict", b),
-    // Paginated /api/incidents and /api/memories are API-only (documented
-    // in docs/API_CONTRACT.md); the UI uses the consolidated bootstrap.
+
+    /* ---- advanced operations (human-in-the-loop throughout) ---- */
+    // Server-side paginated/filtered incident search:
+    // {items,total,page,...}; params q,service,severity,status,
+    // workflow_stage,page,page_size.
+    listIncidents: (params) => get("/api/incidents" + qs(params)),
+    assignIncident: (id, b) => post("/api/incidents/" + enc(id) + "/assign", b),
+    setWorkflow: (id, b) => post("/api/incidents/" + enc(id) + "/workflow", b),
+    getPostmortem: (id) => get("/api/incidents/" + enc(id) + "/postmortem"),
+    savePostmortem: (id, b) => post("/api/incidents/" + enc(id) + "/postmortem", b),
+
+    listRunbooks: () => get("/api/runbooks"),
+    createRunbook: (b) => post("/api/runbooks", b),
+    runbookEffectiveness: () => get("/api/runbooks/effectiveness"),
+    recordRunbookRun: (id, b) => post("/api/runbooks/" + enc(id) + "/runs", b),
+
+    intelligenceOverview: () => get("/api/intelligence/overview"),
+
+    listDependencies: () => get("/api/dependencies"),
+    createDependency: (b) => post("/api/dependencies", b),
+    deleteDependency: (id) => del("/api/dependencies/" + enc(id)),
+
+    listApiKeys: () => get("/api/api-keys"),
+    createApiKey: (b) => post("/api/api-keys", b),
+    deleteApiKey: (id) => del("/api/api-keys/" + enc(id)),
+    rotateApiKey: (id) => post("/api/api-keys/" + enc(id) + "/rotate"),
+
+    logPreview: (b) => post("/api/tools/log-preview", b),
+
+    listNotifications: () => get("/api/notifications"),
+    markNotificationsRead: (b) => post("/api/notifications/read", b),
+
+    listSavedViews: () => get("/api/saved-views"),
+    createSavedView: (b) => post("/api/saved-views", b),
+    deleteSavedView: (id) => del("/api/saved-views/" + enc(id)),
+
+    // Export payloads are {filename,content} or {items}; the caller
+    // turns either into a Blob download. No direct file URL is opened,
+    // so the session cookie and CSRF rules stay in this client.
+    exportIncidents: (format) => get("/api/export/incidents" + qs({ format })),
+    exportAudit: (format) => get("/api/export/audit" + qs({ format: format || "csv" })),
+
+    listAudit: () => get("/api/audit"),
+    listSessions: () => get("/api/sessions"),
+    deleteSession: (id) => del("/api/sessions/" + enc(id)),
+    getOrgSettings: () => get("/api/org/settings"),
+    saveOrgSettings: (b) => post("/api/org/settings", b),
+    getOutbox: () => get("/api/outbox"),
+    retryOutbox: () => post("/api/outbox/retry"),
+
+    /* ---- ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD naming layer ----
+       Read-only status first; every write below is an explicit,
+       human-approved action from a labelled button. No secret, key
+       value or session token is ever requested or returned here. */
+    shieldStatus: () => get("/api/shield/status"),
+    selfHealStatus: () => get("/api/selfheal/status"),
+    selfHealRecover: (b) => post("/api/selfheal/recover", b),
+    futureGuard: () => get("/api/futureguard"),
+    futureGuardAck: (b) => post("/api/futureguard/ack", b),
+    futureGuardOutcome: (b) => post("/api/futureguard/outcome", b),
+    commandCentre: () => get("/api/command-centre"),
+    dependencyRiskMap: () => get("/api/dependencies/risk-map"),
   };
 })();

@@ -575,3 +575,89 @@ dialog::backdrop{background:rgba(26,42,60,.45)}
 .w98{width:98%}
 .w99{width:99%}
 .w100{width:100%}
+
+/* ---------- advanced operations (Command / Intelligence / Runbooks /
+   Integrations): same flat formal tokens, text always carries meaning -- */
+.bell-btn{position:relative}
+.bell-count{display:inline-grid;place-items:center;min-width:22px;height:22px;
+  padding:0 5px;border-radius:11px;background:var(--ax-accent);
+  color:var(--ax-accent-ink);font-size:11.5px;font-weight:700;line-height:1}
+.metric-danger{border-top:3px solid var(--ax-danger)}
+.metric-danger .metric-value{color:var(--ax-danger)}
+.metric-warning{border-top:3px solid var(--ax-warning)}
+.metric-warning .metric-value{color:var(--ax-warning-ink)}
+.badge-sla-breached{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-sla-risk{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg);font-weight:700}
+.badge-sla-ok{color:var(--ax-success-ink);border-color:var(--ax-success);
+  background:var(--ax-success-bg)}
+.badge-escalated{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-workflow-acknowledged{color:var(--ax-info);border-color:var(--ax-info);
+  background:var(--ax-info-bg)}
+.badge-workflow-investigating{color:var(--ax-warning-ink);
+  border-color:var(--ax-warning);background:var(--ax-warning-bg)}
+.badge-workflow-mitigated{color:var(--ax-success-ink);
+  border-color:var(--ax-success);background:var(--ax-success-bg)}
+.badge-workflow-escalated{color:var(--ax-danger-ink);
+  border-color:var(--ax-danger);background:var(--ax-danger-bg);font-weight:700}
+.badge-workflow-resolved{color:var(--ax-success-ink);
+  border-color:var(--ax-success);background:var(--ax-success-bg)}
+.badge-priority-critical{color:var(--ax-danger);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-priority-high{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg)}
+.badge-priority-medium{color:var(--ax-info);border-color:var(--ax-info);
+  background:var(--ax-info-bg)}
+.badge-verdict-proven{color:var(--ax-success-ink);border-color:var(--ax-success);
+  background:var(--ax-success-bg);font-weight:700}
+.badge-verdict-mixed{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg)}
+.badge-verdict-risky{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-verdict-untested{color:var(--ax-violet);border-color:var(--ax-violet);
+  background:var(--ax-violet-bg)}
+.badge-level-high{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-level-medium{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg)}
+.badge-level-low{color:var(--ax-success-ink);border-color:var(--ax-success);
+  background:var(--ax-success-bg)}
+.mini-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:10px}
+.mini-list li{border-bottom:1px solid var(--ax-border);padding-bottom:10px;
+  display:grid;gap:4px;justify-items:start}
+.mini-list li:last-child{border-bottom:0;padding-bottom:0}
+.note-unread{border-left:3px solid var(--ax-accent)}
+.code-block{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px}
+.map-svg{display:block;width:100%;max-width:560px;height:auto;margin:0 auto 12px}
+.map-edge{stroke:var(--ax-border-strong);stroke-width:1.4}
+.map-node{fill:var(--ax-surface-2);stroke:var(--ax-accent-2);stroke-width:1.6}
+.map-label{fill:var(--ax-text);font-size:10.5px;font-weight:600;
+  font-family:var(--ax-font)}
+#secretOnce{font-family:var(--ax-mono);background:var(--ax-warning-bg);
+  border-color:var(--ax-warning)}
+h4{font-family:var(--ax-font-serif);font-size:1rem;margin:16px 0 6px;
+  color:var(--ax-accent-2)}
+@media (max-width:560px){
+  .bell-btn span:not(.bell-count){display:none}
+  .map-svg{max-width:100%}
+}
+
+/* ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD naming layer: same flat
+   formal tokens; every badge carries its meaning in text, never
+   colour alone. */
+.badge-level-critical{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-suspicious{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg);font-weight:700}
+.badge-confirmed{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}
+.badge-state-healthy{color:var(--ax-success-ink);border-color:var(--ax-success);
+  background:var(--ax-success-bg);font-weight:700}
+.badge-state-degraded{color:var(--ax-warning-ink);border-color:var(--ax-warning);
+  background:var(--ax-warning-bg);font-weight:700}
+.badge-state-recovering{color:var(--ax-info);border-color:var(--ax-info);
+  background:var(--ax-info-bg);font-weight:700}
+.badge-state-unavailable{color:var(--ax-danger-ink);border-color:var(--ax-danger);
+  background:var(--ax-danger-bg);font-weight:700}

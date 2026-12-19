@@ -53,7 +53,7 @@ def test_frontend_calls_only_real_backend_routes():
 
 
 def test_every_visible_control_is_wired():
-    button_ids = set(re.findall(r'<button[^>]*\bid="([^"]+)"', APP))
+    button_ids = set(re.findall(r'<button[^>]*(?<![-\w])id="([^"]+)"', APP))
     wired = {  # id -> handler evidence; createBtn is its form's submit
         "navToggle": '$("#navToggle").onclick', "navScrim": '$("#navScrim").onclick',
         "refreshBtn": '$("#refreshBtn").onclick', "logoutBtn": '$("#logoutBtn").onclick',
@@ -71,14 +71,29 @@ def test_every_visible_control_is_wired():
         "revokeBtn": '$("#revokeBtn").onclick',
         "mfaRegenBtn": '$("#mfaRegenBtn").onclick',
         "mfaDisableBtn": '$("#mfaDisableBtn").onclick',
+        "copySecretBtn": '$("#copySecretBtn"', "dismissSecretBtn": '$("#dismissSecretBtn"',
+        "exportAuditBtn": '$("#exportAuditBtn"', "exportIncidentsCsv": '$("#exportIncidentsCsv"',
+        "exportIncidentsJson": '$("#exportIncidentsJson"', "incidentExportCsv": '$("#incidentExportCsv"',
+        "incidentExportJson": '$("#incidentExportJson"', "markReadBtn": '$("#markReadBtn"',
+        "outboxRetryBtn": '$("#outboxRetryBtn"', "pageRetryBtn": '$("#pageRetryBtn"',
+        "pmCopyBtn": '$("#pmCopyBtn"', "pmDownloadBtn": '$("#pmDownloadBtn"',
+        "postmortemBtn": '$("#postmortemBtn"', "runbookRecBtn": '$("#runbookRecBtn"',
+        "serverSearchBtn": '$("#serverSearchBtn"',
+        "selfHealRecheckBtn": '$("#selfHealRecheckBtn"',
+        "selfHealRecoverBtn": '$("#selfHealRecoverBtn"',
+        "selfHealRetryOutboxBtn": '$("#selfHealRetryOutboxBtn"',
     }
     assert button_ids == set(wired), button_ids ^ set(wired)  # new button => audit it
     for btn, evidence in wired.items():
         assert evidence in APP, btn
     for form in re.findall(r'<form id="([^"]+)"', APP):
-        assert f'$("#{form}").onsubmit' in APP, form
+        # direct $("#x").onsubmit or const v = $("#x"); ... v.onsubmit
+        direct = bool(re.search(r'\$\("#' + form + r'"[^)]*\)\.onsubmit', APP))
+        m = re.search(r'const (\w+) = \$\("#' + form + r'"', APP)
+        indirect = bool(m and f"{m.group(1)}.onsubmit" in APP)
+        assert direct or indirect, form
     for data in set(re.findall(r"data-([a-z-]+)=", APP)):
-        assert f'[data-{data}]' in APP, data
+        assert f'[data-{data}]' in APP or 'dataset.' + ''.join(w.title() if i else w for i,w in enumerate(data.split('-'))) in APP, data
     assert '$("#retryBtn").onclick = () => location.reload();' in APP  # boot-failure retry, no inline handler (CSP)
     # Navigation: every nav route has a page, plus detail routes and not-found.
     for route in ('"": overviewPage', "new: newIncidentPage", "history: historyPage",
@@ -104,7 +119,8 @@ def test_no_demo_credential_or_secret_in_dist():
                          dist, re.I)
     assert "no shared demo login" in APP  # users sign up fresh
     assert not re.search(r'<input[^>]*name="(email|password)"[^>]*\bvalue=', APP)
-    assert "api_key" not in APP and "Authorization" not in API  # HttpOnly cookie, no JS token
+    assert "Authorization" not in API  # HttpOnly cookie, no JS token
+    assert not re.search(r"api_key\s*[:=]\s*['\"]\w", APP)  # field name only, shown once, never hardcoded/stored
     assert "X-CSRF-Token" in API
 
 
@@ -302,7 +318,7 @@ state.retainEvidence.set('1', {retain:{retained:true, reference:'INC-LIVE1',
   retained_at:'2026-12-16T11:00:00Z', provider:'mock', is_hindsight:false},
   memory:state.boot.memories[0], duplicate:false});
 const page = (fn, ...a) => { els.clear(); fn(...a); return getEl('#app').innerHTML; };
-ok(page(T.overviewPage).includes('Overview'), 'overview');
+ok(page(T.overviewPage).includes('Incident Command Centre'), 'overview');
 ok(page(T.newIncidentPage).includes('New incident'), 'new incident');
 h = page(T.incidentPage, '1');
 for (const st of ['suggested','attempted','verified_successful','failed','inconclusive'])

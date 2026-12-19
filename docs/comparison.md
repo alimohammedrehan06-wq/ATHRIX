@@ -1,6 +1,6 @@
 # Local SQLite now vs a production database later
 
-> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (`../evidence/hindsight-live-2026-12-17.md`); no live Groq verification claimed; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
 
 Plain comparison. The right column is **future work, not implemented**:
 there is no Postgres or `DATABASE_URL` support in this repo.
@@ -13,12 +13,14 @@ there is no Postgres or `DATABASE_URL` support in this repo.
 | The catch | One file, one instance, demo-scale concurrency; you must back the file up yourself | Your ops time: backups, upgrades, monitoring |
 | Lock-in | None: everything, schema included, is in git | Depends on the provider |
 | Testability | Full local test suite, database included, no network | Same, plus migration/load testing |
-| Features | Core demo: orgs, incidents, outcomes, timeline, audit fields | Also invites/roles, password reset, webhooks, notifications, retention, admin |
+| Features | Advanced build: incident command/SLA, post-mortems, runbook effectiveness, intelligence, webhook ingestion, notifications, saved views/search, exports, audit viewer, sessions, MFA-required/retention, outbox, readiness (`advanced-features.md`) | Also invites, password reset, billing, multi-instance admin/ops |
 
-**Missing in this version, honestly:** team invites/roles beyond owner,
-password reset, billing, webhooks/integrations, notifications, retention
-jobs, httpOnly-cookie sessions, a same-LLM ablation, multi-instance
-scaling, and production operations (automated backups, monitoring).
+**Missing in this version, honestly:** team invites, password reset,
+billing, email/SMS notification providers, a same-LLM ablation,
+multi-instance scaling, and production operations (scheduled
+backups, external monitoring/alerting on readiness). Roles/RBAC,
+webhooks, in-app notifications, retention/purge, httpOnly-cookie
+sessions and verified manual backups are in the advanced build.
 
 **Recommendation.** Hackathon: this version. It runs on a laptop with no
 account, the structured records genuinely persist across restarts, and

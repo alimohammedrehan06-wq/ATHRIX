@@ -1,0 +1,64 @@
+# ATHRIX local/self-hosted deployment.
+#   docker compose up --build -d
+#   open http://127.0.0.1:8000   (put HTTPS in front for anything public)
+#
+# SQLite lives on the named volume `athrix-data` (/data/athrix.db).
+# `docker compose down` keeps it; `docker compose down -v` DELETES it.
+# Single instance only — never scale this service to >1 replica.
+# Secrets: export them in your shell or a local, uncommitted .env file
+# next to this file; compose passes them through, never commit values.
+services:
+  athrix:
+    build: .
+    image: athrix:local
+    container_name: athrix
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      PORT: "8000"
+      # Set to "production" only behind HTTPS (Secure cookies + HSTS,
+      # /docs disabled). For plain-http localhost leave it unset.
+      ATHRIX_ENV: "${ATHRIX_ENV:-}"
+      ATHRIX_DB_PATH: /data/athrix.db
+      ATHRIX_ALLOW_SIGNUP: "${ATHRIX_ALLOW_SIGNUP:-1}"
+      ATHRIX_MFA_ENCRYPTION_KEY: "${ATHRIX_MFA_ENCRYPTION_KEY:-}"
+      # Memory: mock = bannered local TF-IDF, NOT Hindsight.
+      MEMORY_MODE: "${MEMORY_MODE:-mock}"
+      HINDSIGHT_BASE_URL: "${HINDSIGHT_BASE_URL:-https://api.hindsight.ai}"
+      HINDSIGHT_API_KEY: "${HINDSIGHT_API_KEY:-}"
+      HINDSIGHT_BANK_PREFIX: "${HINDSIGHT_BANK_PREFIX:-recallops}"
+      # Optional LLM leads (disabled unless both are set).
+      LLM_MODE: "${LLM_MODE:-disabled}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GROQ_MODEL: "${GROQ_MODEL:-openai/gpt-oss-120b}"
+      # Optional SSO (all four required or it stays off; see
+      # docs/sso-live-tenant-guide.md).
+      ATHRIX_SSO_ISSUER: "${ATHRIX_SSO_ISSUER:-}"
+      ATHRIX_SSO_CLIENT_ID: "${ATHRIX_SSO_CLIENT_ID:-}"
+      ATHRIX_SSO_CLIENT_SECRET: "${ATHRIX_SSO_CLIENT_SECRET:-}"
+      ATHRIX_SSO_REDIRECT_URI: "${ATHRIX_SSO_REDIRECT_URI:-}"
+      ATHRIX_SSO_PROVIDER_NAME: "${ATHRIX_SSO_PROVIDER_NAME:-}"
+      ATHRIX_SSO_ALLOWED_DOMAINS: "${ATHRIX_SSO_ALLOWED_DOMAINS:-}"
+      ATHRIX_SSO_AUTO_PROVISION: "${ATHRIX_SSO_AUTO_PROVISION:-0}"
+      ATHRIX_SSO_ORG_ID: "${ATHRIX_SSO_ORG_ID:-}"
+      ATHRIX_SSO_LINK_BY_EMAIL: "${ATHRIX_SSO_LINK_BY_EMAIL:-0}"
+    volumes:
+      - athrix-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  athrix-data:
+    name: athrix-data

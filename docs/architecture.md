@@ -1,6 +1,6 @@
 # Architecture
 
-> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (`../evidence/hindsight-live-2026-12-17.md`); no live Groq verification claimed; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 ```
 Browser (dist/, no secrets, session token in sessionStorage)
@@ -67,7 +67,7 @@ with ephemeral filesystems must not be claimed to persist it. See
 - `MEMORY_MODE=mock`: bannered TF-IDF over the organisation's structured
   memories, NOT Hindsight. `hindsight`: real client, per-org bank,
   server-side key, explicit `memory_unavailable` on failure — no fake
-  fallback. No live Hindsight call has been made from the app yet.
+  fallback. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's laptop (`../evidence/hindsight-live-2026-12-17.md`); re-run on the final demo bank before recording.
 - Simulated seed data is labelled simulated everywhere. Memory-off is a
   generic runbook, not a same-LLM ablation (the core summary is
   deterministic local structuring, labelled as such; the optional LLM
@@ -75,9 +75,9 @@ with ephemeral filesystems must not be claimed to persist it. See
 - Observations in the UI are locally derived from structured outcomes and
   labelled as such; Hindsight consolidated observations are not fetched
   on every bootstrap (latency/credits).
-- Token in `sessionStorage`: cleared on tab close, but readable by any
-  XSS. Mitigations: all rendering escapes HTML, no third-party scripts.
-  A production version would use httpOnly cookies.
+- Browser session token lives only in an HttpOnly SameSite=Strict
+  cookie (Secure in production) with CSRF double-submit on mutations;
+  JavaScript cannot read it. See `../SECURITY.md`.
 - Session memory activity (recall/reflect counts) is process-local and
   labelled as such; structured records and retained-outcome timeline
   events persist in SQLite. A restart proves SQLite persistence — never
@@ -100,7 +100,7 @@ flowchart LR
   API --> DET[Deterministic analysis + guardrails]
   API -. optional, disabled by default .-> LLM[Groq LLM recallops/llm.py]
   API --> MEM[Memory provider recallops/memory.py]
-  MEM --> HS[Hindsight per-org bank - coded, not live-tested]
+  MEM --> HS[Hindsight per-org bank - live verification reported 2026-12-17]
   MEM --> MOCK[Mock TF-IDF - NOT Hindsight]
   API --> DATA[Persistent local SQLite athrix.db]
 ```
@@ -108,14 +108,13 @@ flowchart LR
 The deterministic core leads; `analysis.llm` is an optional, validated,
 evidence-only layer (Groq, default `openai/gpt-oss-120b`, disabled unless
 `LLM_MODE=groq` AND `GROQ_API_KEY`, server-side only, fake-transport
-tested, no live call from the app). Every response has `X-Request-ID`;
+tested, no live Groq call from the app). Every response has `X-Request-ID`;
 errors carry `request_id`; logs are payload-free JSON. The UI shows
 retain reference/timestamp/provider (mock NOT Hindsight; document/bank
 only for real Hindsight), recall score components with "Possible lead,
 not proof", recurring vs non-repeated reflect traceability, audit
-who/when, and honest persistence wording. No live service, deployment
-or screenshot verification yet; see `../PDF_COMPLIANCE_AUDIT.md`.
+who/when, and honest persistence wording. No deployment or screenshot verification yet; see `../PDF_COMPLIANCE_AUDIT.md`.
 
 ## Formal edition
 
-Formal classic light UI (no neon/gradients), SQLite schema v4 with ML tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
+Formal classic light UI (no neon/gradients), SQLite schema v5 (25 tables) with ML and advanced-build tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.

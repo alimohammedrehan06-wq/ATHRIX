@@ -1,6 +1,6 @@
 # Running and (optional) hosting ATHRIX
 
-> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (`../evidence/hindsight-live-2026-12-17.md`); no live Groq verification claimed; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. See `../HANDOFF_REPORT.md`.
 
 **Nothing has been deployed, and no live URL exists.** The primary,
 rehearsed path is a **local laptop demo**. Hosting is optional and
@@ -76,3 +76,60 @@ inconsistent between invocations. SQLite persistence on Vercel is not
 supported by this design. If a public URL is required, use a
 persistent-disk host as above, or demo locally if the organisers allow
 it (`organiser-questions.md`).
+
+## Backup, verify, restore drill (advanced build)
+
+Backups are not encrypted by the app — put them on encrypted media
+(BitLocker/FileVault/LUKS) with owner-only permissions, and treat
+them like the live database (they contain password/session/API-key
+hashes). Rehearse this drill before demo day and before any real
+deployment; record date, backup file, SHA-256, and result.
+
+```bash
+# 1. Back up (online backup API; safe while the app runs; refuses
+#    to overwrite an existing destination; verifies afterwards)
+python scripts/backup_db.py
+#    -> backups/athrix-<timestamp>.db
+#    Verified: integrity ok, schema v5, 25 tables, N rows, sha256 …
+
+# 2. Verify independently (read-only, stdlib only, never writes)
+python scripts/verify_backup.py backups/athrix-<timestamp>.db --expected-schema 5
+```
+
+Restore drill (do this on a copy, not over your only database):
+
+1. Stop the app. Verify the backup as above; note its table counts
+   and SHA-256.
+2. Move the current database aside — do not delete it:
+   `mv athrix.db athrix.db.pre-restore-<date>` (also move
+   `athrix.db-wal`/`athrix.db-shm` if present).
+3. Copy the backup into place: `cp backups/athrix-<timestamp>.db
+   athrix.db`, then owner-only permissions (`chmod 600 athrix.db`;
+   Windows: restrict the ACL to your user).
+4. Start the app. Check `GET /api/ready` (ready, schema v5)
+   and `GET /api/service-status` (integrity ok, 25 tables), sign
+   in, and spot-check: organisation, a known incident, Memory
+   Centre, audit viewer, outbox depth. Compare counts with step 1.
+5. If anything is wrong, stop the app and put the pre-restore file
+   back. Only delete `athrix.db.pre-restore-<date>` once the
+   restored database has run cleanly — and remember it contains
+   the same hashes as a backup, so protect or securely delete it.
+6. Restoring SQLite does not restore or delete Hindsight memory:
+   the per-organisation bank is provider-side. Queued outbox rows
+   in the restored database will retry their retains (stable
+   `document_id` upsert, no duplicates); check
+   `GET /api/memory/outbox` after a restore.
+
+## Readiness and graceful degradation
+
+- `GET /api/health` = liveness (cheap). `GET /api/ready` =
+  database reachable + schema current + coarse outbox depth, for
+  load balancers/monitors. Neither probes Hindsight per call, and
+  neither claims mock memory is Hindsight.
+- If Hindsight is down, confirmed outcomes and published
+  post-mortems are saved locally and their retains queue in the
+  memory outbox with bounded retry (see `hindsight-use.md`). The
+  app degrades loudly — "retain queued", notifications on
+  exhaustion, manual retry — it does not fake learning, and it is
+  not highly available: one SQLite file, one instance, no
+  "never crashes" claim.

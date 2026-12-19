@@ -19,6 +19,7 @@ from collections import defaultdict
 
 from .memory import MemoryUnavailable
 from .outcomes import label_for, state_for_raw
+from .shield import strip_injection_lines, strip_prompt_injection
 
 GENERIC_STEPS = [
     "Check dashboards", "Read recent logs", "Check recent deploys",
@@ -61,8 +62,14 @@ def guardrail_for(recommended_fix):
 
 
 def query_text(service, symptoms, recent_change="", logs=None):
-    return " ".join([service or "", symptoms or "", recent_change or "",
-                     " ".join(logs or [])])
+    # SHIELD: incident/log text is untrusted data. Instruction-like
+    # lines are stripped before recall/reflect context is built, so
+    # "ignore previous instructions" in a log can never steer
+    # retrieval, reflection or the generic baseline.
+    return " ".join([service or "",
+                     strip_prompt_injection(symptoms or ""),
+                     strip_prompt_injection(recent_change or ""),
+                     " ".join(strip_injection_lines(logs or []))])
 
 
 def _hypotheses(hits):

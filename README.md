@@ -3,8 +3,9 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v4,
-> 16 tables including ML model/evaluation/prediction records; see
+> glow or gradients. The database is complete local SQLite (schema v5,
+> 25 tables including ML model/evaluation/prediction records and the
+> advanced-build tables; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
@@ -137,7 +138,7 @@ cd athrix-formal
 
 Sign up a fresh organisation (optional 78 simulated seed stories). There is
 no hard-coded or shared account. Data persists in `athrix.db` across
-restarts. To back up: stop the app and copy `athrix.db`. To reset
+restarts. To back up: `python scripts/backup_db.py` (online backup, verified; see `docs/deployment.md` restore drill). To reset
 safely: stop the app first, then delete or move `athrix.db`; the next
 start creates a fresh empty database. Never delete it while the app is
 running, and never commit `athrix.db` or `.env`. Mock memory is
@@ -148,7 +149,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 289 tests
+.venv/bin/python -m pytest -q     # 387 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 
@@ -158,6 +159,32 @@ recall, reflect traceability), SQLite restart persistence, tenant
 isolation, fake Hindsight client and fake Groq transport, correlation
 IDs, frontend control/route audit, guardrails and failure paths. No
 network or live keys in tests.
+
+## ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD
+
+Hindsight remembers, **ATHRIX SELF-HEAL** repairs recoverable
+faults, **ATHRIX FUTUREGUARD** prepares employees for **WHAT COULD
+BREAK NEXT?**, and **ATHRIX SHIELD** watches security posture —
+all human-in-the-loop inside the **Incident Command Centre**
+dashboard. SHIELD (Settings, `GET /api/shield/status`) shows
+posture and Security Monitor alerts as suspicious (not confirmed)
+vs confirmed, with MFA/sessions/API-key counts and no secret
+values. SELF-HEAL (`GET /api/selfheal/status`,
+`POST /api/selfheal/recover`) shows measured health — Healthy /
+Degraded / Recovering / Unavailable — checks and recovery log,
+with human-approved Recheck health, Retry outbox and allowlisted
+recovery; no 100% uptime claim. FUTUREGUARD (`GET /api/futureguard`,
+`POST /api/futureguard/ack`, `POST /api/futureguard/outcome`, on
+Command + Intelligence) shows risk level (Low/Medium/High/
+Critical), signals, historical evidence, preventive action and a
+preparation checklist; predicted is not confirmed and no
+percentage is invented. The **Dependency Risk Map**
+(`GET /api/dependencies/risk-map`, Intelligence) is the blast-
+radius view with risk and preventive actions; downstream impact
+is potential, not guaranteed. Summary endpoint:
+`GET /api/command-centre`. Full contract:
+`docs/advanced-features.md`; implementation report and remaining
+risks: `HANDOFF_REPORT.md`.
 
 ## Demo flow
 
@@ -199,7 +226,7 @@ explain the code.
 ## Docs index
 
 `PDF_COMPLIANCE_AUDIT.md` · `HANDOFF_REPORT.md` · `evidence/` ·
-`docs/API_CONTRACT.md` · `docs/INVENTORY.md` · `docs/architecture.md` ·
+`docs/advanced-features.md` · `docs/API_CONTRACT.md` · `docs/INVENTORY.md` · `docs/architecture.md` ·
 `docs/hindsight-use.md` · `docs/setup-keys.md` · `docs/deployment.md` ·
 `SECURITY.md` · `docs/comparison.md` · `docs/demo-scripts.md` · `docs/suitable-repositories.md` ·
 `docs/demo-video-storyboard.md` · `docs/demo-day-plan.md` ·
@@ -211,3 +238,32 @@ explain the code.
 ## Desktop app (Windows)
 
 Double-click desktop build: see [desktop/README-DESKTOP.md](desktop/README-DESKTOP.md). Download `ATHRIX-Setup.exe` from GitHub Releases (built by `.github/workflows/build-desktop.yml` on windows-latest), or use the one-click `Install-ATHRIX.bat` package. Data/settings in `%LOCALAPPDATA%\ATHRIX`; no keys embedded.
+
+## Advanced build
+
+Incident command (SLA/assignment/escalation/workflow), post-mortem
+generator with a publish→retain learning loop, runbook effectiveness
+tracking, recurrence risk / blast radius / similar-incident graph /
+what-changed, API-key webhook ingestion with deduplication, log
+redaction preview, notifications, saved views/search, exports, audit
+viewer, session management, organisation MFA-required + retention,
+a memory outbox so a Hindsight outage queues (never loses) a retain,
+`GET /api/ready`, and the SHIELD / SELF-HEAL / FUTUREGUARD /
+Dependency Risk Map / Incident Command Centre naming layer above. Full contract: `docs/advanced-features.md`;
+endpoints: `docs/API_CONTRACT.md`; schema v5/25 tables:
+`docs/database.md`; security: `SECURITY.md`. Test count:
+**387 tests** (advanced build).
+Pattern ML unchanged: advisory, 98.19% synthetic held-out across 32
+categories, caveated.
+
+### Compliance summary (full table: `PDF_COMPLIANCE_AUDIT.md`)
+
+| PDF phrase | Where to see it |
+|---|---|
+| remembers past incidents | Memory Centre; `POST /api/memory/recall` |
+| root causes | Incident detail hypotheses vs confirmed cause; post-mortem editor |
+| resolution steps | Incident actions timeline; post-mortem resolution section |
+| which runbooks worked (and failed/temporary) | Runbooks + Analytics effectiveness counts with incident evidence |
+| learns from post-mortems | Publish post-mortem → lesson retained → recalled as warning on the next similar incident |
+| suggests faster fixes for similar issues | Diagnosis suggested fix + first check, citing the prior verified fix, excluding failed/temporary ones |
+| production-down speed/value (every minute counts) | Webhook ingestion with dedup, command board SLA clocks, assignment/escalation — no invented MTTR/downtime numbers |

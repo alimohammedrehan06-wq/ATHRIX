@@ -1,6 +1,6 @@
 # Judge Q&A prep
 
-> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); no live Hindsight/Groq call from the app yet; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
+> ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, Incident Command Centre (overview), new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (`../evidence/hindsight-live-2026-12-17.md`); no live Groq verification claimed; `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
 Two or three sentences each. Honest beats clever. Fill bracketed facts from this build only; if you do not know, say so and say how you would find out.
 
@@ -38,7 +38,7 @@ The memory layer is Hindsight; structured app data is one local SQLite file. We 
 Pick a true story: the evidence threshold, reflect latency, extraction quality, or making the novel case say no. Specific and true beats grand.
 
 **"What would you build next?"**
-Real postmortem/alert import, per-service mental models if verified in the API, and a pilot with one team measuring repeated-incident rate. In that order.
+Importing a team's existing post-mortems/alerts (generation + learning loop are in the advanced build), a pilot with one team measuring repeated-incident rate and acknowledge/mitigate times, then a managed database for multi-instance scale. In that order.
 
 **"Did AI write your code? What about Band AI?"**
 Truthfully: coding agents were used, as allowed by the official doc; Band AI desktop use is documented in `band-ai-note.md` [fill in genuine use]. Then explain any file they point at. If you cannot explain it, you do not own it yet — fix that before demo day.
@@ -50,10 +50,39 @@ Repeated outages and slow on-call handover cost time and burnout. This starts wi
 Simulated stories, small bank, authors wrote seeds and cases with wording discipline, no production validation, baseline as labelled. The claim is narrow: [ONLY THE MEASURED CLAIM FROM the saved benchmark response (Tools page (deploy risk & benchmark) / GET /api/benchmark JSON)].
 
 **"What if Hindsight is down during a real incident?"**
-The app errors honestly and shows no fake answer; the team falls back to normal runbooks. An incident tool must degrade loudly, not hallucinate quietly. On demo day the fallbacks are bannered mock-memory mode (labelled NOT Hindsight) and the recorded run — each labelled as what it is.
+Recall/reflect error honestly with no fake answer, and confirmed outcomes/post-mortem lessons queue in the memory outbox for retry — saved locally, labelled queued, delivered when Hindsight returns, never silently dropped or faked as learned. The team falls back to normal runbooks meanwhile. An incident tool must degrade loudly, not hallucinate quietly. On demo day the fallbacks are bannered mock-memory mode (labelled NOT Hindsight) and the recorded run — each labelled as what it is.
 
 **"Why SQLite / FastAPI? Why not a hosted database?"**
 The hackathon is about Hindsight memory, so we kept everything else boring. Local SQLite holds structured records, auth and tenant isolation — every query is scoped to the signed-in user's organisation, passwords are pbkdf2 hashes, session tokens are stored hashed, and records survive a restart with no account and no dashboard. FastAPI runs the tested Python agent — evidence thresholds, guardrails, redaction, the Hindsight client — plus the static UI, on a laptop. Hindsight is called server-side only, so its key never reaches the browser. The honest catch: one file, one instance, demo-scale concurrency, manual backups, and hosting would need a persistent disk (`deployment.md`); no Postgres support is implemented. For a hackathon demo that trade is worth it; for a product we would move structured records to a managed database (`comparison.md`).
+
+**"What are SHIELD, SELF-HEAL and FUTUREGUARD?"**
+Hindsight remembers, SELF-HEAL repairs recoverable faults,
+FUTUREGUARD prepares employees, SHIELD watches security posture —
+all human-in-the-loop in the Incident Command Centre. SHIELD
+(Settings) shows posture and Security Monitor alerts as suspicious
+(not confirmed) vs confirmed, with MFA/sessions/API-key counts and
+no secret values; it does not make ATHRIX unhackable. SELF-HEAL
+shows measured health — Healthy, Degraded, Recovering or
+Unavailable — checks and a recovery log, with human-approved
+Recheck health, Retry outbox and allowlisted recovery; we do not
+claim 100% uptime. FUTUREGUARD asks WHAT COULD BREAK NEXT? from
+remembered history and signals: risk level (Low/Medium/High/
+Critical), evidence, preventive action and a preparation checklist.
+Predicted is not confirmed and no percentage is invented; employees
+acknowledge the prediction and later record the verified outcome,
+and only that verified outcome is retained as learning. The
+Dependency Risk Map shows potential blast radius, not guaranteed
+failure.
+
+**"Can FUTUREGUARD actually predict outages / SELF-HEAL guarantee uptime?"**
+No — and we will not claim that. FUTUREGUARD is preparation from
+recurrence, dependencies and signals, judged by acknowledged
+predictions and recorded outcomes including false alarms; a fresh
+organisation has insufficient history and must say so. SELF-HEAL
+only runs allowlisted, reversible, human-approved recovery and
+shows measured checks; a dead host or disk is still down. The
+honest claim is faster preparation and recoverable-fault handling,
+not certainty.
 
 ## Practice drill
 
@@ -106,9 +135,67 @@ Failed and inconclusive confirmed attempts are retained with their status
 Suggested/Attempted are never retained.
 
 **"What is the limitation?"**
-No live Hindsight/Groq verification yet (no app key; no deployment),
+Live Hindsight verification reported passed 2026-12-17 on Rehan's laptop with synthetic data in a throwaway bank (re-run on the final demo bank still required; no deployment, no live Groq verification),
 simulated small data, retrieval thresholds untuned live, a looser mock
 paraphrase stayed below threshold, one SQLite file / one instance with
 manual backups, redactor is a starter, no
 browser screenshot/keyboard/screen-reader pass yet, and evaluation is a
 caveated simulated benchmark — not production impact.
+
+## Phrase-by-phrase compliance Q&A (advanced build)
+
+Full mapping (UI page + API endpoint + test evidence) is in
+`../PDF_COMPLIANCE_AUDIT.md`. Short answers, one per phrase:
+
+**Phrase: "remembers past incidents" — does it?**
+Yes — engineer-confirmed outcomes are retained into Hindsight per
+organisation and recalled with source incident, score components
+and outcome label (Memory Centre, `POST /api/memory/recall`). A
+recalled experience is a possible lead, not proof, and a novel
+incident honestly returns no relevant history.
+
+**Phrase: "root causes" — does it remember them?**
+Confirmed root causes are retained as fact; unconfirmed ones stay
+labelled hypotheses needing verification (incident detail,
+post-mortem editor). If no root cause was confirmed, the
+post-mortem draft says "not yet determined" instead of inventing
+one.
+
+**Phrase: "resolution steps" — does it remember them?**
+Yes — Suggested → Attempted → engineer-confirmed outcome per step,
+with evidence, on the incident timeline and in the post-mortem
+resolution section. ATHRIX records steps; humans execute them.
+Nothing auto-executes.
+
+**Phrase: "which runbooks worked (and failed/temporary)" — does it know?**
+Yes — runbook attempts are linked to incidents and credited only
+on engineer-confirmed outcomes. Effectiveness shows verified /
+failed / temporary / inconclusive / outcome-unknown counts with
+the incident ids behind them (Runbooks page, Analytics,
+`GET /api/runbooks/{id}/effectiveness`). Small samples are
+labelled; there is no score hiding the denominator.
+
+**Phrase: "learns from post-mortems" — does it?**
+Yes — generate drafts from the record, a human edits and
+publishes, publishing retains the lessons into Hindsight, and the
+next similar incident recalls the lesson as a lead/warning,
+including Do-NOT for fixes the post-mortem marked failed or
+temporary. If Hindsight is down, the retain queues in the outbox
+and is labelled queued, not learned.
+
+**Phrase: "suggests faster fixes for similar issues" — does it?**
+It suggests starting from the prior *verified* fix, with a first
+check and citations, and moves prior failed/temporary fixes to
+the warning box — so the engineer skips the known dead end. We do
+not claim a measured production MTTR improvement; our evidence is
+labelled simulated cases and the cited history. A pilot measuring
+acknowledge/mitigate times is the honest next step.
+
+**Phrase: "production-down speed/value (every minute counts)" — where is it?**
+The alert files itself via API-key webhook with deduplication
+(retries create no duplicate incidents), lands on the Incident
+Command Centre already assigned with SLA clocks running, and the diagnosis
+arrives with evidence and warnings instead of a blank page. We
+quote no invented downtime-cost or MTTR numbers; the value is
+less time re-deriving a known fix, no repeated failed fix, and a
+clear owner and clock from minute zero.

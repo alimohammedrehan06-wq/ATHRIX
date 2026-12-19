@@ -3,8 +3,9 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v4,
-> 16 tables including ML model/evaluation/prediction records; see
+> glow or gradients. The database is complete local SQLite (schema v5,
+> 25 tables including ML model/evaluation/prediction records and the
+> advanced-build tables; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
@@ -39,6 +40,49 @@ Missing / Blocked**.
 > not to the 2026-12-17 verification itself. Do not claim more than
 > that run shows: synthetic data, throwaway bank, reported from
 > Rehan's laptop, not re-run in this workspace.
+
+## Advanced-build compliance checklist — phrase by phrase
+
+Each phrase from the problem statement, mapped to where a judge can
+see it (UI page), what backs it (API endpoint), and how it is tested.
+Test names below are real tests in tests/test_advanced_backend.py / test_advanced_frontend.py
+must be recorded with its real test name/result by the coordinator
+before submission — do not quote it as passed until then. Final
+suite size: **387 tests**. Simulated data stays labelled;
+mock memory is bannered TF-IDF, NOT Hindsight; a human confirms every
+outcome and nothing auto-executes.
+
+| # | PDF phrase | UI page | API endpoint | Test evidence | Honest limit |
+|---|---|---|---|---|---|
+| 1 | **remembers past incidents** | Memory Centre + memory item; History; incident detail "recalled experiences" | `POST /api/memory/recall`; `POST /api/incidents/{id}/outcome` (retain); `GET /api/memories` | Existing: `test_e2e_lifecycle_create_retrieve_update_outcomes_recall_reflect`, `test_hindsight_retain_recall_reflect_happy_paths_fake_client`; live Retain/Recall reported 2026-12-17 (`evidence/hindsight-live-2026-12-17.md`) | Recall is a possible lead, not proof; novel incident honestly returns no relevant history |
+| 2 | **root causes** | Incident detail/intelligence (hypotheses vs confirmed root cause); Memory item; Post-mortem editor | `POST /api/incidents/{id}/analysis`; `POST /api/incidents/{id}/postmortem/generate`; `GET /api/incidents/{id}/intelligence` | Existing analysis/guardrail tests (hypothesis labelled, not confirmed); `test_pdf_remembers_past_incidents_root_causes_resolution_steps` (postmortem markdown + root cause) | A hypothesis is never presented as a confirmed root cause; only engineer-confirmed causes are retained as fact |
+| 3 | **resolution steps** | Incident detail (actions timeline, first check, suggested steps); Post-mortem "resolution" section | `POST /api/incidents/{id}/actions`; `POST /api/incidents/{id}/actions/{aid}/attempted`; `POST /api/incidents/{id}/outcome` | Existing: Suggested→Attempted→confirmed transition tests incl. 409 on Suggested→Verified jump; `test_pdf_remembers_past_incidents_root_causes_resolution_steps` | Steps are recorded as attempted/confirmed by a human; ATHRIX does not execute them |
+| 4 | **which runbooks worked (and failed/temporary)** | Runbooks page + runbook detail (effectiveness counts with denominators); Analytics → runbook effectiveness; incident detail runbook panel | `GET /api/runbooks/{id}/effectiveness`; `GET /api/analytics/runbook-effectiveness`; `POST /api/incidents/{id}/runbook-attempts` | `test_pdf_runbooks_worked_failed_temporary_effectiveness_math` | Small samples labelled small; no single score hides the denominator; `temporary` maps to Failed with raw outcome preserved |
+| 5 | **learns from post-mortems** | Post-mortem editor (generate → edit → publish); Memory Centre (retained lesson); next similar incident's warning/lead panel | `POST /api/incidents/{id}/postmortem/generate`; `PATCH /api/postmortems/{id}`; `POST /api/postmortems/{id}/publish` (retain, or outbox if Hindsight down) | `test_pdf_postmortem_learning_retained_and_recalled` + outbox retry test | Draft invents nothing (missing sections say so); lesson is only as true as human review; queued ≠ learned until retain delivers |
+| 6 | **suggests faster fixes for similar issues** | New incident → diagnosis (suggested fix + first check + evidence); Memory On vs Off; Deploy risk (Tools) | `POST /api/incidents` (recall+reflect); `POST /api/incidents/{id}/analysis`; `POST /api/deploys/risk-check`; `GET /api/incidents/{id}/intelligence` (similar graph) | Existing: differently worded recall + Do-NOT guardrail tests; caveated simulated benchmark `GET /api/benchmark`; `test_pdf_faster_fix_suggestion_time_saved_estimate` | "Faster" is not a measured production MTTR claim; evidence is simulated cases + cited history. Say "starts from the verified fix instead of the failed one", not a percentage |
+| 7 | **production-down speed/value (every minute counts)** | Incident Command Centre (SLA clocks, assignment, escalation, SELF-HEAL/FUTUREGUARD panels); webhook-filed incident appearing owned + clock running; Notifications | `POST /api/ingest/alerts` (API-key, dedup); `GET /api/command/board`; `POST /api/incidents/{id}/assign` / `/escalate` / `/workflow`; `GET /api/ready` | `test_pdf_production_down_speed_sla_ack_timer_time_to_suggestion` + ingest dedup test (duplicate:true) | No invented downtime-cost or MTTR numbers. Value claim is qualitative: less time re-deriving a known fix, no repeated failed fix, clear owner + clock. Measure real times in a pilot before quantifying |
+
+Reading the table top to bottom is the demo: an incident arrives
+fast (7), memory recalls past incidents with root causes and
+resolution steps (1–3), runbook evidence says what worked and what
+was temporary (4), the suggestion starts from the verified fix (6),
+and the post-mortem makes the next incident smarter (5).
+
+## SHIELD / SELF-HEAL / FUTUREGUARD compliance (2026-12-19)
+
+| Layer | UI page | API endpoint | Honest limit |
+|---|---|---|---|
+| Incident Command Centre | Dashboard heading + live summary | `GET /api/command-centre` | Actual / predicted / simulated separate, never blended |
+| ATHRIX SHIELD | Settings security posture + Security Monitor | `GET /api/shield/status` | Suspicious ≠ confirmed breach; no secret values; not unhackable |
+| ATHRIX SELF-HEAL | Command Centre health panel | `GET /api/selfheal/status`, `POST /api/selfheal/recover` | Healthy/Degraded/Recovering/Unavailable measured; human-approved allowlisted recovery; no 100% uptime claim |
+| ATHRIX FUTUREGUARD | Command + Intelligence "WHAT COULD BREAK NEXT?" | `GET /api/futureguard`, `POST /api/futureguard/ack`, `POST /api/futureguard/outcome` | Predicted ≠ confirmed; risk level + signals/evidence/checklist; no invented percentage; only verified outcomes retained |
+| Dependency Risk Map | Intelligence blast-radius section | `GET /api/dependencies/risk-map` | Potential downstream impact, not guaranteed; labelled fallback if endpoint empty/down |
+
+Implementation report (completed / partial / unimplemented +
+remaining risks) and final test count token **387**:
+`HANDOFF_REPORT.md`. Frontend static tests:
+`tests/test_advanced_frontend.py` (SHIELD/SELF-HEAL/FUTUREGUARD/
+Dependency Risk Map/Command Centre labels + endpoints).
 
 ## Rehan's 4-point priority checklist (lead summary)
 

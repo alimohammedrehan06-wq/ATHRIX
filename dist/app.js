@@ -15,7 +15,8 @@ const state = {
   config: null, boot: null, routeSeq: 0,
   analysisCache: new Map(), // incident id -> {analysis, diagnosis, compare}
   history: { q: "", status: "", severity: "", service: "", environment: "",
-             from: "", to: "", sort: "updated", dir: -1, page: 1 },
+             workflow_stage: "", from: "", to: "", sort: "updated", dir: -1, page: 1 },
+  notificationsUnread: null, // null = not loaded yet; bootstrap may seed it
   analytics: { from: "", to: "" },
   newRequestId: null, scenarioRequestIds: {},
   outcomeRequestIds: {}, // incident id -> stable id until that outcome succeeds
@@ -68,6 +69,11 @@ const ICON_PATHS = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.2A2.6 2.6 0 1 1 12 12.5v1.5"/><path d="M12 17.2h.01"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   alert: '<path d="M12 4L2.8 20h18.4z"/><path d="M12 10v4.5M12 17.4h.01"/>',
+  command: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/>',
+  intelligence: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="8" r="2.6"/><circle cx="10" cy="18" r="2.6"/><path d="M8.3 7.2l7 .5M7.2 8.4l1.8 7M16.4 10.2l-4.2 5.6"/>',
+  runbooks: '<path d="M5 4h13a1 1 0 0 1 1 1v15H6a1 1 0 0 1-1-1z"/><path d="M5 16.5A1.5 1.5 0 0 1 6.5 15H19"/><path d="M9 8h6M9 11h4"/>',
+  integrations: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICON_PATHS[name] || ""}</svg>`;
 const requestIdOf = (e) => (e && (e.requestId || e.request_id)) || null;
@@ -567,7 +573,11 @@ function upsert(list, row) {
   const i = state.boot[list].findIndex((x) => sameId(x.id, row.id));
   if (i >= 0) state.boot[list][i] = row; else state.boot[list].push(row);
 }
-async function refreshBoot() { state.boot = await PKApi.bootstrap(); }
+async function refreshBoot() {
+  state.boot = await PKApi.bootstrap();
+  const seeded = state.boot && state.boot.notifications_unread;
+  if (typeof seeded === "number") state.notificationsUnread = seeded;
+}
 
 function setBusy(btn, busy, busyText) {
   if (!btn) return;
@@ -586,9 +596,13 @@ const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
 
 /* ---------- shell & routing ---------- */
 const NAV = [
-  ["", "Overview", "overview"], ["new", "New incident", "new"],
-  ["history", "Investigation history", "history"], ["memory", "Memory Centre", "memory"],
-  ["analytics", "Analytics", "analytics"], ["tools", "Deploy risk & benchmark", "tools"],
+  ["", "Command Centre", "command"], ["new", "New incident", "new"],
+  ["history", "Investigation history", "history"],
+  ["intelligence", "Intelligence", "intelligence"],
+  ["runbooks", "Runbooks", "runbooks"], ["memory", "Memory Centre", "memory"],
+  ["analytics", "Analytics", "analytics"],
+  ["integrations", "Integrations", "integrations"],
+  ["tools", "Deploy risk & benchmark", "tools"],
   ["settings", "Settings & status", "settings"], ["help", "Help & about", "help"],
 ];
 /* Hint text is programmatically tied to its input, not just next to it. */
@@ -625,6 +639,7 @@ function shell(active, title, bodyHtml) {
         <button class="btn btn-small nav-toggle" id="navToggle" aria-expanded="false" aria-controls="sidebar">${icon("menu")}<span>Menu</span></button>
         <span class="topbar-context">${esc(title)}</span>${modePills()}
         <span class="spacer"></span>
+        ${notificationsBellHtml()}
         <button class="btn btn-small" id="refreshBtn" title="One consolidated bootstrap call">Refresh data</button>
         <button class="btn btn-small btn-ghost" id="logoutBtn">Sign out</button>
       </header>
@@ -650,10 +665,17 @@ function shell(active, title, bodyHtml) {
   };
   $$(".side-nav a").forEach((a) => a.addEventListener("click", () => setNav(false)));
   wireHints();
+  const bell = $("#notificationsBell");
+  if (bell) bell.onclick = (ev) => {
+    const section = $("#notificationsSection");
+    if (section) { ev.preventDefault(); section.scrollIntoView();
+      section.setAttribute("tabindex", "-1"); section.focus(); }
+  };
   $("#logoutBtn").onclick = async () => {
     try { await PKApi.logout(); } catch (e) { /* local sign-out regardless */ }
     PKApi.clearToken(); state.boot = null; state.analysisCache.clear();
     state.retainEvidence.clear(); state.outcomeRequestIds = {};
+    state.notificationsUnread = null;
     toast("Signed out."); location.hash = "#/login";
   };
   $("#refreshBtn").onclick = async (e) => {
@@ -764,7 +786,7 @@ function authPage(mode) {
 
 /* ---------- overview ---------- */
 function overviewPage() {
-  const b = boot(), inc = b.incidents, mem = b.memories;
+  const b = boot(), inc = b.incidents, mem = b.memories, seq = state.routeSeq;
   const open = inc.filter((i) => i.status === "open");
   const attention = open.filter((i) => ["critical", "high"].includes(i.severity));
   const seed = mem.filter(isSeedMemory), live = mem.filter((m) => !isSeedMemory(m));
@@ -775,8 +797,8 @@ function overviewPage() {
   const vol = volumeRows(inc);
   const metric = (v, l, n) => `<div class="metric"><div class="metric-label">${esc(l)}</div>
     <div class="metric-value">${esc(v)}</div><div class="metric-note">${esc(n)}</div></div>`;
-  shell("", "Overview", `
-    ${pageHead("Overview", "Honest counts from your organisation's actual records. Incidents and retained memories are different populations and are never blended.")}
+  shell("", "Incident Command Centre", `
+    ${pageHead("Incident Command Centre", "What needs a human now: actual incidents, SLA risk, ATHRIX SELF-HEAL health, security alerts and ATHRIX FUTUREGUARD predictions — actual, predicted and simulated kept visibly separate. Incidents and retained memories are different populations and are never blended. ATHRIX recommends and warns; the engineer decides, applies and verifies every fix.")}
     <div class="metrics">
       ${metric(inc.length, "Total incidents", "Incidents submitted in this organisation")}
       ${metric(open.length, "Currently open", "Status: open")}
@@ -784,9 +806,16 @@ function overviewPage() {
       ${metric(attention.length, "Requiring attention", "Defined here as: open AND severity critical or high")}
       ${metric(mem.length, "Retained memories", `${seed.length} simulated seed stories · ${live.length} live confirmed outcomes`)}
     </div>
-    <p class="btn-row"><a class="btn ${inc.length ? "btn-primary" : ""}" href="#/new">Submit new incident</a>
+    <p class="btn-row" aria-label="Quick actions"><a class="btn ${inc.length ? "btn-primary" : ""}" href="#/new">Submit new incident</a>
       <a class="btn" href="#/history">View investigation history</a>
+      <a class="btn" href="#/intelligence">Intelligence</a>
+      <a class="btn" href="#/runbooks">Runbooks that worked</a>
+      <a class="btn" href="#/integrations">Integrations</a>
       <a class="btn" href="#/memory">Open Memory Centre</a></p>
+    ${commandCentrePanelHtml()}
+    ${commandExtrasHtml(inc)}
+    ${futureGuardPanelHtml("command")}
+    ${selfHealPanelHtml()}
     ${!inc.length ? `<section class="card"><h2>No incidents yet</h2>
       <p>This is a genuine first-use state — no KPI has been invented to fill it.
       ${mem.length ? `Your memory bank holds ${esc(mem.length)} labelled simulated stories to recall from, but they are not your incidents.` : "Your memory bank is empty too."}</p>
@@ -796,9 +825,10 @@ function overviewPage() {
     <section class="card"><h2>Recent incidents</h2><div class="table-wrap"><table>
       <caption class="sr-only">Six most recently updated incidents</caption>
       <thead><tr><th scope="col">Incident</th><th scope="col">Severity</th><th scope="col">Component</th>
-      <th scope="col">Status</th><th scope="col">Last updated</th></tr></thead><tbody>
+      <th scope="col">Status</th><th scope="col">Workflow</th><th scope="col">SLA</th><th scope="col">Last updated</th></tr></thead><tbody>
       ${recent.map((i) => `<tr><td><a href="${incidentLink(i)}">#${esc(i.id)} ${esc(i.title)}</a> ${simBadge(isSimulatedIncident(i))}</td>
         <td>${sevBadge(i.severity)}</td><td>${esc(i.service)}</td><td>${statusBadge(i.status)}</td>
+        <td>${workflowBadge(i.workflow_stage)}</td><td>${slaBadge(i)}</td>
         <td>${esc(fmtTime(i.updated_at_text))}</td></tr>`).join("")}
       </tbody></table></div></section>
     <div class="grid">
@@ -822,6 +852,13 @@ function overviewPage() {
           ${s.query_summary ? `<br><span class="mut">${esc(s.query_summary)}</span>` : ""}</li>`).join("")}</ul>`
         : `<p class="mut">No recall, reflect or retain has run in this server process yet.</p>`}
     </section>`);
+  wireSelfHealButtons(seq);
+  (async () => {
+    await loadCommandCentrePanel(seq);
+    await loadFutureGuardPanel(seq, "command");
+    await loadSelfHealPanel(seq);
+    await wireNotifications(seq);
+  })();
 }
 
 /* ---------- new incident ---------- */
@@ -1293,6 +1330,8 @@ function incidentPage(id) {
       <h1>#${esc(inc.id)} ${esc(inc.title)}</h1>
       <p class="btn-row">${statusBadge(inc.status)} ${sevBadge(inc.severity)}
         <span class="badge">${esc(inc.service)}</span> <span class="badge">${esc(titleCase(inc.environment))}</span>
+        ${priorityBadge(inc.priority)} ${workflowBadge(inc.workflow_stage)} ${slaBadge(inc)}
+        ${inc.escalation_level ? `<span class="badge badge-escalated">Escalation level ${esc(inc.escalation_level)}</span>` : ""}
         ${simBadge(isSimulatedIncident(inc))}
         <button class="btn btn-small btn-ghost" id="copyId">Copy incident ID</button></p></div>
     <section class="card"><h2>Incident record</h2>
@@ -1303,11 +1342,17 @@ function incidentPage(id) {
         <dt>Created</dt><dd>${esc(fmtTime(inc.created_at_text))}</dd>
         <dt>Last updated</dt><dd>${esc(fmtTime(inc.updated_at_text))}</dd>
         <dt>Reporter</dt><dd>${esc(inc.created_by_name || "not recorded")}</dd>
+        <dt>Priority</dt><dd>${esc(inc.priority ? titleCase(inc.priority) : "not recorded")}</dd>
+        <dt>Assignee</dt><dd>${esc(inc.assignee_name || inc.assignee_email || "Unassigned")}${inc.assignee_name && inc.assignee_email ? ` · ${esc(inc.assignee_email)}` : ""}</dd>
+        <dt>Workflow stage</dt><dd>${esc(inc.workflow_stage ? titleCase(inc.workflow_stage) : "not recorded")}</dd>
+        <dt>Escalation level</dt><dd>${esc(inc.escalation_level ?? "0")}</dd>
+        <dt>SLA due</dt><dd>${esc(inc.sla && inc.sla.due_at ? fmtTime(inc.sla.due_at) : "not recorded")} ${slaBadge(inc)}</dd>
         <dt>Recent change</dt><dd>${esc(inc.recent_change || "none recorded")}</dd>
       </dl>
       <h3>Description / symptoms</h3><p>${esc(inc.description || inc.symptoms)}</p>
       <h3>Submitted logs (redacted before storage)</h3>${logsHtml(inc.logs)}
     </section>
+    ${incidentOpsHtml(inc)}
     <div id="analysisArea">${cached ? analysisHtml(cached) : `
       <section class="card"><h2>Intelligence</h2>
         <p>Analysis is not loaded for this incident in this session. Running it makes one consolidated
@@ -1521,6 +1566,7 @@ function incidentPage(id) {
       dialog.close(); setBusy(e.currentTarget, false); showError($("#outcomeOut"), err);
     }
   };
+  wireIncidentOps(inc, seq);
 }
 
 /* ---------- Memory Centre ---------- */
@@ -1694,11 +1740,11 @@ function memoryItemPage(key) {
 
 /* ---------- history ---------- */
 function historyPage() {
-  const b = boot(), h = state.history;
+  const b = boot(), h = state.history, seq = state.routeSeq;
   const services = [...new Set(b.incidents.map((i) => i.service).filter(Boolean))].sort();
   const opt = (v, cur, label) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label || titleCase(v))}</option>`;
   shell("history", "Investigation history", `
-    ${pageHead("Investigation history", "Your organisation's incidents only, filtered client-side from the one loaded bootstrap — searching costs no API calls. Retained seed memories are a separate population, listed below the table, never mixed into it.")}
+    ${pageHead("Investigation history", "Your organisation's incidents only. The filter bar works instantly on loaded records; Search server runs the same filters through the paginated backend search. Saved views keep a filter set for your team, and exports download exactly what the backend returns. Retained seed memories are a separate population, never mixed into the table.")}
     <section class="card">
       <form id="filterForm" class="filters">
         ${field("h-q", "Search", `<input id="h-q" name="q" type="search" value="${esc(h.q)}" placeholder="Title, component, description, ID">`)}
@@ -1710,11 +1756,28 @@ function historyPage() {
           ${services.map((s) => opt(s, h.service, s)).join("")}</select>`)}
         ${field("h-env", "Environment", `<select id="h-env" name="environment"><option value="">All</option>
           ${(cfg().environments || []).map((e) => opt(e, h.environment)).join("")}</select>`)}
+        ${field("h-workflow", "Workflow stage", `<select id="h-workflow" name="workflow_stage"><option value="">All</option>
+          ${WORKFLOW_STAGES.map((stage) => opt(stage, h.workflow_stage)).join("")}</select>`)}
         ${field("h-from", "Occurred/created from", `<input id="h-from" name="from" type="date" value="${esc(h.from)}">`)}
         ${field("h-to", "To", `<input id="h-to" name="to" type="date" value="${esc(h.to)}">`)}
         <div class="field"><span class="field-spacer" aria-hidden="true"></span><button class="btn" type="button" id="resetFilters">Reset filters</button></div>
       </form>
+      <p class="btn-row" aria-label="History actions">
+        <button class="btn" type="button" id="serverSearchBtn">Search server (paginated)</button>
+        <button class="btn" type="button" id="exportIncidentsCsv">Export incidents CSV</button>
+        <button class="btn" type="button" id="exportIncidentsJson">Export incidents JSON</button></p>
+      <div id="historyActionOut" aria-live="polite"></div>
+      <div id="serverResults"></div>
       <div id="historyResults"></div>
+    </section>
+    <section class="card"><h2>Saved views</h2>
+      <p class="hint">Save the current search, component, severity, status and workflow filters as a named view, then apply it in one click.</p>
+      <form id="savedViewForm" class="form" novalidate>
+        ${field("sv-name", "View name" + req, `<input id="sv-name" name="name" required maxlength="120" placeholder="e.g. Open critical, payments">`)}
+        <div class="field"><span class="field-spacer" aria-hidden="true"></span>
+          <button class="btn btn-primary" type="submit">Save current filters as view</button></div>
+      </form>
+      <div id="savedViewsArea" aria-live="polite"><p class="loading" role="status">Loading saved views…</p></div>
     </section>
     <section class="card"><h2>Retained memories (separate population)</h2>
       <p class="hint">${esc(b.memories.length)} memories — ${esc(b.memories.filter(isSeedMemory).length)} simulated seed stories,
@@ -1728,6 +1791,7 @@ function historyPage() {
       return (!q || [i.id, i.title, i.service, i.description, i.symptoms].join(" ").toLowerCase().includes(q))
         && (!h.status || i.status === h.status) && (!h.severity || i.severity === h.severity)
         && (!h.service || i.service === h.service) && (!h.environment || i.environment === h.environment)
+        && (!h.workflow_stage || i.workflow_stage === h.workflow_stage)
         && (!h.from || (d && d >= h.from)) && (!h.to || (d && d <= h.to));
     });
     const key = { id: (i) => Number(i.id) || 0, title: (i) => i.title || "", service: (i) => i.service || "",
@@ -1744,11 +1808,12 @@ function historyPage() {
          <p class="btn-row">${b.incidents.length ? "" : `<a class="btn btn-primary" href="#/new">Submit new incident</a>`}</p>`
       : `<p class="hint" role="status">${esc(rows.length)} incident(s) · page ${esc(h.page)} of ${esc(pages)}</p>
         <div class="table-wrap"><table><caption class="sr-only">Incidents matching the current filters, sortable columns</caption><thead><tr>${th("id", "ID")}${th("title", "Title")}${th("service", "Component")}
-        ${th("severity", "Severity")}<th scope="col">Environment</th>${th("status", "Status")}${th("updated", "Last updated")}</tr></thead>
+        ${th("severity", "Severity")}<th scope="col">Environment</th>${th("status", "Status")}<th scope="col">Workflow</th><th scope="col">SLA</th>${th("updated", "Last updated")}</tr></thead>
         <tbody>${page.map((i) => `<tr><td>#${esc(i.id)}</td>
           <td><a href="${incidentLink(i)}">${esc(i.title)}</a> ${simBadge(isSimulatedIncident(i))}</td>
           <td>${esc(i.service)}</td><td>${sevBadge(i.severity)}</td><td>${esc(titleCase(i.environment))}</td>
-          <td>${statusBadge(i.status)}</td><td>${esc(fmtTime(i.updated_at_text))}</td></tr>`).join("")}</tbody></table></div>
+          <td>${statusBadge(i.status)}</td><td>${workflowBadge(i.workflow_stage)}</td><td>${slaBadge(i)}</td>
+          <td>${esc(fmtTime(i.updated_at_text))}</td></tr>`).join("")}</tbody></table></div>
         <nav class="pagination" aria-label="History pages">
           <button class="btn btn-small" id="prevPage" ${h.page <= 1 ? "disabled" : ""}>Previous</button>
           <span>Page ${esc(h.page)} of ${esc(pages)}</span>
@@ -1769,10 +1834,11 @@ function historyPage() {
   });
   $("#filterForm").onsubmit = (ev) => ev.preventDefault();
   $("#resetFilters").onclick = () => {
-    Object.assign(h, { q: "", status: "", severity: "", service: "", environment: "", from: "", to: "", page: 1 });
+    Object.assign(h, { q: "", status: "", severity: "", service: "", environment: "", workflow_stage: "", from: "", to: "", page: 1 });
     render(true);
   };
   draw();
+  wireHistoryExtras(seq);
 }
 
 /* ---------- analytics ---------- */
@@ -1983,6 +2049,7 @@ function settingsPage() {
         <dt>Organisation</dt><dd>${esc((b.organisation && b.organisation.name) || "")}</dd>
         <dt>Signed in as</dt><dd>${esc((b.user && b.user.name) || "")} · ${esc((b.user && b.user.email) || "")}</dd>
       </dl></section>
+    ${shieldPanelHtml()}
     <section class="card"><h2>Display preferences (this browser only)</h2>
       <p class="hint">Stored in this browser's local storage and applied immediately. Not an account setting; no incident data is stored.</p>
       <form id="prefsForm" class="form">
@@ -2005,6 +2072,20 @@ function settingsPage() {
       </form><div id="pwOut" aria-live="polite"></div></section>
     <section class="card"><h2>Two-factor authentication (MFA)</h2>
       <div id="mfaArea"><p class="hint">Checking MFA status…</p></div></section>
+    <section class="card"><h2>Organisation settings</h2>
+      <p class="hint">Require MFA for everyone in this organisation, and set how long records are retained. Saving is a human decision — nothing changes until you press save.</p>
+      <div id="orgSettingsArea" aria-live="polite"><p class="loading" role="status">Loading organisation settings…</p></div></section>
+    <section class="card"><h2>Active sessions</h2>
+      <p class="hint">Revoke a session you do not recognise. Your current session is marked and cannot be revoked here — use Sign out instead.</p>
+      <div id="sessionsArea" aria-live="polite"><p class="loading" role="status">Loading sessions…</p></div></section>
+    <section class="card"><h2>Audit log</h2>
+      <p class="hint">Who changed what, in order. Export downloads the backend audit export as CSV.</p>
+      <p class="btn-row"><button class="btn" type="button" id="exportAuditBtn">Export audit CSV</button></p>
+      <div id="auditArea" aria-live="polite"><p class="loading" role="status">Loading audit log…</p></div></section>
+    <section class="card"><h2>Notification outbox</h2>
+      <p class="hint">Queued outbound notifications (for example memory retains or alerts waiting to send). Retry asks the backend to try again — it never invents a delivery.</p>
+      <p class="btn-row"><button class="btn" type="button" id="outboxRetryBtn">Retry outbox</button></p>
+      <div id="outboxArea" aria-live="polite"><p class="loading" role="status">Loading outbox…</p></div></section>
     <section class="card"><h2>Simulated demo data</h2>
       <p>Seed the 78 labelled simulated stories into this organisation. Idempotent: existing stories are skipped.
       They become memories, not incidents, and stay labelled simulated.</p>
@@ -2121,6 +2202,7 @@ function settingsPage() {
       render(true);
     } catch (err) { showError($("#seedOut"), err); setBusy(e.currentTarget, false); }
   };
+  wireSettingsExtras(seq);
 }
 
 function helpPage() {
@@ -2153,6 +2235,20 @@ function helpPage() {
         data is real local SQLite; mock memory is not Hindsight; configured is not verified.</li>
         <li>Never paste secrets or personal data. Backend redaction is a safety net, not a compliance product.</li>
       </ul></section>
+    <section class="card"><h2>SHIELD, SELF-HEAL and FUTUREGUARD</h2>
+      <ul>
+        <li><b>ATHRIX SHIELD</b> (Settings) shows security posture and Security Monitor
+        alerts. Suspicious is not confirmed, and no secret value is ever shown.</li>
+        <li><b>ATHRIX SELF-HEAL</b> (Incident Command Centre) shows measured health —
+        Healthy, Degraded, Recovering or Unavailable — and only allowlisted, reversible
+        recovery a human approves. It does not promise 100% uptime.</li>
+        <li><b>ATHRIX FUTUREGUARD</b> asks WHAT COULD BREAK NEXT? from remembered
+        history and current signals. A prediction is not a confirmed incident, risk is
+        shown as a level with evidence, and no percentage is invented.</li>
+        <li><b>Dependency Risk Map</b> (Intelligence) shows blast radius: what depends
+        on what, and what to check first if a service breaks.</li>
+      </ul></section>
+    ${pdfComplianceHtml(null)}
     ${persistenceHtml()}
     <section class="card"><h2>Team ATHRIX</h2>
       <ul>${(c.team || []).map((t) => `<li><b>${esc(t.name)}</b> — ${esc(t.role)}</li>`).join("")}</ul>
@@ -2161,8 +2257,2247 @@ function helpPage() {
 
 function notFoundPage(msg) {
   shell("", "Not found", `${pageHead("Page not found", msg || "That route does not exist in ATHRIX.")}
-    <p class="btn-row"><a class="btn btn-primary" href="#/">Go to overview</a>
+    <p class="btn-row"><a class="btn btn-primary" href="#/">Go to Incident Command Centre</a>
     <a class="btn" href="#/history">Investigation history</a></p>`);
+}
+
+/* ---------- advanced operations ----------
+   Command, Intelligence, Runbooks and Integrations, plus the incident
+   response controls. Same rules as the rest of ATHRIX: human-in-the-loop
+   (the agent recommends and warns; the engineer decides, applies and
+   verifies), every dynamic value escaped, sequential calls only (no
+   parallel fan-out, no polling), and every section has its own loading,
+   empty and error-with-retry state so one failing endpoint never blanks
+   a page. Backend payloads are read defensively: a list may arrive as a
+   bare array or under items/results, and optional fields render an
+   honest "not reported" instead of crashing. */
+const WORKFLOW_STAGES = ["new", "acknowledged", "investigating", "mitigated",
+  "escalated", "resolved"];
+const WORKFLOW_ACTIONS = [
+  ["acknowledged", "Acknowledge"], ["investigating", "Start investigating"],
+  ["mitigated", "Mark mitigated"], ["escalated", "Escalate"],
+];
+const asList = (payload, keys) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  for (const key of (keys || ["items", "results", "data"]))
+    if (Array.isArray(payload[key])) return payload[key];
+  return [];
+};
+const pick = (obj, keys, fallback) => {
+  if (!obj || typeof obj !== "object") return fallback;
+  for (const key of keys)
+    if (obj[key] !== undefined && obj[key] !== null && obj[key] !== "") return obj[key];
+  return fallback;
+};
+const numVal = (value) => {
+  const num = Number(value);
+  return value === null || value === undefined || value === "" || !isFinite(num)
+    ? null : num;
+};
+const pctText = (rate) => {
+  const num = numVal(rate);
+  if (num === null) return "not reported";
+  return Math.round(num <= 1 ? num * 100 : num) + "%";
+};
+const minutesText = (mins) => {
+  const num = numVal(mins);
+  if (num === null) return "not reported";
+  const abs = Math.abs(Math.round(num));
+  if (abs < 60) return abs + " min";
+  const hrs = Math.floor(abs / 60), rest = abs % 60;
+  return hrs + " h" + (rest ? " " + rest + " min" : "");
+};
+const loadingHtml = (label) =>
+  `<p class="loading" role="status">Loading ${esc(label)}…</p>`;
+const emptyHtml = (text) => `<p class="empty">${esc(text)}</p>`;
+function sectionErrorHtml(err, retryLabel) {
+  return `${errorHtml(err)}<p class="btn-row"><button class="btn" type="button" data-retry>${esc(retryLabel || "Retry")}</button></p>`;
+}
+function wireRetry(area, fn) {
+  const btn = area && $("[data-retry]", area);
+  if (btn) btn.onclick = () => fn();
+}
+/* Destructive controls arm first, then act — no accidental one-click
+   revoke/delete, and the armed label says exactly what will happen. */
+function armConfirm(btn, armedLabel, action) {
+  if (btn.dataset.armed === "1") { action(); return; }
+  btn.dataset.armed = "1";
+  btn.dataset.label = btn.textContent;
+  btn.textContent = armedLabel;
+  btn.classList.add("btn-danger");
+  setTimeout(() => {
+    if (btn.isConnected && btn.dataset.armed === "1") {
+      btn.dataset.armed = ""; btn.textContent = btn.dataset.label;
+      btn.classList.remove("btn-danger");
+    }
+  }, 6000);
+}
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(String(text)); toast(what + " copied."); }
+  catch (err) { toast("Copy unavailable in this browser — select the text and copy it manually.", "error"); }
+}
+/* Export payloads arrive as {filename, content} or {items}; either way
+   the file is built locally as a Blob, so no export URL is ever opened
+   and the session stays in the central API client. */
+function downloadPayload(payload, fallbackName, format) {
+  let content = payload && typeof payload.content === "string" ? payload.content : null;
+  if (content === null) {
+    const items = asList(payload);
+    if (format === "csv" && items.length) {
+      const cols = Object.keys(items[0]);
+      const cell = (val) => '"' + String(val ?? "").replaceAll('"', '""') + '"';
+      content = [cols.join(",")].concat(items.map((row) =>
+        cols.map((col) => cell(typeof row[col] === "object" && row[col] !== null
+          ? JSON.stringify(row[col]) : row[col])).join(","))).join("\n");
+    } else {
+      content = JSON.stringify(items.length ? items : payload, null, 2);
+    }
+  }
+  const name = String(pick(payload, ["filename", "file_name"], fallbackName))
+    .replace(/[^\w.\- ]/g, "_");
+  const type = format === "csv" ? "text/csv" : "application/json";
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url; link.download = name;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return name;
+}
+async function runExport(btn, out, call, fallbackName, format) {
+  setBusy(btn, true, "Preparing export…");
+  try {
+    const payload = await call();
+    const name = downloadPayload(payload, fallbackName, format);
+    toast("Export downloaded: " + name);
+    if (out) out.innerHTML = `<div class="alert alert-success" role="status">Export downloaded as <b>${esc(name)}</b>.</div>`;
+  } catch (err) {
+    if (out) showError(out, err); else toast(errorMessage(err), "error");
+  } finally { setBusy(btn, false); }
+}
+
+/* ---------- SLA / workflow / priority / verdict badges ---------- */
+function slaState(incident) {
+  const sla = incident && incident.sla;
+  if (!sla || typeof sla !== "object") return { kind: "none", mins: null };
+  const mins = numVal(sla.minutes_remaining);
+  if (sla.breached === true || (mins !== null && mins < 0))
+    return { kind: "breached", mins };
+  if (mins !== null && mins <= 60 && incident.status !== "resolved")
+    return { kind: "at-risk", mins };
+  return { kind: "ok", mins };
+}
+function slaBadge(incident) {
+  const sla = slaState(incident);
+  if (sla.kind === "none") return `<span class="badge">SLA not reported</span>`;
+  if (sla.kind === "breached")
+    return `<span class="badge badge-sla-breached">SLA breached${sla.mins !== null ? " by " + esc(minutesText(sla.mins)) : ""}</span>`;
+  if (sla.kind === "at-risk")
+    return `<span class="badge badge-sla-risk">SLA at risk — ${esc(minutesText(sla.mins))} left</span>`;
+  return `<span class="badge badge-sla-ok">SLA ${sla.mins !== null ? esc(minutesText(sla.mins)) + " left" : "on track"}</span>`;
+}
+const workflowBadge = (stage) => stage
+  ? `<span class="badge badge-workflow badge-workflow-${esc(WORKFLOW_STAGES.includes(stage) ? stage : "other")}">Workflow: ${esc(titleCase(stage))}</span>`
+  : `<span class="badge">Workflow not reported</span>`;
+const priorityBadge = (priority) => priority
+  ? `<span class="badge badge-priority-${esc(["critical", "high", "medium", "low"].includes(priority) ? priority : "other")}">Priority: ${esc(titleCase(priority))}</span>`
+  : "";
+const verdictBadge = (verdict) => {
+  const known = ["proven", "mixed", "risky", "untested"].includes(verdict)
+    ? verdict : "untested";
+  const sym = { proven: "✓", mixed: "◐", risky: "✕", untested: "?" }[known];
+  return `<span class="badge badge-verdict-${esc(known)}"><span aria-hidden="true">${sym}</span> ${esc(titleCase(known))}</span>`;
+};
+
+/* ---------- notifications ---------- */
+function unreadCount() {
+  if (state.notificationsUnread !== null) return state.notificationsUnread;
+  const seeded = numVal(boot().notifications_unread);
+  return seeded === null ? 0 : seeded;
+}
+function notificationsBellHtml() {
+  const count = unreadCount();
+  return `<a class="btn btn-small bell-btn" id="notificationsBell" href="#/"
+    aria-label="Notifications${count ? ", " + esc(count) + " unread" : ", none unread"}">${icon("bell")}<span>Notifications</span>${count ? `<span class="bell-count" aria-hidden="true">${esc(count > 99 ? "99+" : count)}</span>` : ""}</a>`;
+}
+function refreshBell() {
+  const bell = $("#notificationsBell");
+  if (!bell) return;
+  const count = unreadCount();
+  bell.setAttribute("aria-label",
+    "Notifications" + (count ? ", " + count + " unread" : ", none unread"));
+  let badge = $(".bell-count", bell);
+  if (count && !badge) {
+    badge = document.createElement("span");
+    badge.className = "bell-count"; badge.setAttribute("aria-hidden", "true");
+    bell.appendChild(badge);
+  }
+  if (badge) {
+    if (count) badge.textContent = count > 99 ? "99+" : String(count);
+    else badge.remove();
+  }
+}
+function notificationHtml(note) {
+  const title = pick(note, ["title", "subject", "kind"], "Notification");
+  const body = pick(note, ["message", "body", "detail", "text"], "");
+  const at = pick(note, ["created_at", "created_at_text", "at"], "");
+  const unread = !(note.read === true || note.read_at);
+  const incidentId = pick(note, ["incident_id"], null);
+  return `<article class="memory-card${unread ? " note-unread" : ""}">
+    <p><b>${esc(title)}</b> ${unread ? `<span class="badge badge-sla-risk">Unread</span>` : `<span class="badge">Read</span>`}</p>
+    ${body ? `<p>${esc(body)}</p>` : ""}
+    <p class="mut">${esc(at ? fmtTime(at) : "time not reported")}${incidentId !== null
+      ? ` · <a href="#/incident/${encodeURIComponent(incidentId)}">Open incident #${esc(incidentId)}</a>` : ""}</p>
+  </article>`;
+}
+async function wireNotifications(seq) {
+  const area = $("#notificationsArea");
+  if (!area) return;
+  const load = async () => {
+    area.innerHTML = loadingHtml("notifications");
+    try {
+      const payload = await PKApi.listNotifications();
+      if (seq !== state.routeSeq) return;
+      const notes = asList(payload, ["items", "notifications", "results"]);
+      const unread = numVal(pick(payload, ["unread", "unread_count",
+        "notifications_unread"], null));
+      state.notificationsUnread = unread !== null ? unread
+        : notes.filter((note) => !(note.read === true || note.read_at)).length;
+      refreshBell();
+      area.innerHTML = `
+        <p class="hint" role="status">${esc(notes.length)} notification(s) · ${esc(state.notificationsUnread)} unread.</p>
+        ${notes.length ? notes.slice(0, 10).map(notificationHtml).join("")
+          : emptyHtml("No notifications. SLA warnings, assignments and escalations will appear here.")}
+        ${state.notificationsUnread ? `<p class="btn-row"><button class="btn" type="button" id="markReadBtn">Mark all as read</button></p>` : ""}`;
+      const markBtn = $("#markReadBtn", area);
+      if (markBtn) markBtn.onclick = async () => {
+        setBusy(markBtn, true, "Marking read…");
+        try {
+          await PKApi.markNotificationsRead({});
+          state.notificationsUnread = 0; refreshBell();
+          toast("Notifications marked as read.");
+          if (seq === state.routeSeq) load();
+        } catch (err) { toast(errorMessage(err), "error"); setBusy(markBtn, false); }
+      };
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      area.innerHTML = sectionErrorHtml(err, "Retry notifications");
+      wireRetry(area, load);
+    }
+  };
+  return load();
+}
+
+/* ---------- Command dashboard extras ---------- */
+function incidentMiniList(rows, emptyText) {
+  if (!rows.length) return `<p class="mut">${esc(emptyText)}</p>`;
+  return `<ul class="mini-list">${rows.slice(0, 6).map((incident) =>
+    `<li><a href="${incidentLink(incident)}">#${esc(incident.id)} ${esc(incident.title)}</a>
+     ${sevBadge(incident.severity)} ${slaBadge(incident)}
+     <span class="mut">${esc(incident.service || "component not recorded")} · ${esc(incident.assignee_name || incident.assignee_email || "Unassigned")}</span></li>`).join("")}</ul>`;
+}
+function commandExtrasHtml(incidents) {
+  const open = incidents.filter((incident) => incident.status === "open");
+  const withSla = incidents.filter((incident) => slaState(incident).kind !== "none");
+  const breached = open.filter((incident) => slaState(incident).kind === "breached");
+  const atRisk = open.filter((incident) => slaState(incident).kind === "at-risk")
+    .sort((one, two) => (slaState(one).mins ?? 0) - (slaState(two).mins ?? 0));
+  const workflowCounts = counts(open, (incident) =>
+    WORKFLOW_STAGES.includes(incident.workflow_stage)
+      ? incident.workflow_stage : "not reported");
+  const byService = new Map();
+  incidents.forEach((incident) => {
+    const service = incident.service || "(not recorded)";
+    const row = byService.get(service) || { service, total: 0, open: 0 };
+    row.total++; if (incident.status === "open") row.open++;
+    byService.set(service, row);
+  });
+  const recurrence = [...byService.values()]
+    .sort((one, two) => two.open - one.open || two.total - one.total
+      || one.service.localeCompare(two.service)).slice(0, 5);
+  const metricCard = (value, label, note, cls) =>
+    `<div class="metric ${esc(cls || "")}"><div class="metric-label">${esc(label)}</div>
+     <div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;
+  return `
+  <div class="metrics" aria-label="SLA summary">
+    ${metricCard(breached.length, "SLA breached", withSla.length
+      ? "Open incidents past their SLA due time — act on these first."
+      : "No SLA data reported by the backend yet, so this is not proof of safety.",
+      breached.length ? "metric-danger" : "")}
+    ${metricCard(atRisk.length, "SLA at risk", "Open incidents with 60 minutes or less of SLA remaining.",
+      atRisk.length ? "metric-warning" : "")}
+    ${metricCard(open.filter((incident) => !incident.assignee_email && !incident.assignee_name).length,
+      "Unassigned open", "Open incidents with no assignee recorded.")}
+    ${metricCard(open.filter((incident) => incident.workflow_stage === "escalated"
+      || numVal(incident.escalation_level) > 0).length,
+      "Escalated", "Open incidents escalated or above escalation level 0.")}
+  </div>
+  <div class="grid">
+    <section class="card"><h2>SLA breached — needs a human now</h2>
+      ${incidentMiniList(breached, withSla.length
+        ? "No open incident has breached its SLA."
+        : "No SLA data reported for these incidents yet.")}
+    </section>
+    <section class="card"><h2>SLA at risk (60 minutes or less)</h2>
+      ${incidentMiniList(atRisk, "Nothing is inside the last SLA hour right now.")}
+    </section>
+  </div>
+  <div class="grid">
+    <section class="card"><h2>Workflow counts (open incidents)</h2>
+      ${open.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Open incidents by workflow stage</caption>
+        <thead><tr><th scope="col">Workflow stage</th><th scope="col">Open incidents</th></tr></thead>
+        <tbody>${[...workflowCounts.entries()]
+          .sort((one, two) => two[1] - one[1] || one[0].localeCompare(two[0]))
+          .map(([stage, count]) => `<tr><td>${workflowBadge(stage === "not reported" ? "" : stage)}</td><td>${esc(count)}</td></tr>`).join("")}
+        </tbody></table></div>`
+        : `<p class="mut">No open incidents, so no workflow counts.</p>`}
+      <p class="hint">Acknowledge, investigate, mitigate or escalate from the incident page — a human moves every stage.</p>
+    </section>
+    <section class="card"><h2>Recurrence risk — top services</h2>
+      <p class="hint">From loaded records only: services with the most open and total incidents.
+      The Intelligence page shows the backend recurrence-risk analysis.</p>
+      ${recurrence.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Services ranked by open then total incidents</caption>
+        <thead><tr><th scope="col">Service</th><th scope="col">Open</th><th scope="col">Total</th></tr></thead>
+        <tbody>${recurrence.map((row) => `<tr><td>${esc(row.service)}</td><td>${esc(row.open)}</td><td>${esc(row.total)}</td></tr>`).join("")}
+        </tbody></table></div>
+      <p class="btn-row"><a class="btn btn-small" href="#/intelligence">Open Intelligence</a></p>`
+        : `<p class="mut">No incidents yet, so no recurrence pattern can be shown.</p>`}
+    </section>
+  </div>
+  <section class="card" id="notificationsSection"><h2>Notifications</h2>
+    <div id="notificationsArea" aria-live="polite">${loadingHtml("notifications")}</div>
+  </section>`;
+}
+
+/* ---------- incident response controls ---------- */
+function incidentOpsHtml(incident) {
+  const stage = incident.workflow_stage || "";
+  return `
+  <section class="card"><h2>Response control — a human drives this incident</h2>
+    <p class="hint">ATHRIX recommends and warns from memory; it never assigns, escalates or
+    remediates by itself. Every change below is your decision and is recorded.</p>
+    <div class="grid">
+      <div>
+        <h3>Assignment</h3>
+        <p>Currently: <b>${esc(incident.assignee_name || incident.assignee_email || "Unassigned")}</b>${incident.assignee_name && incident.assignee_email ? ` · ${esc(incident.assignee_email)}` : ""}</p>
+        <form id="assignForm" class="form" novalidate>
+          ${field("assign-email", "Assign to (email)" + req,
+            `<input id="assign-email" name="assignee_email" type="email" required maxlength="254"
+              value="${esc(incident.assignee_email || "")}" placeholder="engineer@example.org" autocomplete="email">`,
+            "The assignee must belong to this organisation.", true)}
+          <div class="wide"><button class="btn btn-primary" type="submit">Assign incident</button></div>
+        </form><div id="assignOut" aria-live="polite"></div>
+      </div>
+      <div>
+        <h3>Workflow stage</h3>
+        <p>Current stage: ${workflowBadge(stage)}
+          ${incident.escalation_level ? ` · escalation level ${esc(incident.escalation_level)}` : ""}</p>
+        <p class="btn-row" role="group" aria-label="Move workflow stage">
+          ${WORKFLOW_ACTIONS.map(([value, label]) =>
+            `<button class="btn ${value === "escalated" ? "btn-danger" : ""}" type="button"
+              data-workflow="${esc(value)}" aria-pressed="${stage === value ? "true" : "false"}"
+              ${stage === value ? "disabled" : ""}>${esc(label)}${stage === value ? " (current)" : ""}</button>`).join("")}
+        </p>
+        <div id="workflowOut" aria-live="polite"></div>
+        <h3>Export</h3>
+        <p class="hint">Downloads the organisation incident export from the backend.</p>
+        <p class="btn-row">
+          <button class="btn btn-small" type="button" id="incidentExportCsv">Export incidents CSV</button>
+          <button class="btn btn-small" type="button" id="incidentExportJson">Export incidents JSON</button>
+        </p><div id="incidentExportOut" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card"><h2>Postmortem — learn from this incident</h2>
+    <p class="hint">Generate a draft postmortem from the recorded evidence, review it like an
+    engineer (not a rubber stamp), then save the confirmed learning so future incidents can
+    recall what actually worked and what failed. Mock memory stays labelled mock — NOT Hindsight.</p>
+    <p class="btn-row"><button class="btn" type="button" id="postmortemBtn">Generate / view postmortem</button></p>
+    <div id="postmortemArea" aria-live="polite"></div>
+    <h3>Save postmortem learning</h3>
+    <form id="postmortemForm" class="form" novalidate>
+      ${field("pm-summary", "Summary" + req,
+        `<textarea id="pm-summary" name="summary" required rows="2" maxlength="5000"></textarea>`, "", true)}
+      ${field("pm-cause", "Root cause (engineer-confirmed)",
+        `<textarea id="pm-cause" name="root_cause" rows="2" maxlength="5000"></textarea>`,
+        "Only what the evidence supports — leave blank rather than guessing.", true)}
+      ${field("pm-worked", "What worked",
+        `<textarea id="pm-worked" name="what_worked" rows="2" maxlength="5000"></textarea>`, "", true)}
+      ${field("pm-failed", "What failed",
+        `<textarea id="pm-failed" name="what_failed" rows="2" maxlength="5000"></textarea>`,
+        "Failed and temporary fixes are valuable memory too — record them honestly.", true)}
+      ${field("pm-actions", "Action items (one per line)",
+        `<textarea id="pm-actions" name="action_items" rows="3" maxlength="5000"></textarea>`, "", true)}
+      <div class="field wide"><label class="check"><input type="checkbox" name="engineer_confirmed">
+        <span><b>I reviewed this postmortem as the engineer.</b> Save it as learning for future incidents.</span></label></div>
+      <div class="wide"><button class="btn btn-primary" type="submit">Save postmortem learning</button></div>
+    </form><div id="postmortemSaveOut" aria-live="polite"></div>
+  </section>
+
+  <section class="card"><h2>Runbook recommendation &amp; outcome</h2>
+    <p class="hint">Recommendations come from runbook effectiveness — which runbooks worked,
+    failed, or are still untested for this kind of incident. Recording the real outcome is
+    what makes the next recommendation smarter.</p>
+    <p class="btn-row"><button class="btn" type="button" id="runbookRecBtn">Load runbook recommendations</button>
+      <a class="btn btn-ghost" href="#/runbooks">Open Runbooks</a></p>
+    <div id="runbookRecArea" aria-live="polite"></div>
+    <h3>Record a runbook run outcome</h3>
+    <form id="runbookRunForm" class="form" novalidate>
+      ${field("rr-runbook", "Runbook" + req,
+        `<select id="rr-runbook" name="runbook_id" required>
+           <option value="">Load recommendations first, then choose…</option></select>`,
+        "The list loads with the recommendations above.", true)}
+      ${field("rr-outcome", "Outcome" + req,
+        `<select id="rr-outcome" name="outcome_state" required>
+           <option value="">Choose…</option>
+           <option value="verified_successful">Verified successful — I checked it worked</option>
+           <option value="failed">Failed — it did not work (including temporary relief)</option>
+           <option value="inconclusive">Inconclusive — cannot tell yet</option>
+         </select>`)}
+      ${field("rr-minutes", "Minutes taken",
+        `<input id="rr-minutes" name="minutes" type="number" min="0" max="100000" step="1" inputmode="numeric">`)}
+      ${field("rr-notes", "Notes",
+        `<textarea id="rr-notes" name="notes" rows="2" maxlength="5000"></textarea>`, "", true)}
+      <div class="field wide"><label class="check"><input type="checkbox" name="engineer_confirmed">
+        <span><b>I am the engineer confirming this runbook outcome.</b></span></label></div>
+      <div class="wide"><button class="btn btn-primary" type="submit">Record runbook outcome</button></div>
+    </form><div id="runbookRunOut" aria-live="polite"></div>
+  </section>`;
+}
+function applyIncidentUpdate(payload) {
+  const updated = payload && (payload.incident || payload);
+  if (updated && updated.id !== undefined && updated.title !== undefined)
+    updateIncident(updated);
+  if (payload && payload.timeline_event) pushTimeline(payload.timeline_event);
+}
+function wireIncidentOps(incident, seq) {
+  const id = incident.id;
+  const assignForm = $("#assignForm");
+  if (assignForm) assignForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const email = String(new FormData(ev.target).get("assignee_email") || "").trim();
+    const btn = $("button[type=submit]", ev.target);
+    if (!email) { showError($("#assignOut"), new Error("Enter the assignee email.")); return; }
+    setBusy(btn, true, "Assigning…");
+    try {
+      const payload = await PKApi.assignIncident(id, { assignee_email: email });
+      applyIncidentUpdate(payload);
+      if (seq !== state.routeSeq) return;
+      toast("Incident assigned to " + email + ".");
+      render(true);
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError($("#assignOut"), err); setBusy(btn, false);
+    }
+  };
+  $$("[data-workflow]").forEach((btn) => btn.onclick = async () => {
+    const stage = btn.dataset.workflow;
+    setBusy(btn, true, "Updating…");
+    try {
+      const payload = await PKApi.setWorkflow(id, { stage });
+      applyIncidentUpdate(payload);
+      if (seq !== state.routeSeq) return;
+      toast("Workflow stage: " + titleCase(stage) + ".");
+      render(true);
+    } catch (err) { showError($("#workflowOut"), err); setBusy(btn, false); }
+  });
+  const csvBtn = $("#incidentExportCsv"), jsonBtn = $("#incidentExportJson");
+  if (csvBtn) csvBtn.onclick = () => runExport(csvBtn, $("#incidentExportOut"),
+    () => PKApi.exportIncidents("csv"), "athrix-incidents.csv", "csv");
+  if (jsonBtn) jsonBtn.onclick = () => runExport(jsonBtn, $("#incidentExportOut"),
+    () => PKApi.exportIncidents("json"), "athrix-incidents.json", "json");
+
+  const pmBtn = $("#postmortemBtn"), pmArea = $("#postmortemArea");
+  if (pmBtn) pmBtn.onclick = async () => {
+    setBusy(pmBtn, true, "Generating…");
+    pmArea.innerHTML = loadingHtml("postmortem");
+    try {
+      const payload = await PKApi.getPostmortem(id);
+      if (seq !== state.routeSeq) return;
+      const markdown = String(pick(payload, ["markdown", "content", "text"], ""));
+      pmArea.innerHTML = markdown
+        ? `<div class="alert alert-info" role="status">Draft postmortem below — review and correct it before saving the learning. It is a draft from recorded evidence, not a verdict.</div>
+           <pre class="logs code-block" tabindex="0" aria-label="Postmortem markdown">${esc(markdown)}</pre>
+           <p class="btn-row"><button class="btn btn-small" type="button" id="pmCopyBtn">Copy markdown</button>
+           <button class="btn btn-small" type="button" id="pmDownloadBtn">Download markdown</button></p>`
+        : emptyHtml("The backend returned no postmortem markdown for this incident yet. You can still save the learning form below.");
+      const copyBtn = $("#pmCopyBtn", pmArea);
+      if (copyBtn) copyBtn.onclick = () => copyText(markdown, "Postmortem markdown");
+      const dlBtn = $("#pmDownloadBtn", pmArea);
+      if (dlBtn) dlBtn.onclick = () => downloadPayload(
+        { filename: "athrix-postmortem-incident-" + id + ".md", content: markdown },
+        "athrix-postmortem.md", "md");
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      pmArea.innerHTML = sectionErrorHtml(err, "Retry postmortem");
+      wireRetry(pmArea, () => pmBtn.onclick());
+    } finally { setBusy(pmBtn, false); }
+  };
+  const pmForm = $("#postmortemForm");
+  if (pmForm) pmForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const formData = new FormData(ev.target);
+    const value = (key) => String(formData.get(key) || "").trim();
+    const btn = $("button[type=submit]", ev.target), out = $("#postmortemSaveOut");
+    if (!value("summary")) { showError(out, new Error("A summary is required.")); return; }
+    if (!formData.has("engineer_confirmed")) {
+      showError(out, new Error("Tick the engineer review confirmation before saving postmortem learning."));
+      return;
+    }
+    setBusy(btn, true, "Saving learning…");
+    try {
+      const payload = await PKApi.savePostmortem(id, {
+        summary: value("summary"), root_cause: value("root_cause"),
+        what_worked: value("what_worked"), what_failed: value("what_failed"),
+        action_items: value("action_items").split("\n").map((line) => line.trim()).filter(Boolean),
+      });
+      if (seq !== state.routeSeq) return;
+      const retained = payload && payload.retained;
+      const queued = payload && payload.queued;
+      out.innerHTML = `<div class="alert alert-success" role="status"><b>Postmortem learning saved.</b>
+        ${retained ? "Retained as memory for future recall." : ""}
+        ${queued ? "Queued for retention — check the outbox in Settings if it does not land." : ""}
+        ${!retained && !queued ? "The backend accepted it; retention state was not reported." : ""}
+        ${cfg().is_hindsight ? "" : " Mock memory is NOT Hindsight."}</div>`;
+      toast("Postmortem learning saved.");
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(out, err);
+    } finally { setBusy(btn, false); }
+  };
+
+  const recBtn = $("#runbookRecBtn"), recArea = $("#runbookRecArea");
+  if (recBtn) recBtn.onclick = async () => {
+    setBusy(recBtn, true, "Loading…");
+    recArea.innerHTML = loadingHtml("runbook recommendations");
+    try {
+      const overview = await PKApi.intelligenceOverview();
+      if (seq !== state.routeSeq) return;
+      let recs = asList(overview && overview.runbook_recommendations,
+        ["items", "recommendations", "results"]);
+      const forService = recs.filter((rec) =>
+        !rec.service || rec.service === incident.service);
+      if (forService.length) recs = forService;
+      const runbooks = asList(await PKApi.listRunbooks(),
+        ["items", "runbooks", "results"]);
+      if (seq !== state.routeSeq) return;
+      recArea.innerHTML = recs.length
+        ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Recommended runbooks for this incident</caption>
+            <thead><tr><th scope="col">Runbook</th><th scope="col">Service</th>
+            <th scope="col">Why recommended</th><th scope="col">Success rate</th><th scope="col">Verdict</th></tr></thead>
+            <tbody>${recs.map((rec) => `<tr>
+              <td><b>${esc(pick(rec, ["title", "name"], "Runbook " + pick(rec, ["runbook_id", "id"], "")))}</b></td>
+              <td>${esc(rec.service || "not reported")}</td>
+              <td>${esc(pick(rec, ["reason", "note", "why"], "not reported"))}</td>
+              <td>${esc(pctText(rec.success_rate))}</td>
+              <td>${rec.verdict ? verdictBadge(rec.verdict) : "not reported"}</td></tr>`).join("")}
+            </tbody></table></div>`
+        : emptyHtml("No runbook recommendation for this incident yet — that is an honest answer, not a gap to fill with a guess. Record outcomes and postmortems so recommendations can form.");
+      const select = $("#rr-runbook");
+      if (select) {
+        const options = runbooks.length ? runbooks : recs;
+        select.innerHTML = `<option value="">Choose a runbook…</option>` + options.map((book) => {
+          const bookId = pick(book, ["id", "runbook_id"], "");
+          return `<option value="${esc(bookId)}">${esc(pick(book, ["title", "name"], "Runbook " + bookId))}${book.service ? " — " + esc(book.service) : ""}</option>`;
+        }).join("");
+      }
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      recArea.innerHTML = sectionErrorHtml(err, "Retry recommendations");
+      wireRetry(recArea, () => recBtn.onclick());
+    } finally { setBusy(recBtn, false); }
+  };
+  const runForm = $("#runbookRunForm");
+  if (runForm) runForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const formData = new FormData(ev.target);
+    const btn = $("button[type=submit]", ev.target), out = $("#runbookRunOut");
+    const runbookId = String(formData.get("runbook_id") || "");
+    const outcome = String(formData.get("outcome_state") || "");
+    if (!runbookId) { showError(out, new Error("Load recommendations and choose a runbook first.")); return; }
+    if (!outcome) { showError(out, new Error("Choose the confirmed outcome.")); return; }
+    if (!formData.has("engineer_confirmed")) {
+      showError(out, new Error("Only an engineer can confirm a runbook outcome — tick the confirmation."));
+      return;
+    }
+    const minutes = numVal(formData.get("minutes"));
+    setBusy(btn, true, "Recording…");
+    try {
+      await PKApi.recordRunbookRun(runbookId, {
+        incident_id: isNaN(Number(id)) ? id : Number(id),
+        outcome_state: outcome, minutes: minutes === null ? null : Math.round(minutes),
+        notes: String(formData.get("notes") || "").trim(),
+        engineer_confirmed: true,
+      });
+      if (seq !== state.routeSeq) return;
+      out.innerHTML = `<div class="alert alert-success" role="status"><b>Runbook outcome recorded:</b>
+        ${esc(outcomeLabel(outcome))}. Runbook effectiveness now includes this run.</div>`;
+      toast("Runbook outcome recorded.");
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(out, err);
+    } finally { setBusy(btn, false); }
+  };
+}
+
+/* ---------- Why ATHRIX / PDF compliance panel ----------
+   Each required capability phrase is labelled verbatim, with a live
+   count from records already loaded (or the effectiveness endpoint).
+   A zero is shown as a zero with what would make it non-zero — never
+   dressed up as proof. Mock memory stays labelled mock, NOT Hindsight. */
+function pdfComplianceHtml(effectiveness) {
+  const data = boot();
+  const memories = data.memories || [], incidents = data.incidents || [];
+  const actions = data.actions || [];
+  const liveMemories = memories.filter((memory) => !isSeedMemory(memory));
+  const withRootCause = memories.filter((memory) =>
+    pick(memory, ["root_cause", "confirmed_cause", "cause"], "")).length;
+  const resolutionSteps = actions.length + memories.filter((memory) =>
+    pick(memory, ["fix_attempted", "resolution", "resolution_steps"], "")).length;
+  const effRows = asList(effectiveness, ["items", "runbooks", "results"]);
+  const worked = effRows.reduce((sum, row) => sum + (numVal(row.verified) || 0), 0);
+  const failedRuns = effRows.reduce((sum, row) => sum + (numVal(row.failed) || 0), 0);
+  const temporary = memories.filter((memory) =>
+    memory.raw_outcome === "temporary" || memory.outcome_raw === "temporary"
+    || String(memory.outcome_state || "").includes("temporary")).length;
+  const postmortemLearning = memories.filter((memory) =>
+    String(memory.source || "").includes("postmortem")
+    || String(memory.kind || "").includes("postmortem")).length;
+  const timed = effRows.filter((row) => numVal(row.avg_minutes) !== null
+    && (numVal(row.verified) || 0) > 0);
+  const estMinutes = timed.length
+    ? Math.round(timed.reduce((sum, row) => sum + numVal(row.avg_minutes), 0) / timed.length)
+    : null;
+  const breached = incidents.filter((incident) =>
+    incident.status === "open" && slaState(incident).kind === "breached").length;
+  const atRisk = incidents.filter((incident) =>
+    incident.status === "open" && slaState(incident).kind === "at-risk").length;
+  const row = (phrase, evidence) =>
+    `<tr><td><b>${esc(phrase)}</b></td><td>${esc(evidence)}</td></tr>`;
+  return `<section class="card"><h2>Why ATHRIX / PDF compliance</h2>
+    <p class="hint">The required capabilities, labelled exactly, with live counts from this
+    organisation's records. ATHRIX is self-learning and human-in-the-loop — not self-driving:
+    it remembers and recommends, the engineer decides, applies and verifies.
+    ${cfg().is_hindsight ? "Memory provider: Hindsight (configured)."
+      : "Memory provider: mock — NOT Hindsight, so remembered counts prove the workflow, not Hindsight."}</p>
+    <div class="table-wrap"><table>
+      <caption class="sr-only">PDF capability phrases with live evidence counts</caption>
+      <thead><tr><th scope="col">Capability</th><th scope="col">Live evidence in this organisation</th></tr></thead>
+      <tbody>
+      ${row("Past incidents remembered",
+        memories.length + " retained memories (" + liveMemories.length
+        + " live engineer-confirmed, " + (memories.length - liveMemories.length)
+        + " labelled simulated seed stories), recalled on similar incidents.")}
+      ${row("Root cause",
+        withRootCause + " retained memories carry an engineer-confirmed root cause; "
+        + "unverified hypotheses are never shown as the cause.")}
+      ${row("Resolution steps",
+        resolutionSteps + " recorded resolution steps (attempted actions plus confirmed fixes) "
+        + "kept with their outcomes.")}
+      ${row("Runbooks that worked/failed/were temporary",
+        worked + " verified runbook runs, " + failedRuns + " failed runbook runs, "
+        + temporary + " temporary-relief outcomes kept labelled Failed (raw: temporary). "
+        + "See Runbooks for the effectiveness leaderboard.")}
+      ${row("Learns from post-mortems",
+        postmortemLearning + " postmortem learnings retained so far; save one from any "
+        + "incident page and future similar incidents can recall it.")}
+      ${row("Faster fix for similar issue (with est. time)",
+        estMinutes !== null
+          ? "Est. time from proven runbooks: about " + minutesText(estMinutes)
+            + " average for a verified fix. Recommendations show their own success rate."
+          : "Est. time not available yet — record a verified runbook run with minutes taken "
+            + "and the estimate appears here from real runs, not a guess.")}
+      ${row("Production-down speed/SLA",
+        breached + " open incidents SLA breached, " + atRisk + " at risk within 60 minutes. "
+        + "Command lists them first so production-down work starts with what is already late.")}
+      </tbody></table></div>
+    <p class="btn-row"><a class="btn btn-small" href="#/">Incident Command Centre</a>
+      <a class="btn btn-small" href="#/runbooks">Runbooks that worked</a>
+      <a class="btn btn-small" href="#/memory">Past incidents remembered</a></p>
+  </section>`;
+}
+
+/* ---------- ATHRIX SHIELD / SELF-HEAL / FUTUREGUARD ----------
+   Naming layer over the advanced backend. Same discipline as the rest
+   of ATHRIX: whitelisted fields only (a secret value can never reach
+   the page even if a payload carried one), every dynamic value
+   escaped, sequential calls, and each panel has its own loading,
+   empty and error-with-retry state. Predicted, suspicious, simulated
+   and confirmed are always labelled as different things. */
+function deepPick(obj, paths, fallback) {
+  for (const path of paths) {
+    let cur = obj;
+    for (const key of path) {
+      if (!cur || typeof cur !== "object") { cur = undefined; break; }
+      cur = cur[key];
+    }
+    if (cur !== undefined && cur !== null && cur !== "") return cur;
+  }
+  return fallback;
+}
+function itemText(value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "object") {
+    const picked = pick(value, ["text", "summary", "title", "name", "signal",
+      "detail", "description", "action", "step", "label", "service"], "");
+    return picked ? String(picked) : "";
+  }
+  return String(value);
+}
+function itemList(value) {
+  if (value === null || value === undefined || value === "") return [];
+  const rows = Array.isArray(value) ? value : [value];
+  return rows.flatMap((entry) => Array.isArray(entry) ? itemList(entry)
+    : [itemText(entry)]).filter(Boolean);
+}
+function labelledListHtml(label, value, emptyText) {
+  const items = itemList(value);
+  if (!items.length)
+    return `<h4>${esc(label)}</h4><p class="mut">${esc(emptyText)}</p>`;
+  return `<h4>${esc(label)}</h4><ul>${items.map((entry) =>
+    `<li>${esc(entry)}</li>`).join("")}</ul>`;
+}
+function boolText(value) {
+  if (value === true) return "Yes";
+  if (value === false) return "No";
+  if (value === undefined || value === null || value === "")
+    return "not reported";
+  return String(value);
+}
+function countOrText(value) {
+  const num = numVal(value);
+  if (num !== null) return String(num);
+  return value === undefined || value === null || value === ""
+    ? "not reported" : String(value);
+}
+function riskLevelOf(entry) {
+  const raw = String(pick(entry, ["risk_level", "level", "risk", "severity"],
+    "")).toLowerCase();
+  if (raw === "med") return "medium";
+  return ["low", "medium", "high", "critical"].includes(raw) ? raw : "";
+}
+function riskBadge(entry) {
+  const level = riskLevelOf(entry);
+  if (!level) return `<span class="badge">Risk level: not reported</span>`;
+  return `<span class="badge badge-level-${esc(level)}">Risk level: ${esc(titleCase(level))}</span>`;
+}
+
+/* ----- Incident Command Centre summary (GET /api/command-centre) ----- */
+function commandCentrePanelHtml() {
+  return `<section class="card" id="commandCentreSection">
+    <h2>Incident Command Centre — live summary</h2>
+    <p class="hint">Actual incidents, measured health, security alerts and
+    predictions in one place. Actual, predicted and simulated are never
+    blended into one number.</p>
+    <div id="commandCentreArea" aria-live="polite">${loadingHtml("Incident Command Centre summary")}</div>
+  </section>`;
+}
+function commandCentreHtml(payload) {
+  const root = (payload && (payload.command_centre || payload.summary))
+    || payload || {};
+  const open = deepPick(root, [["incidents", "open"], ["open_incidents"],
+    ["incidents_open"], ["actual", "open_incidents"]], null);
+  const suspicious = deepPick(root, [["security", "suspicious"],
+    ["shield", "suspicious_count"], ["security_alerts", "suspicious"],
+    ["suspicious_alerts"]], null);
+  const confirmed = deepPick(root, [["security", "confirmed"],
+    ["shield", "confirmed_count"], ["security_alerts", "confirmed"],
+    ["confirmed_alerts"]], null);
+  const health = deepPick(root, [["selfheal", "state"], ["self_heal", "state"],
+    ["health", "state"], ["health_state"], ["selfheal_state"]], "");
+  const topRisk = deepPick(root, [["futureguard", "top_risk_level"],
+    ["futureguard", "highest_risk"], ["future_guard", "top_risk_level"],
+    ["top_risk_level"]], "");
+  const predictions = deepPick(root, [["futureguard", "predictions"],
+    ["futureguard", "count"], ["futureguard_count"]], null);
+  const deployRisk = deepPick(root, [["deploy_risk", "level"],
+    ["deploy_risk"], ["deployment_risk"]], "");
+  const actions = asList(root, ["action_items", "actions", "next_actions"]);
+  const metric = (value, label, note) => `<div class="metric">
+    <div class="metric-label">${esc(label)}</div>
+    <div class="metric-value">${esc(value)}</div>
+    <div class="metric-note">${esc(note)}</div></div>`;
+  if (open === null && suspicious === null && confirmed === null && !health
+      && !topRisk && predictions === null && !deployRisk && !actions.length)
+    return emptyHtml("No Incident Command Centre summary reported yet. "
+      + "The panels below still show what each part of ATHRIX reports on its own.");
+  return `<div class="metrics" aria-label="Incident Command Centre summary">
+    ${metric(countOrText(open), "Open incidents (actual)",
+      "Real records in this organisation, not predictions.")}
+    ${metric(countOrText(suspicious) + " suspicious / "
+      + countOrText(confirmed) + " confirmed",
+      "ATHRIX SHIELD security alerts",
+      "Suspicious is a signal to check, not a confirmed breach.")}
+    ${metric(health ? titleCase(health) : "not reported",
+      "ATHRIX SELF-HEAL health",
+      "Measured checks only — no uptime promise.")}
+    ${metric(topRisk ? titleCase(topRisk)
+      : (predictions !== null ? countOrText(predictions) + " prediction(s)"
+        : "not reported"),
+      "ATHRIX FUTUREGUARD top risk (predicted)",
+      "A prediction to prepare for, not a confirmed incident.")}
+    ${metric(deployRisk ? titleCase(deployRisk) : "not reported",
+      "Deploy risk", "As reported by the backend; a human still decides.")}
+  </div>
+  ${actions.length ? labelledListHtml("Action items for a human", actions,
+    "No action items reported.") : ""}`;
+}
+async function loadCommandCentrePanel(seq) {
+  const area = $("#commandCentreArea");
+  if (!area) return;
+  area.innerHTML = loadingHtml("Incident Command Centre summary");
+  try {
+    const payload = await PKApi.commandCentre();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = commandCentreHtml(payload);
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = sectionErrorHtml(err, "Retry Command Centre summary");
+    wireRetry(area, () => loadCommandCentrePanel(seq));
+  }
+}
+
+/* ----- ATHRIX SHIELD (Settings; GET /api/shield/status) ----- */
+function shieldPanelHtml() {
+  return `<section class="card" id="shieldSection">
+    <h2>ATHRIX SHIELD — security posture &amp; Security Monitor</h2>
+    <p class="hint">Secrets stay backend-only and no secret value is ever
+    shown here. Suspicious activity is labelled suspicious until a human
+    confirms it — suspicious is not a confirmed breach, and no critical
+    service is disabled automatically.</p>
+    <div id="shieldArea" aria-live="polite">${loadingHtml("ATHRIX SHIELD")}</div>
+  </section>`;
+}
+function shieldHtml(payload) {
+  const root = (payload && (payload.shield || payload.security)) || payload || {};
+  const postureRaw = pick(root, ["posture", "security_posture", "status",
+    "level", "overall"], "");
+  const posture = postureRaw && typeof postureRaw === "object"
+    ? pick(postureRaw, ["level", "status", "label", "summary"], "")
+    : postureRaw;
+  const alerts = asList(root, ["alerts", "security_alerts", "events", "items"]);
+  const hasAlerts = ["alerts", "security_alerts", "events", "items"]
+    .some((key) => Array.isArray(root[key]));
+  const classify = (alert) => {
+    const raw = String(pick(alert, ["classification", "status", "kind",
+      "state"], "")).toLowerCase();
+    return raw.includes("confirm") ? "confirmed"
+      : raw.includes("suspicious") ? "suspicious" : "";
+  };
+  const suspicious = pick(root, ["suspicious_count", "suspicious"], null);
+  const confirmed = pick(root, ["confirmed_count", "confirmed"], null);
+  const mfa = (root.mfa && typeof root.mfa === "object") ? root.mfa : {};
+  const sessions = (root.sessions && typeof root.sessions === "object")
+    ? root.sessions : {};
+  const apiKeys = (root.api_keys && typeof root.api_keys === "object")
+    ? root.api_keys : {};
+  const coverage = pick(mfa, ["coverage", "enrolled_rate", "enabled_rate"], null);
+  const checks = asList(root, ["checks", "controls", "posture_checks"]);
+  const fact = (label, value) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`;
+  return `
+  <dl class="facts">
+    ${fact("Security posture", posture ? titleCase(posture) : "not reported")}
+    ${fact("Suspicious alerts (not confirmed)", suspicious !== null
+      ? countOrText(suspicious)
+      : (hasAlerts ? String(alerts.filter((alert) =>
+          classify(alert) === "suspicious").length) : "not reported"))}
+    ${fact("Confirmed alerts", confirmed !== null ? countOrText(confirmed)
+      : (hasAlerts ? String(alerts.filter((alert) =>
+          classify(alert) === "confirmed").length) : "not reported"))}
+    ${fact("MFA required for everyone", boolText(pick(root,
+      ["mfa_required", "require_mfa"], pick(mfa, ["required"], null))))}
+    ${fact("MFA coverage", coverage !== null ? pctText(coverage)
+      : boolText(pick(mfa, ["enabled", "enrolled"], null)))}
+    ${fact("Active sessions", countOrText(pick(root, ["active_sessions"],
+      pick(sessions, ["active", "count", "total"], null))))}
+    ${fact("API keys (active)", countOrText(pick(root, ["active_api_keys"],
+      pick(apiKeys, ["active", "count", "total"], null))))}
+  </dl>
+  <p class="hint">Manage MFA and sessions on this page; create, rotate or
+  revoke API keys in <a href="#/integrations">Integrations</a>. Response to
+  an alert is human-led: alert, contain, revoke, preserve evidence, notify,
+  then retain the verified outcome.</p>
+  ${checks.length ? `<h3>Security checks</h3><div class="table-wrap"><table>
+    <caption class="sr-only">ATHRIX SHIELD security posture checks</caption>
+    <thead><tr><th scope="col">Check</th><th scope="col">Status</th>
+    <th scope="col">Detail</th></tr></thead>
+    <tbody>${checks.map((check) => `<tr>
+      <td><b>${esc(pick(check, ["name", "check", "title"], "not reported"))}</b></td>
+      <td>${esc(titleCase(pick(check, ["status", "state", "result"],
+        "not reported")))}</td>
+      <td>${esc(pick(check, ["detail", "note", "description"], ""))}</td>
+    </tr>`).join("")}</tbody></table></div>`
+    : emptyHtml("No SHIELD posture checks reported yet.")}
+  <h3>Security Monitor alerts</h3>
+  ${alerts.length ? alerts.slice(0, 10).map((alert) => {
+    const kind = classify(alert);
+    const at = pick(alert, ["created_at", "at", "detected_at"], "");
+    return `<article class="memory-card">
+      <p><b>${esc(pick(alert, ["title", "kind", "event", "name"],
+        "Security alert"))}</b>
+      ${kind === "confirmed"
+        ? `<span class="badge badge-confirmed">Confirmed</span>`
+        : kind === "suspicious"
+          ? `<span class="badge badge-suspicious">Suspicious — not confirmed</span>`
+          : `<span class="badge">Classification not reported</span>`}
+      ${alert.severity ? sevBadge(alert.severity) : ""}</p>
+      ${pick(alert, ["detail", "description", "summary"], "")
+        ? `<p>${esc(pick(alert, ["detail", "description", "summary"], ""))}</p>` : ""}
+      <p class="mut">${esc(at ? fmtTime(at) : "time not reported")}</p>
+    </article>`;
+  }).join("")
+    : emptyHtml("No security alerts reported. That is the backend's report, "
+      + "not a guarantee that nothing could happen.")}`;
+}
+async function loadShieldPanel(seq) {
+  const area = $("#shieldArea");
+  if (!area) return;
+  area.innerHTML = loadingHtml("ATHRIX SHIELD");
+  try {
+    const payload = await PKApi.shieldStatus();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = shieldHtml(payload);
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = sectionErrorHtml(err, "Retry ATHRIX SHIELD");
+    wireRetry(area, () => loadShieldPanel(seq));
+  }
+}
+
+/* ----- ATHRIX SELF-HEAL (GET /api/selfheal/status,
+   POST /api/selfheal/recover) ----- */
+function selfHealPanelHtml() {
+  return `<section class="card" id="selfHealSection">
+    <h2>ATHRIX SELF-HEAL — health &amp; allowlisted recovery</h2>
+    <p class="hint">Measured health only: Healthy, Degraded, Recovering or
+    Unavailable. SELF-HEAL repairs recoverable faults with allowlisted,
+    reversible steps a human approves — it never deletes data, disables
+    authentication or restarts a critical service on its own, and it does
+    not promise 100% uptime.</p>
+    <div id="selfHealArea" aria-live="polite">${loadingHtml("ATHRIX SELF-HEAL")}</div>
+    <p class="btn-row">
+      <button class="btn" type="button" id="selfHealRecheckBtn">Recheck health</button>
+      <button class="btn" type="button" id="selfHealRetryOutboxBtn">Retry outbox (human-approved)</button>
+      <button class="btn" type="button" id="selfHealRecoverBtn">Run allowlisted recovery (human-approved)</button>
+    </p>
+    <div id="selfHealOut" aria-live="polite"></div>
+  </section>`;
+}
+function selfHealStateOf(root) {
+  const raw = String(pick(root, ["state", "status", "health", "overall"],
+    "")).toLowerCase();
+  if (["healthy", "ok", "up"].includes(raw)) return "healthy";
+  if (["degraded", "warning", "partial"].includes(raw)) return "degraded";
+  if (["recovering", "recovery"].includes(raw)) return "recovering";
+  if (["unavailable", "down", "failed"].includes(raw)) return "unavailable";
+  return "";
+}
+function selfHealHtml(payload) {
+  const root = (payload && (payload.selfheal || payload.self_heal
+    || payload.health)) || payload || {};
+  const healthState = selfHealStateOf(root);
+  const checks = asList(root, ["checks", "components", "services", "items"]);
+  const log = asList(root, ["recovery_log", "recovery_events", "events",
+    "log", "history"]);
+  const outbox = (root.outbox && typeof root.outbox === "object")
+    ? root.outbox : {};
+  const memory = pick(root, ["memory_status", "hindsight_status",
+    "memory"], "");
+  const checkedAt = pick(root, ["checked_at", "updated_at", "at"], "");
+  return `
+  <p>${healthState
+    ? `<span class="badge badge-state-${esc(healthState)}">SELF-HEAL state: ${esc(titleCase(healthState))}</span>`
+    : `<span class="badge">SELF-HEAL state: not reported</span>`}
+    <span class="mut">States are Healthy / Degraded / Recovering / Unavailable.
+    ${checkedAt ? "Last checked " + esc(fmtTime(checkedAt)) + "." : ""}</span></p>
+  ${memory ? `<p class="hint">Memory: ${esc(typeof memory === "object"
+    ? pick(memory, ["status", "state", "detail"], "not reported") : memory)}.
+    If Hindsight is down, incident intake is preserved, memory is labelled
+    unavailable (never faked), and retains wait in the retry queue.</p>` : ""}
+  <p class="btn-row" role="status">
+    <span class="badge">Outbox pending: ${esc(countOrText(
+      pick(outbox, ["pending", "pending_count", "queued"], null)))}</span>
+    <span class="badge">Outbox failed: ${esc(countOrText(
+      pick(outbox, ["failed", "failed_count"], null)))}</span></p>
+  ${checks.length ? `<h3>Health checks</h3><div class="table-wrap"><table>
+    <caption class="sr-only">ATHRIX SELF-HEAL measured health checks</caption>
+    <thead><tr><th scope="col">Check</th><th scope="col">Status</th>
+    <th scope="col">Detail</th></tr></thead>
+    <tbody>${checks.map((check) => `<tr>
+      <td><b>${esc(pick(check, ["name", "check", "component", "service"],
+        "not reported"))}</b></td>
+      <td>${esc(titleCase(pick(check, ["status", "state", "result"],
+        "not reported")))}</td>
+      <td>${esc(pick(check, ["detail", "note", "description"], ""))}${numVal(
+        pick(check, ["latency_ms"], null)) !== null
+        ? ` <span class="mut">(${esc(numVal(check.latency_ms))} ms measured)</span>` : ""}</td>
+    </tr>`).join("")}</tbody></table></div>`
+    : emptyHtml("No SELF-HEAL health checks reported yet. Recheck health, "
+      + "or check the backend is running — nothing is invented here.")}
+  <h3>Recovery log</h3>
+  ${log.length ? `<div class="table-wrap"><table>
+    <caption class="sr-only">ATHRIX SELF-HEAL recovery log</caption>
+    <thead><tr><th scope="col">When</th><th scope="col">Action</th>
+    <th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
+    <tbody>${log.slice(0, 10).map((entry) => {
+      const at = pick(entry, ["at", "created_at", "time"], "");
+      return `<tr><td>${esc(at ? fmtTime(at) : "not reported")}</td>
+      <td><b>${esc(pick(entry, ["action", "kind", "title"], "not reported"))}</b></td>
+      <td>${esc(titleCase(pick(entry, ["result", "status", "outcome"],
+        "not reported")))}</td>
+      <td>${esc(pick(entry, ["detail", "note", "description"], ""))}</td></tr>`;
+    }).join("")}</tbody></table></div>`
+    : emptyHtml("No recovery actions recorded yet. When an allowlisted "
+      + "recovery runs, it is logged here with its result.")}`;
+}
+async function loadSelfHealPanel(seq) {
+  const area = $("#selfHealArea");
+  if (!area) return;
+  area.innerHTML = loadingHtml("ATHRIX SELF-HEAL");
+  try {
+    const payload = await PKApi.selfHealStatus();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = selfHealHtml(payload);
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = sectionErrorHtml(err, "Retry ATHRIX SELF-HEAL");
+    wireRetry(area, () => loadSelfHealPanel(seq));
+  }
+}
+function wireSelfHealButtons(seq) {
+  const recheck = $("#selfHealRecheckBtn");
+  const retryOutbox = $("#selfHealRetryOutboxBtn");
+  const recover = $("#selfHealRecoverBtn");
+  const out = $("#selfHealOut");
+  if (recheck) recheck.onclick = async () => {
+    setBusy(recheck, true, "Rechecking…");
+    try { await loadSelfHealPanel(seq); }
+    finally { setBusy(recheck, false); }
+  };
+  if (retryOutbox) retryOutbox.onclick = () =>
+    armConfirm(retryOutbox, "Confirm retry outbox? (human-approved)",
+      async () => {
+        setBusy(retryOutbox, true, "Retrying outbox…");
+        try {
+          const payload = await PKApi.retryOutbox();
+          if (seq !== state.routeSeq) return;
+          const sent = pick(payload, ["sent", "delivered", "retried",
+            "processed"], null);
+          if (out) out.innerHTML = `<div class="alert alert-success" role="status">
+            <b>Outbox retry requested by you.</b>${sent !== null
+              ? " Processed " + esc(sent) + " item(s) as reported." : ""}
+            A queued item is only delivered when the backend says so.</div>`;
+          toast("Outbox retry requested.");
+          await loadSelfHealPanel(seq);
+        } catch (err) { if (out) showError(out, err); }
+        finally { setBusy(retryOutbox, false); }
+      });
+  if (recover) recover.onclick = () =>
+    armConfirm(recover, "Confirm allowlisted recovery? (human-approved)",
+      async () => {
+        setBusy(recover, true, "Running recovery…");
+        try {
+          const payload = await PKApi.selfHealRecover({
+            action: "allowlisted_recovery",
+            human_approved: true, human_confirmed: true });
+          if (seq !== state.routeSeq) return;
+          const detail = pick(payload, ["detail", "message", "summary",
+            "result", "status"], "");
+          if (out) out.innerHTML = `<div class="alert alert-success" role="status">
+            <b>Allowlisted recovery requested by you.</b>${detail
+              ? " " + esc(detail) : ""}
+            Health is rechecked below; a recovery is only done when the
+            checks say so.</div>`;
+          toast("Allowlisted recovery requested.");
+          await loadSelfHealPanel(seq);
+        } catch (err) { if (out) showError(out, err); }
+        finally { setBusy(recover, false); }
+      });
+}
+
+/* ----- ATHRIX FUTUREGUARD (GET /api/futureguard,
+   POST /api/futureguard/ack | /api/futureguard/outcome) ----- */
+function futureGuardPanelHtml(suffix) {
+  return `<section class="card" id="futureGuardSection-${esc(suffix)}">
+    <h2>ATHRIX FUTUREGUARD — WHAT COULD BREAK NEXT?</h2>
+    <p class="hint">Predictions from remembered history, recurrence,
+    dependencies and current signals, so employees can prepare. A
+    prediction is <b>predicted — not confirmed</b>: risk is a level
+    (Low / Medium / High / Critical) with its signals and evidence, and
+    no percentage is invented. Only a verified outcome you record is
+    retained as learning.</p>
+    <div id="futureGuardArea-${esc(suffix)}" aria-live="polite">${loadingHtml("ATHRIX FUTUREGUARD")}</div>
+  </section>`;
+}
+function futureGuardHtml(payload) {
+  const root = (payload && (payload.futureguard || payload.future_guard))
+    || payload || {};
+  const rows = asList(root, ["predictions", "risks", "items", "alerts",
+    "results"]);
+  const summary = pick(root, ["summary", "note", "detail"], "");
+  if (!rows.length)
+    return `${summary ? `<p>${esc(summary)}</p>` : ""}${emptyHtml(
+      "No FUTUREGUARD predictions reported yet. As confirmed outcomes, "
+      + "recurrence and dependency data accumulate, what could break next "
+      + "will be listed here with its evidence — predicted, never "
+      + "presented as already confirmed.")}`;
+  return `${summary ? `<p>${esc(summary)}</p>` : ""}${rows.slice(0, 8).map((row) => {
+    const predId = pick(row, ["id", "prediction_id", "risk_id"], null);
+    const statusRaw = String(pick(row, ["status", "state", "outcome"],
+      "")).toLowerCase();
+    const confirmed = statusRaw.includes("confirm")
+      || statusRaw === "happened" || row.confirmed === true;
+    const acknowledged = statusRaw.includes("ack")
+      || !!pick(row, ["acknowledged_at", "ack_at"], "");
+    const windowText = pick(row, ["time_window", "window", "when"], "");
+    const confidence = pick(row, ["confidence_note", "confidence_limits",
+      "confidence"], "");
+    const score = numVal(pick(row, ["risk_score", "score"], null));
+    return `<article class="memory-card">
+      <p><b>${esc(pick(row, ["title", "service", "component", "name"],
+        "Predicted risk"))}</b>
+      ${pick(row, ["service", "component"], "")
+        && pick(row, ["title"], "")
+        ? `<span class="badge">${esc(pick(row, ["service", "component"], ""))}</span>` : ""}
+      ${riskBadge(row)}
+      ${confirmed
+        ? `<span class="badge badge-confirmed">Confirmed outcome recorded</span>`
+        : `<span class="badge badge-suspicious">Predicted — not confirmed</span>`}
+      ${acknowledged ? `<span class="badge">Acknowledged</span>` : ""}</p>
+      ${pick(row, ["summary", "detail", "description"], "")
+        ? `<p>${esc(pick(row, ["summary", "detail", "description"], ""))}</p>` : ""}
+      ${score !== null ? `<p class="mut">Risk score as reported by the
+        backend: ${esc(score)} (a score, not a probability).</p>` : ""}
+      ${windowText ? `<p class="mut">Time window (only shown because the
+        data supports one): ${esc(windowText)}</p>` : ""}
+      ${confidence ? `<p class="mut">Confidence limits: ${esc(
+        typeof confidence === "object"
+          ? pick(confidence, ["note", "detail", "label"], "not reported")
+          : confidence)}</p>` : ""}
+      <div class="grid">
+        <div>${labelledListHtml("Signals", pick(row, ["signals", "signal"],
+          null), "No signals reported for this prediction.")}</div>
+        <div>${labelledListHtml("Historical evidence", pick(row,
+          ["historical_evidence", "evidence", "history", "past_incidents"],
+          null), "No historical evidence reported — treat this as weaker.")}</div>
+      </div>
+      ${labelledListHtml("Preventive action", pick(row,
+        ["preventive_action", "preventive_actions", "prevention",
+         "recommended_action"], null),
+        "No preventive action reported yet — a human decides the next step.")}
+      ${labelledListHtml("Preparation checklist", pick(row,
+        ["prep_checklist", "preparation_checklist", "checklist",
+         "employee_prep"], null),
+        "No preparation checklist reported yet.")}
+      ${predId !== null ? `<p class="btn-row">
+        <button class="btn btn-small" type="button"
+          data-fg-ack="${esc(predId)}">Acknowledge prediction</button>
+        <button class="btn btn-small" type="button"
+          data-fg-outcome="confirmed" data-fg-id="${esc(predId)}">Record outcome: it happened (confirmed)</button>
+        <button class="btn btn-small btn-ghost" type="button"
+          data-fg-outcome="did_not_occur" data-fg-id="${esc(predId)}">Record outcome: it did not happen</button>
+      </p>` : `<p class="mut">No prediction id was reported, so
+        acknowledgement and outcome cannot be recorded for this row.</p>`}
+    </article>`;
+  }).join("")}`;
+}
+async function loadFutureGuardPanel(seq, suffix) {
+  const area = $("#futureGuardArea-" + suffix);
+  if (!area) return;
+  area.innerHTML = loadingHtml("ATHRIX FUTUREGUARD");
+  try {
+    const payload = await PKApi.futureGuard();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = futureGuardHtml(payload);
+    $$("[data-fg-ack]", area).forEach((btn) => btn.onclick = async () => {
+      const predId = btn.dataset.fgAck;
+      setBusy(btn, true, "Acknowledging…");
+      try {
+        await PKApi.futureGuardAck({ id: predId, prediction_id: predId,
+          risk_id: predId, acknowledged: true, human_confirmed: true });
+        if (seq !== state.routeSeq) return;
+        toast("FUTUREGUARD prediction acknowledged.");
+        await loadFutureGuardPanel(seq, suffix);
+      } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+    });
+    $$("[data-fg-outcome]", area).forEach((btn) => btn.onclick = () =>
+      armConfirm(btn, btn.dataset.fgOutcome === "confirmed"
+        ? "Confirm: record that it happened?"
+        : "Confirm: record that it did not happen?", async () => {
+        const predId = btn.dataset.fgId;
+        const outcome = btn.dataset.fgOutcome;
+        setBusy(btn, true, "Recording outcome…");
+        try {
+          await PKApi.futureGuardOutcome({ id: predId,
+            prediction_id: predId, risk_id: predId, outcome,
+            confirmed: outcome === "confirmed", human_confirmed: true,
+            engineer_confirmed: true });
+          if (seq !== state.routeSeq) return;
+          toast("FUTUREGUARD outcome recorded. Only verified outcomes "
+            + "are retained as learning.");
+          await loadFutureGuardPanel(seq, suffix);
+        } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+      }));
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = sectionErrorHtml(err, "Retry ATHRIX FUTUREGUARD");
+    wireRetry(area, () => loadFutureGuardPanel(seq, suffix));
+  }
+}
+
+/* ----- Dependency Risk Map (GET /api/dependencies/risk-map) ----- */
+function dependencyRiskMapHtml(payload, fallbackSection) {
+  const root = (payload && (payload.risk_map || payload.dependency_risk_map))
+    || payload || {};
+  const rows = asList(root, ["items", "services", "nodes", "results",
+    "dependencies"]);
+  const edges = dependencyEdges(root);
+  if (!rows.length && !edges.length) {
+    const fallback = blastRadiusHtml(fallbackSection);
+    return `<p class="hint">The Dependency Risk Map endpoint reported no
+      rows, so the Intelligence blast-radius data is shown instead,
+      labelled as such.</p>${fallback}`;
+  }
+  const riskRows = rows.filter((row) => riskLevelOf(row)
+    || pick(row, ["preventive_action", "historical_incidents",
+      "incident_count"], null) !== null);
+  return `${blastRadiusHtml(root)}
+  ${riskRows.length ? `<h3>Risk by service</h3><div class="table-wrap"><table>
+    <caption class="sr-only">Dependency Risk Map: risk level, historical
+    incidents and preventive action by service</caption>
+    <thead><tr><th scope="col">Service</th><th scope="col">Risk level</th>
+    <th scope="col">Historical incidents</th>
+    <th scope="col">Preventive action</th></tr></thead>
+    <tbody>${riskRows.map((row) => `<tr>
+      <td><b>${esc(pick(row, ["service", "component", "name"],
+        "not reported"))}</b></td>
+      <td>${riskBadge(row)}</td>
+      <td>${esc(countOrText(pick(row, ["historical_incidents",
+        "incident_count", "incidents"], null)))}</td>
+      <td>${esc(itemList(pick(row, ["preventive_action",
+        "preventive_actions"], null)).join("; ")
+        || "not reported")}</td>
+    </tr>`).join("")}</tbody></table></div>` : ""}
+  <p class="hint">Downstream impact here is potential, not guaranteed:
+  check these services first, then let the evidence decide.</p>`;
+}
+async function loadDependencyRiskMap(seq, fallbackSection) {
+  const area = $("#riskMapArea");
+  if (!area) return;
+  area.innerHTML = loadingHtml("Dependency Risk Map");
+  try {
+    const payload = await PKApi.dependencyRiskMap();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = dependencyRiskMapHtml(payload, fallbackSection);
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = `${partialErrorHtml("Dependency Risk Map endpoint", err)}
+      <p class="hint">Showing the Intelligence blast-radius data instead,
+      labelled as such.</p>${blastRadiusHtml(fallbackSection)}
+      <p class="btn-row"><button class="btn" type="button" data-retry>Retry Dependency Risk Map</button></p>`;
+    wireRetry(area, () => loadDependencyRiskMap(seq, fallbackSection));
+  }
+}
+
+/* ---------- Intelligence page ---------- */
+function recurrenceHtml(section) {
+  const rows = asList(section, ["items", "top_services", "services", "results"]);
+  if (!rows.length) return emptyHtml("No recurrence-risk data reported yet. As incidents and confirmed outcomes accumulate, services that keep breaking will be ranked here.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">Recurrence risk by service</caption>
+    <thead><tr><th scope="col">Service</th><th scope="col">Recurrence risk</th>
+    <th scope="col">Incidents</th><th scope="col">Why</th></tr></thead>
+    <tbody>${rows.map((entry) => {
+      const level = pick(entry, ["risk_level", "level", "risk"], "");
+      const score = numVal(pick(entry, ["score", "risk_score"], null));
+      return `<tr><td><b>${esc(pick(entry, ["service", "component", "name"], "not reported"))}</b></td>
+        <td>${level ? `<span class="badge badge-level-${esc(["high", "medium", "low"].includes(String(level).toLowerCase()) ? String(level).toLowerCase() : "other")}">${esc(titleCase(level))}</span>` : "not reported"}${score !== null ? ` · score ${esc(score)}` : ""}</td>
+        <td>${esc(pick(entry, ["incident_count", "count", "open", "total"], "not reported"))}</td>
+        <td>${esc(pick(entry, ["reason", "note", "detail"], "not reported"))}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+function dependencyEdges(section) {
+  const edges = [];
+  asList(section, ["items", "edges", "services", "results"]).forEach((entry) => {
+    const from = pick(entry, ["service", "from", "source", "source_service"], "");
+    const targets = [].concat(entry.dependents || entry.affected
+      || entry.downstream || entry.depends_on || entry.to || []);
+    targets.forEach((target) => {
+      const name = typeof target === "string" ? target
+        : pick(target, ["service", "name", "to"], "");
+      if (from && name) edges.push({ from: String(from), to: String(name) });
+    });
+    const singleTo = pick(entry, ["depends_on_service", "target", "target_service"], "");
+    if (from && singleTo && !targets.length)
+      edges.push({ from: String(from), to: String(singleTo) });
+  });
+  if (section && Array.isArray(section.edges) && !edges.length)
+    section.edges.forEach((edge) => {
+      const from = pick(edge, ["from", "source", "service"], "");
+      const to = pick(edge, ["to", "target", "depends_on"], "");
+      if (from && to) edges.push({ from: String(from), to: String(to) });
+    });
+  return edges;
+}
+function blastRadiusHtml(section) {
+  const rows = asList(section, ["items", "services", "results"]);
+  const edges = dependencyEdges(section);
+  if (!rows.length && !edges.length)
+    return emptyHtml("No service dependency map reported yet. Add dependencies in Integrations so blast radius can be shown before a change.");
+  const names = [...new Set(edges.flatMap((edge) => [edge.from, edge.to]))].slice(0, 9);
+  let svg = "";
+  if (names.length > 1) {
+    const cx = 260, cy = 150, radius = 105;
+    const pos = new Map(names.map((name, idx) => {
+      const angle = (2 * Math.PI * idx) / names.length - Math.PI / 2;
+      return [name, [Math.round(cx + radius * Math.cos(angle)),
+        Math.round(cy + radius * Math.sin(angle))]];
+    }));
+    svg = `<div class="chart-scroll"><svg class="map-svg" viewBox="0 0 520 300" role="img"
+      aria-label="Service dependency map with ${esc(names.length)} services; the table below lists every dependency in text">
+      ${edges.filter((edge) => pos.has(edge.from) && pos.has(edge.to)).map((edge) => {
+        const start = pos.get(edge.from), end = pos.get(edge.to);
+        return `<line class="map-edge" x1="${esc(start[0])}" y1="${esc(start[1])}" x2="${esc(end[0])}" y2="${esc(end[1])}"/>`;
+      }).join("")}
+      ${names.map((name) => {
+        const point = pos.get(name);
+        return `<circle class="map-node" cx="${esc(point[0])}" cy="${esc(point[1])}" r="26"/>
+          <text class="map-label" x="${esc(point[0])}" y="${esc(point[1] + 4)}" text-anchor="middle">${esc(String(name).slice(0, 14))}</text>`;
+      }).join("")}
+    </svg></div>`;
+  }
+  const tableRows = rows.length ? rows.map((entry) => {
+    const affected = [].concat(entry.dependents || entry.affected
+      || entry.downstream || []);
+    return `<tr><td><b>${esc(pick(entry, ["service", "component", "name"], "not reported"))}</b></td>
+      <td>${esc(pick(entry, ["blast_radius", "affected_count", "dependents_count"],
+        affected.length || "not reported"))}</td>
+      <td>${affected.length ? esc(affected.map((item) =>
+        typeof item === "string" ? item : pick(item, ["service", "name"], "")).filter(Boolean).join(", "))
+        : esc(pick(entry, ["note", "detail"], "not reported"))}</td></tr>`;
+  }).join("") : edges.map((edge) =>
+    `<tr><td><b>${esc(edge.from)}</b></td><td>1</td><td>${esc(edge.to)}</td></tr>`).join("");
+  return `${svg}<div class="table-wrap"><table>
+    <caption class="sr-only">Blast radius: services and what they affect</caption>
+    <thead><tr><th scope="col">Service</th><th scope="col">Blast radius</th>
+    <th scope="col">Affected / dependent services</th></tr></thead>
+    <tbody>${tableRows}</tbody></table></div>
+    <p class="hint">Read it as: if this service breaks or changes, these are the services to check first. A human still decides.</p>`;
+}
+function similarGraphHtml(section) {
+  const pairs = asList(section, ["items", "edges", "links", "pairs", "results"]);
+  const nodes = section && Array.isArray(section.nodes) ? section.nodes : [];
+  if (!pairs.length && !nodes.length)
+    return emptyHtml("No similar-incident graph reported yet. Past incidents remembered will link here when the backend finds genuinely similar incidents.");
+  const labelOf = (value, fallback) => {
+    if (value === null || value === undefined || value === "") return fallback;
+    const node = nodes.find((entry) => sameId(pick(entry, ["id"], ""), value));
+    return node ? pick(node, ["title", "label", "name"], "#" + value) : "#" + value;
+  };
+  const shown = pairs.slice(0, 12);
+  const names = [...new Set(shown.flatMap((pair) => [
+    String(labelOf(pick(pair, ["incident_id", "from", "source", "a"], ""), "incident")),
+    String(labelOf(pick(pair, ["similar_incident_id", "to", "target", "b", "similar_id"], ""), "similar")),
+  ]))].slice(0, 10);
+  let svg = "";
+  if (names.length > 1) {
+    const cx = 260, cy = 150, radius = 105;
+    const pos = new Map(names.map((name, idx) => {
+      const angle = (2 * Math.PI * idx) / names.length - Math.PI / 2;
+      return [name, [Math.round(cx + radius * Math.cos(angle)),
+        Math.round(cy + radius * Math.sin(angle))]];
+    }));
+    svg = `<div class="chart-scroll"><svg class="map-svg" viewBox="0 0 520 300" role="img"
+      aria-label="Similar incident graph; the list below gives every link in text">
+      ${shown.map((pair) => {
+        const start = pos.get(String(labelOf(pick(pair, ["incident_id", "from", "source", "a"], ""), "incident")));
+        const end = pos.get(String(labelOf(pick(pair, ["similar_incident_id", "to", "target", "b", "similar_id"], ""), "similar")));
+        return start && end
+          ? `<line class="map-edge" x1="${esc(start[0])}" y1="${esc(start[1])}" x2="${esc(end[0])}" y2="${esc(end[1])}"/>` : "";
+      }).join("")}
+      ${names.map((name) => {
+        const point = pos.get(name);
+        return `<circle class="map-node" cx="${esc(point[0])}" cy="${esc(point[1])}" r="24"/>
+          <text class="map-label" x="${esc(point[0])}" y="${esc(point[1] + 4)}" text-anchor="middle">${esc(String(name).slice(0, 12))}</text>`;
+      }).join("")}
+    </svg></div>`;
+  }
+  const list = shown.length ? `<ul class="mini-list">${shown.map((pair) => {
+    const fromId = pick(pair, ["incident_id", "from", "source", "a"], null);
+    const toId = pick(pair, ["similar_incident_id", "to", "target", "b", "similar_id"], null);
+    const score = numVal(pick(pair, ["score", "similarity"], null));
+    const link = (value, text) => value !== null && !isNaN(Number(value))
+      ? `<a href="#/incident/${encodeURIComponent(value)}">${esc(text)}</a>` : esc(text);
+    return `<li>${link(fromId, labelOf(fromId, "Incident"))} ↔ ${link(toId, labelOf(toId, "Similar incident"))}
+      ${score !== null ? `<span class="mut">similarity ${esc(score <= 1 ? Math.round(score * 100) + "%" : score)}</span>` : ""}
+      ${pair.reason ? `<span class="mut">${esc(pair.reason)}</span>` : ""}</li>`;
+  }).join("")}</ul>` : `<p class="mut">${esc(nodes.length)} incident node(s) reported, with no similarity links yet.</p>`;
+  return svg + list
+    + `<p class="hint">A similar incident is a possible lead, not proof of the same root cause — check the current evidence.</p>`;
+}
+function whatChangedHtml(section) {
+  const rows = asList(section, ["items", "correlations", "changes", "results"]);
+  if (!rows.length) return emptyHtml("No what-changed correlation reported yet. Recent changes recorded on incidents will be correlated here.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">What changed before incidents, with correlation notes</caption>
+    <thead><tr><th scope="col">Service</th><th scope="col">What changed</th>
+    <th scope="col">When</th><th scope="col">Correlation</th><th scope="col">Incident</th></tr></thead>
+    <tbody>${rows.slice(0, 15).map((entry) => {
+      const incidentId = pick(entry, ["incident_id"], null);
+      return `<tr><td>${esc(pick(entry, ["service", "component"], "not reported"))}</td>
+        <td>${esc(pick(entry, ["change", "title", "description", "recent_change"], "not reported"))}</td>
+        <td>${esc(pick(entry, ["changed_at", "at", "created_at"], "")
+          ? fmtTime(pick(entry, ["changed_at", "at", "created_at"], "")) : "not reported")}</td>
+        <td>${esc(pick(entry, ["correlation", "note", "detail"], "not reported"))}</td>
+        <td>${incidentId !== null ? `<a href="#/incident/${encodeURIComponent(incidentId)}">#${esc(incidentId)}</a>` : "—"}</td></tr>`;
+    }).join("")}</tbody></table></div>
+    <p class="hint">Correlation is a lead for investigation, not proof the change caused the incident.</p>`;
+}
+function runbookRecsHtml(section) {
+  const rows = asList(section, ["items", "recommendations", "results"]);
+  if (!rows.length) return emptyHtml("No runbook recommendations yet. Record runbook outcomes and postmortem learning so ATHRIX can recommend what actually worked.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">Recommended runbooks with effectiveness</caption>
+    <thead><tr><th scope="col">Runbook</th><th scope="col">Service</th>
+    <th scope="col">Why</th><th scope="col">Success rate</th>
+    <th scope="col">Est. time</th><th scope="col">Verdict</th></tr></thead>
+    <tbody>${rows.map((entry) => `<tr>
+      <td><b>${esc(pick(entry, ["title", "name"], "Runbook " + pick(entry, ["runbook_id", "id"], "")))}</b></td>
+      <td>${esc(entry.service || "not reported")}</td>
+      <td>${esc(pick(entry, ["reason", "note", "why"], "not reported"))}</td>
+      <td>${esc(pctText(entry.success_rate))}</td>
+      <td>${esc(minutesText(pick(entry, ["avg_minutes", "est_minutes", "estimated_minutes"], null)))}</td>
+      <td>${entry.verdict ? verdictBadge(entry.verdict) : "not reported"}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint">Faster fix for similar issue (with est. time): estimates come from recorded verified runs, never invented.</p>`;
+}
+function intelligencePage() {
+  const seq = state.routeSeq;
+  shell("intelligence", "Intelligence", `
+    ${pageHead("Intelligence", "Past incidents remembered, recurrence risk, blast radius, similar incidents and what changed — evidence for a human decision, never an auto-fix. Root cause and Resolution steps stay engineer-confirmed.")}
+    <div id="intelArea" aria-live="polite">${loadingHtml("intelligence")}</div>
+    ${futureGuardPanelHtml("intelligence")}`);
+  const area = $("#intelArea");
+  const load = async () => {
+    area.innerHTML = loadingHtml("intelligence");
+    try {
+      const overview = await PKApi.intelligenceOverview();
+      if (seq !== state.routeSeq) return;
+      let effectiveness = null;
+      try { effectiveness = await PKApi.runbookEffectiveness(); }
+      catch (err) { effectiveness = null; }
+      if (seq !== state.routeSeq) return;
+      const sla = overview && overview.sla;
+      const outbox = overview && overview.outbox;
+      area.innerHTML = `
+        ${sla || outbox ? `<div class="metrics" aria-label="Production-down speed and SLA summary">
+          <div class="metric ${numVal(sla && sla.breached) ? "metric-danger" : ""}">
+            <div class="metric-label">Production-down speed/SLA — breached</div>
+            <div class="metric-value">${esc(pick(sla, ["breached", "breached_count"], "not reported"))}</div>
+            <div class="metric-note">Open incidents past SLA due time.</div></div>
+          <div class="metric ${numVal(sla && sla.at_risk) ? "metric-warning" : ""}">
+            <div class="metric-label">SLA at risk</div>
+            <div class="metric-value">${esc(pick(sla, ["at_risk", "at_risk_count"], "not reported"))}</div>
+            <div class="metric-note">Inside the last SLA hour.</div></div>
+          <div class="metric"><div class="metric-label">Outbox pending</div>
+            <div class="metric-value">${esc(pick(outbox, ["pending", "pending_count", "queued"], "not reported"))}</div>
+            <div class="metric-note">Queued notifications / retains. Retry in Settings.</div></div>
+        </div>` : ""}
+        ${pdfComplianceHtml(effectiveness)}
+        <section class="card"><h2>Recurrence risk</h2>
+          <p class="hint">Services most likely to break again, from remembered incidents — warn early, fix the cause, not just the symptom.</p>
+          ${recurrenceHtml(overview && overview.recurrence_risk)}</section>
+        <section class="card"><h2>Dependency Risk Map — blast radius</h2>
+          <p class="hint">Services, databases, APIs, queues and providers, what depends on what,
+          and what could cascade if one breaks. Potential impact is labelled as potential,
+          never as a guaranteed failure.</p>
+          <div id="riskMapArea" aria-live="polite">${loadingHtml("Dependency Risk Map")}</div></section>
+        <div class="grid">
+          <section class="card"><h2>Similar-incident graph</h2>
+            <p class="hint">Past incidents remembered and how they link to current work.</p>
+            ${similarGraphHtml(overview && overview.similar_graph)}</section>
+          <section class="card"><h2>Runbook recommendations</h2>
+            ${runbookRecsHtml(overview && overview.runbook_recommendations)}</section>
+        </div>
+        <section class="card"><h2>What changed — correlation</h2>
+          ${whatChangedHtml(overview && overview.what_changed)}</section>`;
+      await loadDependencyRiskMap(seq, overview && overview.blast_radius);
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      area.innerHTML = pdfComplianceHtml(null) + sectionErrorHtml(err, "Retry intelligence");
+      wireRetry(area, load);
+    }
+    await loadFutureGuardPanel(seq, "intelligence");
+  };
+  load();
+}
+
+/* ---------- Runbooks page ---------- */
+function linesOf(value) {
+  if (Array.isArray(value)) return value.map((item) =>
+    typeof item === "string" ? item : pick(item, ["text", "step", "title"], String(item))).filter(Boolean);
+  if (typeof value === "string") return value.split("\n").map((line) => line.trim()).filter(Boolean);
+  return [];
+}
+function runbooksPage() {
+  const seq = state.routeSeq;
+  shell("runbooks", "Runbooks", `
+    ${pageHead("Runbooks — learns from post-mortems, runbook effectiveness",
+      "Runbooks that worked/failed/were temporary, ranked by real engineer-confirmed runs. "
+      + "Learns from post-mortems: every saved postmortem and recorded run outcome updates "
+      + "which runbook ATHRIX recommends next time, for a faster fix for similar issue (with est. time). "
+      + "A human still chooses, applies and verifies every step.")}
+    <section class="card"><h2>Runbook effectiveness leaderboard — which runbooks worked</h2>
+      <p class="hint">Proven means verified runs back it; mixed means it sometimes works;
+      risky means failures dominate; untested means nobody has confirmed a run yet.
+      Temporary relief counts as failed, never as success.</p>
+      <div id="effectivenessArea" aria-live="polite">${loadingHtml("runbook effectiveness")}</div>
+    </section>
+    <section class="card"><h2>Runbooks</h2>
+      <div id="runbooksArea" aria-live="polite">${loadingHtml("runbooks")}</div>
+    </section>
+    <div class="grid">
+      <section class="card"><h2>Create a runbook</h2>
+        <form id="runbookCreateForm" class="form" novalidate>
+          ${field("rb-title", "Title" + req, `<input id="rb-title" name="title" required maxlength="200" placeholder="e.g. Restart stuck payment workers safely">`, "", true)}
+          ${field("rb-service", "Service" + req, `<input id="rb-service" name="service" required maxlength="160" placeholder="e.g. payments-api">`)}
+          ${field("rb-desc", "Description", `<textarea id="rb-desc" name="description" rows="2" maxlength="2000"></textarea>`, "", true)}
+          ${field("rb-steps", "Resolution steps (one per line)" + req,
+            `<textarea id="rb-steps" name="steps" required rows="5" maxlength="8000" placeholder="Check queue depth&#10;Drain one worker&#10;Verify error rate drops"></textarea>`, "", true)}
+          ${field("rb-guardrails", "Guardrails (one per line)",
+            `<textarea id="rb-guardrails" name="guardrails" rows="3" maxlength="4000" placeholder="Never restart all workers at once&#10;Stop if error rate rises"></textarea>`,
+            "Guardrails are the do-not-do lines an engineer must see before acting.", true)}
+          <div class="wide"><button class="btn btn-primary" type="submit">Create runbook</button></div>
+        </form><div id="runbookCreateOut" aria-live="polite"></div>
+      </section>
+      <section class="card"><h2>Record a runbook outcome</h2>
+        <p class="hint">This is how runbook effectiveness learns. Only engineer-confirmed
+        outcomes count; failed and temporary results are recorded honestly.</p>
+        <form id="runbookOutcomeForm" class="form" novalidate>
+          ${field("ro-runbook", "Runbook" + req,
+            `<select id="ro-runbook" name="runbook_id" required><option value="">Loading runbooks…</option></select>`, "", true)}
+          ${field("ro-incident", "Incident ID",
+            `<input id="ro-incident" name="incident_id" inputmode="numeric" maxlength="40" placeholder="Optional">`)}
+          ${field("ro-outcome", "Outcome" + req,
+            `<select id="ro-outcome" name="outcome_state" required>
+               <option value="">Choose…</option>
+               <option value="verified_successful">Verified successful</option>
+               <option value="failed">Failed (including temporary relief)</option>
+               <option value="inconclusive">Inconclusive</option>
+             </select>`)}
+          ${field("ro-minutes", "Minutes taken",
+            `<input id="ro-minutes" name="minutes" type="number" min="0" max="100000" step="1" inputmode="numeric">`,
+            "Feeds the est. time for a faster fix next time.")}
+          ${field("ro-notes", "Notes", `<textarea id="ro-notes" name="notes" rows="2" maxlength="5000"></textarea>`, "", true)}
+          <div class="field wide"><label class="check"><input type="checkbox" name="engineer_confirmed">
+            <span><b>I am the engineer confirming this outcome.</b></span></label></div>
+          <div class="wide"><button class="btn btn-primary" type="submit">Record outcome</button></div>
+        </form><div id="runbookOutcomeOut" aria-live="polite"></div>
+      </section>
+    </div>`);
+
+  const effArea = $("#effectivenessArea"), booksArea = $("#runbooksArea");
+  const loadEffectiveness = async () => {
+    effArea.innerHTML = loadingHtml("runbook effectiveness");
+    try {
+      const payload = await PKApi.runbookEffectiveness();
+      if (seq !== state.routeSeq) return;
+      const rows = asList(payload, ["items", "runbooks", "results"])
+        .slice().sort((one, two) =>
+          (numVal(two.success_rate) ?? -1) - (numVal(one.success_rate) ?? -1)
+          || (numVal(two.runs) || 0) - (numVal(one.runs) || 0));
+      effArea.innerHTML = rows.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Runbooks ranked by verified success rate</caption>
+        <thead><tr><th scope="col">Runbook</th><th scope="col">Service</th>
+        <th scope="col">Success rate</th><th scope="col">Runs</th>
+        <th scope="col">Verified</th><th scope="col">Failed</th>
+        <th scope="col">Avg minutes (est. time)</th><th scope="col">Verdict</th></tr></thead>
+        <tbody>${rows.map((entry) => `<tr>
+          <td><b>${esc(entry.title || "Runbook " + pick(entry, ["id", "runbook_id"], ""))}</b></td>
+          <td>${esc(entry.service || "not reported")}</td>
+          <td><b>${esc(pctText(entry.success_rate))}</b></td>
+          <td>${esc(entry.runs ?? "not reported")}</td>
+          <td>${esc(entry.verified ?? "not reported")}</td>
+          <td>${esc(entry.failed ?? "not reported")}</td>
+          <td>${esc(minutesText(entry.avg_minutes))}</td>
+          <td>${verdictBadge(entry.verdict)}</td></tr>`).join("")}
+        </tbody></table></div>`
+        : emptyHtml("No runbook effectiveness data yet. Create a runbook, use it on a real incident, and record the confirmed outcome — proven, mixed, risky or untested will be earned from runs, not asserted.");
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      effArea.innerHTML = sectionErrorHtml(err, "Retry effectiveness");
+      wireRetry(effArea, loadEffectiveness);
+    }
+  };
+  const loadRunbooks = async () => {
+    booksArea.innerHTML = loadingHtml("runbooks");
+    try {
+      const payload = await PKApi.listRunbooks();
+      if (seq !== state.routeSeq) return;
+      const books = asList(payload, ["items", "runbooks", "results"]);
+      booksArea.innerHTML = books.length ? books.map((book) => {
+        const steps = linesOf(book.steps), guardrails = linesOf(book.guardrails);
+        return `<article class="memory-card">
+          <h3>${esc(book.title || "Untitled runbook")}</h3>
+          <p class="btn-row"><span class="badge">${esc(book.service || "service not reported")}</span>
+            ${book.verdict ? verdictBadge(book.verdict) : ""}</p>
+          ${book.description ? `<p>${esc(book.description)}</p>` : ""}
+          <h4>Resolution steps</h4>
+          ${steps.length ? `<ol>${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>`
+            : `<p class="mut">No steps recorded.</p>`}
+          <h4>Guardrails — do not skip</h4>
+          ${guardrails.length ? `<ul>${guardrails.map((rule) => `<li>${esc(rule)}</li>`).join("")}</ul>`
+            : `<p class="mut">No guardrails recorded. Add the do-not-do lines before relying on this runbook.</p>`}
+          <p class="btn-row"><button class="btn btn-small" type="button"
+            data-record-runbook="${esc(book.id)}">Record outcome for this runbook</button></p>
+        </article>`;
+      }).join("") : emptyHtml("No runbooks yet. Create the first one from a fix that genuinely worked — with its guardrails.");
+      const select = $("#ro-runbook");
+      if (select) select.innerHTML = `<option value="">Choose a runbook…</option>`
+        + books.map((book) => `<option value="${esc(book.id)}">${esc(book.title || "Runbook " + book.id)}${book.service ? " — " + esc(book.service) : ""}</option>`).join("");
+      $$("[data-record-runbook]", booksArea).forEach((btn) => btn.onclick = () => {
+        const target = $("#ro-runbook");
+        if (target) { target.value = btn.dataset.recordRunbook; target.focus(); }
+        const form = $("#runbookOutcomeForm");
+        if (form) form.scrollIntoView();
+      });
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      booksArea.innerHTML = sectionErrorHtml(err, "Retry runbooks");
+      wireRetry(booksArea, loadRunbooks);
+    }
+  };
+  const loadAll = async () => { await loadEffectiveness(); await loadRunbooks(); };
+  loadAll();
+
+  $("#runbookCreateForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const formData = new FormData(ev.target);
+    const value = (key) => String(formData.get(key) || "").trim();
+    const btn = $("button[type=submit]", ev.target), out = $("#runbookCreateOut");
+    if (!value("title") || !value("service") || !value("steps")) {
+      showError(out, new Error("Title, service and at least one resolution step are required."));
+      return;
+    }
+    setBusy(btn, true, "Creating…");
+    try {
+      await PKApi.createRunbook({
+        title: value("title"), service: value("service"),
+        description: value("description"),
+        steps: linesOf(value("steps")), guardrails: linesOf(value("guardrails")),
+      });
+      if (seq !== state.routeSeq) return;
+      ev.target.reset();
+      out.innerHTML = `<div class="alert alert-success" role="status"><b>Runbook created.</b> It starts untested — record real run outcomes to earn a verdict.</div>`;
+      toast("Runbook created.");
+      loadAll();
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(out, err);
+    } finally { setBusy(btn, false); }
+  };
+  $("#runbookOutcomeForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const formData = new FormData(ev.target);
+    const btn = $("button[type=submit]", ev.target), out = $("#runbookOutcomeOut");
+    const runbookId = String(formData.get("runbook_id") || "");
+    const outcome = String(formData.get("outcome_state") || "");
+    const incidentRaw = String(formData.get("incident_id") || "").trim();
+    if (!runbookId || !outcome) {
+      showError(out, new Error("Choose a runbook and the confirmed outcome.")); return;
+    }
+    if (!formData.has("engineer_confirmed")) {
+      showError(out, new Error("Only an engineer can confirm a runbook outcome — tick the confirmation."));
+      return;
+    }
+    const minutes = numVal(formData.get("minutes"));
+    setBusy(btn, true, "Recording…");
+    try {
+      await PKApi.recordRunbookRun(runbookId, {
+        incident_id: incidentRaw
+          ? (isNaN(Number(incidentRaw)) ? incidentRaw : Number(incidentRaw)) : null,
+        outcome_state: outcome, minutes: minutes === null ? null : Math.round(minutes),
+        notes: String(formData.get("notes") || "").trim(),
+        engineer_confirmed: true,
+      });
+      if (seq !== state.routeSeq) return;
+      out.innerHTML = `<div class="alert alert-success" role="status"><b>Outcome recorded:</b>
+        ${esc(outcomeLabel(outcome))}. The leaderboard now includes this run.</div>`;
+      toast("Runbook outcome recorded.");
+      loadEffectiveness();
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(out, err);
+    } finally { setBusy(btn, false); }
+  };
+}
+
+/* ---------- Integrations page ---------- */
+function secretOnceHtml(secret) {
+  return `<div class="alert alert-warning" role="alert">
+    <b>Copy this API key now — it is shown once and cannot be shown again.</b>
+    Store it in your secret manager, never in code, chat or a ticket.
+    Anyone with this key can submit incidents as your organisation.</div>
+    <div class="field wide"><label for="secretOnce">New API key (shown once)</label>
+      <input id="secretOnce" readonly value="${esc(secret)}" autocomplete="off" spellcheck="false"></div>
+    <p class="btn-row"><button class="btn btn-primary" type="button" id="copySecretBtn">Copy API key</button>
+      <button class="btn btn-ghost" type="button" id="dismissSecretBtn">I have stored it — hide it</button></p>`;
+}
+function wireSecretOnce(area) {
+  const copyBtn = $("#copySecretBtn", area), dismissBtn = $("#dismissSecretBtn", area);
+  const input = $("#secretOnce", area);
+  if (input) { input.focus(); input.select(); }
+  if (copyBtn) copyBtn.onclick = () => copyText(input ? input.value : "", "API key");
+  if (dismissBtn) dismissBtn.onclick = () => {
+    area.innerHTML = `<div class="alert alert-success" role="status">Key hidden. If you lost it, rotate the key to get a new one — the old one stops working.</div>`;
+  };
+}
+function integrationsPage() {
+  const seq = state.routeSeq;
+  shell("integrations", "Integrations", `
+    ${pageHead("Integrations", "API keys for webhook incident ingest, a log preview tool that redacts secrets before anything is stored, and the service dependencies behind blast radius. Keys are shown once; a human creates, rotates and revokes them.")}
+    <section class="card"><h2>API keys</h2>
+      <p class="hint">Create a key per sender (monitoring tool, CI, on-call bot) so you can
+      revoke one without breaking the others. The full key is shown once at creation or
+      rotation — after that only its prefix is listed.</p>
+      <form id="apiKeyCreateForm" class="form" novalidate>
+        ${field("ak-name", "Key name" + req, `<input id="ak-name" name="name" required maxlength="120" placeholder="e.g. uptime-monitor webhook">`)}
+        <div class="field"><span class="field-spacer" aria-hidden="true"></span>
+          <button class="btn btn-primary" type="submit">Create API key</button></div>
+      </form>
+      <div id="apiKeySecretArea" aria-live="polite"></div>
+      <div id="apiKeysArea" aria-live="polite">${loadingHtml("API keys")}</div>
+    </section>
+
+    <section class="card"><h2>Webhook ingest example</h2>
+      <p class="hint">Send incidents from your monitoring tool. Replace the placeholders with
+      your ATHRIX address and a key you created above — the example never contains a real key.</p>
+      <pre class="logs code-block" tabindex="0" aria-label="Webhook ingest curl example">curl -X POST "$ATHRIX_URL/api/incidents/inject" \\
+  -H "Authorization: Bearer YOUR_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "title": "Payments API returning 502s",
+    "service": "payments-api",
+    "severity": "critical",
+    "environment": "production",
+    "description": "Error rate above 20% for 5 minutes",
+    "recent_change": "Deploy 1.42.0 at 09:15"
+  }'</pre>
+      <p class="hint">Production-down speed/SLA: a critical webhook incident starts its SLA clock
+      immediately and appears on Command, breached or at risk, until a human mitigates it.</p>
+    </section>
+
+    <section class="card"><h2>Log paste preview — redaction check</h2>
+      <p class="hint">Paste logs here to preview exactly how ATHRIX classifies levels and
+      redacts secrets <b>before</b> anything is stored. Nothing is saved by this tool.</p>
+      <form id="logPreviewForm" class="form" novalidate>
+        ${field("lp-text", "Log text" + req,
+          `<textarea id="lp-text" name="text" required rows="7" maxlength="50000"
+             placeholder="Paste log lines here — secrets are redacted in the preview"></textarea>`, "", true)}
+        <div class="wide"><button class="btn btn-primary" type="submit">Preview redaction</button></div>
+      </form>
+      <div id="logPreviewArea" aria-live="polite"></div>
+    </section>
+
+    <section class="card"><h2>Service dependencies</h2>
+      <p class="hint">Record what depends on what, so Intelligence can show blast radius
+      before a change or during an outage.</p>
+      <form id="dependencyForm" class="form" novalidate>
+        ${field("dep-service", "Service" + req, `<input id="dep-service" name="service" required maxlength="160" placeholder="e.g. checkout">`)}
+        ${field("dep-depends", "Depends on" + req, `<input id="dep-depends" name="depends_on" required maxlength="160" placeholder="e.g. payments-api">`)}
+        ${field("dep-notes", "Notes", `<input id="dep-notes" name="notes" maxlength="500" placeholder="e.g. hard dependency, no fallback">`, "", true)}
+        <div class="wide"><button class="btn btn-primary" type="submit">Add dependency</button></div>
+      </form>
+      <div id="dependenciesArea" aria-live="polite">${loadingHtml("dependencies")}</div>
+    </section>`);
+
+  const keysArea = $("#apiKeysArea"), secretArea = $("#apiKeySecretArea");
+  const loadKeys = async () => {
+    keysArea.innerHTML = loadingHtml("API keys");
+    try {
+      const payload = await PKApi.listApiKeys();
+      if (seq !== state.routeSeq) return;
+      const keys = asList(payload, ["items", "api_keys", "keys", "results"]);
+      keysArea.innerHTML = keys.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">API keys, prefixes only — full keys are shown once</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Prefix</th>
+        <th scope="col">Created</th><th scope="col">Last used</th>
+        <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+        <tbody>${keys.map((key) => `<tr>
+          <td><b>${esc(key.name || "Unnamed key")}</b></td>
+          <td><code class="copyable">${esc(pick(key, ["prefix", "key_prefix"], "not reported"))}</code></td>
+          <td>${esc(pick(key, ["created_at", "created_at_text"], "")
+            ? fmtTime(pick(key, ["created_at", "created_at_text"], "")) : "not reported")}</td>
+          <td>${esc(pick(key, ["last_used_at", "last_used"], "")
+            ? fmtTime(pick(key, ["last_used_at", "last_used"], "")) : "never reported")}</td>
+          <td>${esc(key.revoked_at || key.status === "revoked" ? "Revoked" : titleCase(key.status || "active"))}</td>
+          <td><span class="btn-row no-margin">
+            <button class="btn btn-small" type="button" data-rotate-key="${esc(key.id)}">Rotate</button>
+            <button class="btn btn-small btn-ghost" type="button" data-revoke-key="${esc(key.id)}">Revoke</button>
+          </span></td></tr>`).join("")}
+        </tbody></table></div>`
+        : emptyHtml("No API keys yet. Create one for your first webhook sender.");
+      $$("[data-rotate-key]", keysArea).forEach((btn) => btn.onclick = () =>
+        armConfirm(btn, "Confirm rotate? Old key stops working", async () => {
+          setBusy(btn, true, "Rotating…");
+          try {
+            const payload = await PKApi.rotateApiKey(btn.dataset.rotateKey);
+            if (seq !== state.routeSeq) return;
+            const secret = pick(payload, ["api_key", "key", "plaintext", "secret", "token"], "");
+            secretArea.innerHTML = secret ? secretOnceHtml(secret)
+              : `<div class="alert alert-warning" role="alert">Key rotated, but the backend did not return the new key. Rotate again to receive one.</div>`;
+            wireSecretOnce(secretArea);
+            toast("API key rotated. The old key no longer works.");
+            loadKeys();
+          } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+        }));
+      $$("[data-revoke-key]", keysArea).forEach((btn) => btn.onclick = () =>
+        armConfirm(btn, "Confirm revoke? Senders using it will fail", async () => {
+          setBusy(btn, true, "Revoking…");
+          try {
+            await PKApi.deleteApiKey(btn.dataset.revokeKey);
+            if (seq !== state.routeSeq) return;
+            toast("API key revoked.");
+            loadKeys();
+          } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+        }));
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      keysArea.innerHTML = sectionErrorHtml(err, "Retry API keys");
+      wireRetry(keysArea, loadKeys);
+    }
+  };
+  $("#apiKeyCreateForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const name = String(new FormData(ev.target).get("name") || "").trim();
+    const btn = $("button[type=submit]", ev.target);
+    if (!name) { showError(secretArea, new Error("Give the key a name so you know what to revoke later.")); return; }
+    setBusy(btn, true, "Creating…");
+    try {
+      const payload = await PKApi.createApiKey({ name });
+      if (seq !== state.routeSeq) return;
+      const secret = pick(payload, ["api_key", "key", "plaintext", "secret", "token"], "");
+      secretArea.innerHTML = secret ? secretOnceHtml(secret)
+        : `<div class="alert alert-warning" role="alert">Key created, but the backend did not return it. Rotate it to receive a key you can copy.</div>`;
+      wireSecretOnce(secretArea);
+      ev.target.reset();
+      loadKeys();
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(secretArea, err);
+    } finally { setBusy(btn, false); }
+  };
+
+  $("#logPreviewForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const text = String(new FormData(ev.target).get("text") || "");
+    const btn = $("button[type=submit]", ev.target), area = $("#logPreviewArea");
+    if (!text.trim()) { showError(area, new Error("Paste some log text first.")); return; }
+    setBusy(btn, true, "Previewing…");
+    area.innerHTML = loadingHtml("log preview");
+    try {
+      const payload = await PKApi.logPreview({ text });
+      if (seq !== state.routeSeq) return;
+      const levels = payload && payload.levels && typeof payload.levels === "object"
+        ? Object.entries(payload.levels) : [];
+      const lines = asList(payload && payload.lines, ["items"]);
+      area.innerHTML = `
+        <p class="btn-row" role="status">
+          <span class="badge ${numVal(payload.secrets_found) ? "badge-sla-breached" : "badge-sla-ok"}">
+            Secrets found &amp; redacted: ${esc(payload.secrets_found ?? "not reported")}</span>
+          ${levels.map(([level, count]) =>
+            `<span class="badge">${esc(titleCase(level))}: ${esc(count)}</span>`).join("")}
+        </p>
+        <h3>Redacted text — this is what would be stored</h3>
+        <pre class="logs code-block" tabindex="0" aria-label="Redacted log text">${esc(payload.redacted_text || "")}</pre>
+        ${lines.length ? `<h3>Classified lines</h3><ul class="mini-list">${lines.slice(0, 30).map((line) => {
+          const textValue = typeof line === "string" ? line
+            : pick(line, ["text", "line", "redacted"], "");
+          const level = typeof line === "string" ? "" : pick(line, ["level"], "");
+          return `<li>${level ? `<span class="badge">${esc(titleCase(level))}</span> ` : ""}<code>${esc(textValue)}</code></li>`;
+        }).join("")}</ul>` : ""}`;
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      area.innerHTML = sectionErrorHtml(err, "Retry log preview");
+      wireRetry(area, () => $("#logPreviewForm").requestSubmit
+        ? $("#logPreviewForm").requestSubmit()
+        : $("#logPreviewForm").onsubmit({ preventDefault() {}, target: $("#logPreviewForm") }));
+    } finally { setBusy(btn, false); }
+  };
+
+  const depsArea = $("#dependenciesArea");
+  const loadDeps = async () => {
+    depsArea.innerHTML = loadingHtml("dependencies");
+    try {
+      const payload = await PKApi.listDependencies();
+      if (seq !== state.routeSeq) return;
+      const deps = asList(payload, ["items", "dependencies", "results"]);
+      depsArea.innerHTML = deps.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Service dependencies</caption>
+        <thead><tr><th scope="col">Service</th><th scope="col">Depends on</th>
+        <th scope="col">Notes</th><th scope="col">Actions</th></tr></thead>
+        <tbody>${deps.map((dep) => `<tr>
+          <td><b>${esc(pick(dep, ["service", "from", "source_service"], "not reported"))}</b></td>
+          <td>${esc(pick(dep, ["depends_on", "to", "target_service"], "not reported"))}</td>
+          <td>${esc(pick(dep, ["notes", "note", "relationship"], ""))}</td>
+          <td><button class="btn btn-small btn-ghost" type="button"
+            data-delete-dep="${esc(dep.id)}">Delete</button></td></tr>`).join("")}
+        </tbody></table></div>`
+        : emptyHtml("No dependencies recorded yet. Add checkout → payments-api style links so blast radius is real.");
+      $$("[data-delete-dep]", depsArea).forEach((btn) => btn.onclick = () =>
+        armConfirm(btn, "Confirm delete dependency?", async () => {
+          setBusy(btn, true, "Deleting…");
+          try {
+            await PKApi.deleteDependency(btn.dataset.deleteDep);
+            if (seq !== state.routeSeq) return;
+            toast("Dependency deleted.");
+            loadDeps();
+          } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+        }));
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      depsArea.innerHTML = sectionErrorHtml(err, "Retry dependencies");
+      wireRetry(depsArea, loadDeps);
+    }
+  };
+  $("#dependencyForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const formData = new FormData(ev.target);
+    const value = (key) => String(formData.get(key) || "").trim();
+    const btn = $("button[type=submit]", ev.target);
+    if (!value("service") || !value("depends_on")) {
+      showError(depsArea, new Error("Both service and depends-on are required.")); return;
+    }
+    setBusy(btn, true, "Adding…");
+    try {
+      await PKApi.createDependency({
+        service: value("service"), depends_on: value("depends_on"),
+        notes: value("notes"),
+      });
+      if (seq !== state.routeSeq) return;
+      ev.target.reset();
+      toast("Dependency added.");
+      loadDeps();
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(depsArea, err);
+    } finally { setBusy(btn, false); }
+  };
+  const loadAll = async () => { await loadKeys(); await loadDeps(); };
+  loadAll();
+}
+
+/* ---------- history extras: server search, saved views, export ---------- */
+function wireHistoryExtras(seq) {
+  const hist = state.history;
+  const out = $("#historyActionOut");
+  const searchBtn = $("#serverSearchBtn"), resultsArea = $("#serverResults");
+  if (searchBtn) searchBtn.onclick = async () => {
+    setBusy(searchBtn, true, "Searching server…");
+    resultsArea.innerHTML = loadingHtml("server search results");
+    try {
+      const payload = await PKApi.listIncidents({
+        q: hist.q, service: hist.service, severity: hist.severity,
+        status: hist.status, workflow_stage: hist.workflow_stage,
+        page: 1, page_size: 25,
+      });
+      if (seq !== state.routeSeq) return;
+      const rows = asList(payload, ["items", "incidents", "results"]);
+      const total = pick(payload, ["total", "count"], rows.length);
+      resultsArea.innerHTML = `<h3>Server search results</h3>
+        <p class="hint" role="status">${esc(total)} matching incident(s) on the server;
+        showing ${esc(rows.length)} (page ${esc(pick(payload, ["page"], 1))}).</p>
+        ${rows.length ? `<div class="table-wrap"><table>
+          <caption class="sr-only">Server search results</caption>
+          <thead><tr><th scope="col">Incident</th><th scope="col">Service</th>
+          <th scope="col">Severity</th><th scope="col">Status</th>
+          <th scope="col">Workflow</th><th scope="col">SLA</th><th scope="col">Assignee</th></tr></thead>
+          <tbody>${rows.map((incident) => `<tr>
+            <td><a href="${incidentLink(incident)}">#${esc(incident.id)} ${esc(incident.title)}</a></td>
+            <td>${esc(incident.service || "not reported")}</td>
+            <td>${sevBadge(incident.severity)}</td><td>${statusBadge(incident.status)}</td>
+            <td>${workflowBadge(incident.workflow_stage)}</td><td>${slaBadge(incident)}</td>
+            <td>${esc(incident.assignee_name || incident.assignee_email || "Unassigned")}</td></tr>`).join("")}
+          </tbody></table></div>`
+          : emptyHtml("The server found no incidents matching these filters.")}`;
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      resultsArea.innerHTML = sectionErrorHtml(err, "Retry server search");
+      wireRetry(resultsArea, () => searchBtn.onclick());
+    } finally { setBusy(searchBtn, false); }
+  };
+  const csvBtn = $("#exportIncidentsCsv"), jsonBtn = $("#exportIncidentsJson");
+  if (csvBtn) csvBtn.onclick = () => runExport(csvBtn, out,
+    () => PKApi.exportIncidents("csv"), "athrix-incidents.csv", "csv");
+  if (jsonBtn) jsonBtn.onclick = () => runExport(jsonBtn, out,
+    () => PKApi.exportIncidents("json"), "athrix-incidents.json", "json");
+
+  const viewsArea = $("#savedViewsArea");
+  const applyView = (view) => {
+    const filters = (view && (view.filters || view.query || view.params)) || view || {};
+    Object.assign(hist, {
+      q: filters.q || "", service: filters.service || "",
+      severity: filters.severity || "", status: filters.status || "",
+      workflow_stage: filters.workflow_stage || "",
+      environment: filters.environment || hist.environment || "",
+      page: 1,
+    });
+    toast("Saved view applied: " + (view.name || "view"));
+    render(true);
+  };
+  const loadViews = async () => {
+    if (!viewsArea) return;
+    viewsArea.innerHTML = loadingHtml("saved views");
+    try {
+      const payload = await PKApi.listSavedViews();
+      if (seq !== state.routeSeq) return;
+      const views = asList(payload, ["items", "saved_views", "views", "results"]);
+      viewsArea.innerHTML = views.length ? `<ul class="mini-list">${views.map((view) => {
+        const filters = view.filters || view.query || view.params || {};
+        const summary = ["q", "service", "severity", "status", "workflow_stage"]
+          .filter((key) => filters[key])
+          .map((key) => key + ": " + filters[key]).join(" · ") || "all incidents";
+        return `<li><b>${esc(view.name || "Unnamed view")}</b>
+          <span class="mut">${esc(summary)}</span>
+          <span class="btn-row no-margin">
+            <button class="btn btn-small" type="button" data-apply-view="${esc(view.id)}">Apply</button>
+            <button class="btn btn-small btn-ghost" type="button" data-delete-view="${esc(view.id)}">Delete</button>
+          </span></li>`;
+      }).join("")}</ul>`
+        : emptyHtml("No saved views yet. Set filters above and save them as a view for the team.");
+      $$("[data-apply-view]", viewsArea).forEach((btn) => btn.onclick = () => {
+        const view = views.find((entry) => sameId(entry.id, btn.dataset.applyView));
+        if (view) applyView(view);
+      });
+      $$("[data-delete-view]", viewsArea).forEach((btn) => btn.onclick = () =>
+        armConfirm(btn, "Confirm delete view?", async () => {
+          setBusy(btn, true, "Deleting…");
+          try {
+            await PKApi.deleteSavedView(btn.dataset.deleteView);
+            if (seq !== state.routeSeq) return;
+            toast("Saved view deleted.");
+            loadViews();
+          } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+        }));
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      viewsArea.innerHTML = sectionErrorHtml(err, "Retry saved views");
+      wireRetry(viewsArea, loadViews);
+    }
+  };
+  const viewForm = $("#savedViewForm");
+  if (viewForm) viewForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const name = String(new FormData(ev.target).get("name") || "").trim();
+    const btn = $("button[type=submit]", ev.target);
+    if (!name) { showError(viewsArea, new Error("Give the view a name.")); return; }
+    setBusy(btn, true, "Saving view…");
+    try {
+      await PKApi.createSavedView({
+        name,
+        filters: {
+          q: hist.q, service: hist.service, severity: hist.severity,
+          status: hist.status, workflow_stage: hist.workflow_stage,
+        },
+      });
+      if (seq !== state.routeSeq) return;
+      ev.target.reset();
+      toast("Saved view created: " + name);
+      loadViews();
+    } catch (err) {
+      markFieldErrors(ev.target, err.fieldErrors);
+      showError(viewsArea, err);
+    } finally { setBusy(btn, false); }
+  };
+  loadViews();
+}
+
+/* ---------- settings extras: org, sessions, audit, outbox ---------- */
+function wireSettingsExtras(seq) {
+  const orgArea = $("#orgSettingsArea"), sessionsArea = $("#sessionsArea");
+  const auditArea = $("#auditArea"), outboxArea = $("#outboxArea");
+
+  const loadOrg = async () => {
+    if (!orgArea) return;
+    orgArea.innerHTML = loadingHtml("organisation settings");
+    try {
+      const payload = await PKApi.getOrgSettings();
+      if (seq !== state.routeSeq) return;
+      const settings = (payload && payload.settings) || payload || {};
+      const mfaRequired = settings.mfa_required === true
+        || settings.require_mfa === true;
+      const retention = pick(settings, ["retention_days", "data_retention_days"], "");
+      orgArea.innerHTML = `<form id="orgSettingsForm" class="form" novalidate>
+        <div class="field wide"><label class="check">
+          <input type="checkbox" name="mfa_required" ${mfaRequired ? "checked" : ""}>
+          <span><b>Require MFA for everyone in this organisation</b>
+          (members without MFA will be asked to enrol)</span></label></div>
+        ${field("org-retention", "Retention (days)",
+          `<input id="org-retention" name="retention_days" type="number" min="1" max="36500" step="1"
+            inputmode="numeric" value="${esc(retention)}">`,
+          "How long incident and memory records are kept before retention cleanup.")}
+        <div class="wide"><button class="btn btn-primary" type="submit">Save organisation settings</button></div>
+      </form><div id="orgSettingsOut" aria-live="polite"></div>`;
+      $("#orgSettingsForm", orgArea).onsubmit = async (ev) => {
+        ev.preventDefault();
+        const formData = new FormData(ev.target);
+        const btn = $("button[type=submit]", ev.target);
+        const days = numVal(formData.get("retention_days"));
+        setBusy(btn, true, "Saving…");
+        try {
+          await PKApi.saveOrgSettings({
+            mfa_required: formData.has("mfa_required"),
+            retention_days: days === null ? null : Math.round(days),
+          });
+          if (seq !== state.routeSeq) return;
+          $("#orgSettingsOut", orgArea).innerHTML =
+            `<div class="alert alert-success" role="status"><b>Organisation settings saved.</b></div>`;
+          toast("Organisation settings saved.");
+        } catch (err) {
+          markFieldErrors(ev.target, err.fieldErrors);
+          showError($("#orgSettingsOut", orgArea), err);
+        } finally { setBusy(btn, false); }
+      };
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      orgArea.innerHTML = sectionErrorHtml(err, "Retry organisation settings");
+      wireRetry(orgArea, loadOrg);
+    }
+  };
+
+  const loadSessions = async () => {
+    if (!sessionsArea) return;
+    sessionsArea.innerHTML = loadingHtml("sessions");
+    try {
+      const payload = await PKApi.listSessions();
+      if (seq !== state.routeSeq) return;
+      const sessions = asList(payload, ["items", "sessions", "results"]);
+      sessionsArea.innerHTML = sessions.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Active sessions</caption>
+        <thead><tr><th scope="col">Session</th><th scope="col">Created</th>
+        <th scope="col">Last seen</th><th scope="col">Device / address</th>
+        <th scope="col">Actions</th></tr></thead>
+        <tbody>${sessions.map((session) => {
+          const current = session.current === true || session.is_current === true;
+          return `<tr>
+            <td><code class="copyable">${esc(String(session.id).slice(0, 12))}</code>
+              ${current ? `<span class="badge badge-sla-ok">Current session</span>` : ""}</td>
+            <td>${esc(pick(session, ["created_at", "created_at_text"], "")
+              ? fmtTime(pick(session, ["created_at", "created_at_text"], "")) : "not reported")}</td>
+            <td>${esc(pick(session, ["last_seen_at", "last_active_at", "expires_at"], "")
+              ? fmtTime(pick(session, ["last_seen_at", "last_active_at", "expires_at"], "")) : "not reported")}</td>
+            <td>${esc(pick(session, ["user_agent", "device", "ip", "ip_address"], "not reported"))}</td>
+            <td>${current ? `<span class="mut">Sign out to end this one</span>`
+              : `<button class="btn btn-small btn-ghost" type="button"
+                   data-revoke-session="${esc(session.id)}">Revoke session</button>`}</td></tr>`;
+        }).join("")}
+        </tbody></table></div>`
+        : emptyHtml("No active sessions reported.");
+      $$("[data-revoke-session]", sessionsArea).forEach((btn) => btn.onclick = () =>
+        armConfirm(btn, "Confirm revoke session?", async () => {
+          setBusy(btn, true, "Revoking…");
+          try {
+            await PKApi.deleteSession(btn.dataset.revokeSession);
+            if (seq !== state.routeSeq) return;
+            toast("Session revoked.");
+            loadSessions();
+          } catch (err) { toast(errorMessage(err), "error"); setBusy(btn, false); }
+        }));
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      sessionsArea.innerHTML = sectionErrorHtml(err, "Retry sessions");
+      wireRetry(sessionsArea, loadSessions);
+    }
+  };
+
+  const loadAudit = async () => {
+    if (!auditArea) return;
+    auditArea.innerHTML = loadingHtml("audit log");
+    try {
+      const payload = await PKApi.listAudit();
+      if (seq !== state.routeSeq) return;
+      const entries = asList(payload, ["items", "audit", "entries", "results"]);
+      auditArea.innerHTML = entries.length ? `<div class="table-wrap"><table>
+        <caption class="sr-only">Audit log, most recent first as returned</caption>
+        <thead><tr><th scope="col">When</th><th scope="col">Action</th>
+        <th scope="col">Actor</th><th scope="col">Detail</th></tr></thead>
+        <tbody>${entries.slice(0, 50).map((entry) => `<tr>
+          <td>${esc(pick(entry, ["created_at", "at", "event_at"], "")
+            ? fmtTime(pick(entry, ["created_at", "at", "event_at"], "")) : "not reported")}</td>
+          <td><b>${esc(pick(entry, ["action", "kind", "event"], "not reported"))}</b></td>
+          <td>${esc(pick(entry, ["actor_name", "actor_email", "actor", "user_email"], "not reported"))}</td>
+          <td>${esc(pick(entry, ["detail", "description", "summary"], ""))}</td></tr>`).join("")}
+        </tbody></table></div>
+        ${entries.length > 50 ? `<p class="hint">Showing 50 of ${esc(entries.length)} entries — export CSV for the full log.</p>` : ""}`
+        : emptyHtml("No audit entries reported yet.");
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      auditArea.innerHTML = sectionErrorHtml(err, "Retry audit log");
+      wireRetry(auditArea, loadAudit);
+    }
+  };
+  const exportAuditBtn = $("#exportAuditBtn");
+  if (exportAuditBtn) exportAuditBtn.onclick = () => runExport(
+    exportAuditBtn, auditArea, () => PKApi.exportAudit("csv"),
+    "athrix-audit.csv", "csv");
+
+  const loadOutbox = async () => {
+    if (!outboxArea) return;
+    outboxArea.innerHTML = loadingHtml("outbox");
+    try {
+      const payload = await PKApi.getOutbox();
+      if (seq !== state.routeSeq) return;
+      const items = asList(payload, ["items", "outbox", "entries", "results"]);
+      const pending = pick(payload, ["pending", "pending_count", "queued"], null);
+      const failed = pick(payload, ["failed", "failed_count"], null);
+      outboxArea.innerHTML = `
+        <p class="btn-row" role="status">
+          <span class="badge">Pending: ${esc(pending ?? items.filter((item) =>
+            ["pending", "queued"].includes(String(item.status || ""))).length)}</span>
+          <span class="badge ${numVal(failed) ? "badge-sla-breached" : ""}">Failed: ${esc(failed ?? items.filter((item) =>
+            String(item.status || "") === "failed").length)}</span>
+        </p>
+        ${items.length ? `<div class="table-wrap"><table>
+          <caption class="sr-only">Outbox entries</caption>
+          <thead><tr><th scope="col">Kind</th><th scope="col">Status</th>
+          <th scope="col">Attempts</th><th scope="col">Detail</th></tr></thead>
+          <tbody>${items.slice(0, 25).map((item) => `<tr>
+            <td>${esc(pick(item, ["kind", "type", "event"], "not reported"))}</td>
+            <td>${esc(titleCase(item.status || "not reported"))}</td>
+            <td>${esc(item.attempts ?? "not reported")}</td>
+            <td>${esc(pick(item, ["detail", "error", "last_error", "summary"], ""))}</td></tr>`).join("")}
+          </tbody></table></div>`
+          : emptyHtml("Outbox is empty — nothing is waiting to send.")}`;
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      outboxArea.innerHTML = sectionErrorHtml(err, "Retry outbox");
+      wireRetry(outboxArea, loadOutbox);
+    }
+  };
+  const retryBtn = $("#outboxRetryBtn");
+  if (retryBtn) retryBtn.onclick = async () => {
+    setBusy(retryBtn, true, "Retrying outbox…");
+    try {
+      const payload = await PKApi.retryOutbox();
+      if (seq !== state.routeSeq) return;
+      const sent = pick(payload, ["sent", "delivered", "retried", "processed"], null);
+      toast(sent !== null ? "Outbox retry processed " + sent + " item(s)."
+        : "Outbox retry requested.");
+      loadOutbox();
+    } catch (err) {
+      showError(outboxArea, err);
+    } finally { setBusy(retryBtn, false); }
+  };
+
+  const loadAll = async () => {
+    await loadShieldPanel(seq);
+    await loadOrg(); await loadSessions(); await loadAudit(); await loadOutbox();
+  };
+  loadAll();
 }
 
 /* ---------- router / boot ---------- */
@@ -2183,19 +4518,44 @@ function render(preservePlace) {
   try {
     [route, arg] = raw.split("/").map((x) => decodeURIComponent(x || ""));
   } catch (e) { route = "__malformed__"; } // -> not-found page, never a crash
-  if (!PKApi.hasToken()) {
-    if (route !== "login" && route !== "signup") { location.hash = "#/login"; return; }
-    return authPage(route);
+  try {
+    if (!PKApi.hasToken()) {
+      if (route !== "login" && route !== "signup") { location.hash = "#/login"; return; }
+      authPage(route);
+    } else if (route === "login" || route === "signup") {
+      location.hash = "#/"; return;
+    } else {
+      if (!state.boot) return; // initial load renders when bootstrap arrives
+      const pages = { "": overviewPage, new: newIncidentPage, history: historyPage,
+        intelligence: intelligencePage, runbooks: runbooksPage,
+        integrations: integrationsPage,
+        memory: memoryPage, analytics: analyticsPage, tools: toolsPage,
+        settings: settingsPage, help: helpPage };
+      if (route === "incident" && arg) incidentPage(arg);
+      else if (route === "memory-item" && arg) memoryItemPage(arg);
+      else if (Object.hasOwn(pages, route) && !arg) pages[route]();
+      else notFoundPage();
+    }
+  } catch (err) {
+    /* Error boundary: one broken page must never blank the app or lose
+       the mock banner. Show a friendly retry inside the normal shell;
+       if even the shell fails, fall back to a plain retry screen. */
+    try {
+      shell("", "Something went wrong", `${pageHead("Something went wrong on this page",
+        "ATHRIX hit an unexpected display error. Your records are unchanged — nothing was written by this failure.")}
+        ${errorHtml(err)}
+        <p class="btn-row"><button class="btn btn-primary" id="pageRetryBtn">Retry this page</button>
+        <a class="btn" href="#/">Go to Incident Command Centre</a>
+        <a class="btn" href="#/history">Investigation history</a></p>`);
+      $("#pageRetryBtn").onclick = () => render(true);
+    } catch (shellErr) {
+      $("#app").innerHTML = `<main id="main" class="auth-wrap" tabindex="-1">
+        <h1>ATHRIX</h1>${errorHtml(err)}
+        <p>Your records are unchanged. Reload to try again.</p>
+        <button class="btn btn-primary" id="retryBtn">Retry</button></main>`;
+      $("#retryBtn").onclick = () => location.reload();
+    }
   }
-  if (route === "login" || route === "signup") { location.hash = "#/"; return; }
-  if (!state.boot) return; // initial load renders when bootstrap arrives
-  const pages = { "": overviewPage, new: newIncidentPage, history: historyPage,
-    memory: memoryPage, analytics: analyticsPage, tools: toolsPage,
-    settings: settingsPage, help: helpPage };
-  if (route === "incident" && arg) incidentPage(arg);
-  else if (route === "memory-item" && arg) memoryItemPage(arg);
-  else if (Object.hasOwn(pages, route) && !arg) pages[route]();
-  else notFoundPage();
   const main = $("#main");
   if (keep) {
     const again = savedFocusId && document.getElementById(savedFocusId);

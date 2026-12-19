@@ -2,7 +2,7 @@
 
 > ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent. Team PROJECT K presents ATHRIX. Team: Dasari Sumith (Team Leader), Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename/package: RecallOps/`recallops`. Pages: login/signup, overview, new incident, incident detail, Memory Centre/item, history, analytics, tools, settings, help. Optional Groq LLM layer disabled by default (deterministic local structuring is the core; validated LLM leads only if explicitly enabled, never facts); persistent local SQLite for structured records (no account needed locally); live Hindsight verification reported PASSED 2026-12-17 on Rehan's laptop (see `../evidence/hindsight-live-2026-12-17.md`; not run in this workspace; no live Groq verification claimed); `MEMORY_MODE=mock` is bannered TF-IDF (NOT Hindsight), simulated is labelled, configured ≠ verified. Outcomes: Suggested → Attempted → engineer-confirmed Verified successful/Failed/Inconclusive. See `../HANDOFF_REPORT.md`.
 
-Rules: adapt names/numbers to what this build actually does. Do not read a line the app cannot back up. Memory Off in **this version** is a labelled generic runbook baseline (not an LLM, not a same-model ablation) — the optional LLM layer is disabled by default and is not this baseline, so always say "a generic runbook, no memory consulted". All demo/seed data is simulated and labelled; say so before judges ask. Mention guided symptom intake when you show intake. Pattern ML, if mentioned, is advisory only at 98.19% synthetic held-out accuracy, caveated — never real-world accuracy. Test count, if mentioned, is "289 tests". Presenter and driver should be different people if team size allows.
+Rules: adapt names/numbers to what this build actually does. Do not read a line the app cannot back up. Memory Off in **this version** is a labelled generic runbook baseline (not an LLM, not a same-model ablation) — the optional LLM layer is disabled by default and is not this baseline, so always say "a generic runbook, no memory consulted". All demo/seed data is simulated and labelled; say so before judges ask. Mention guided symptom intake when you show intake. Pattern ML, if mentioned, is advisory only at 98.19% synthetic held-out accuracy, caveated — never real-world accuracy. Test count, if mentioned, is "387 tests" [replace with final verified count] — never quote 289 as current. Presenter and driver should be different people if team size allows.
 
 Stack truth for every script: **local SQLite** = structured records, auth and tenant isolation on the demo laptop (`athrix.db`, persists across restarts); **FastAPI** serves the API + static UI; **Hindsight** is called server-side only (key never in the browser). The offline fallback is this same repo in bannered mock-memory mode (`MEMORY_MODE=mock`, TF-IDF, NOT Hindsight) plus the recorded run.
 
@@ -47,7 +47,8 @@ a wait to fake instant results (a disclosed cut is fine).**
 | 2:05–2:35 | [Record the outcome live: Suggested, then Attempted, then engineer-confirmed Verified successful with the prepared evidence text. Submit. Open Memory Centre and show the retained record / reference if displayed.] | "Now it learns in front of you. A suggestion is not verification. We mark the action attempted, then an engineer confirms it verified successful, with evidence. Only then is the experience retained into Hindsight, so the next person on call inherits this night, including what failed before." |
 | 2:35–3:00 | [Submit or open the prepared differently worded related incident, or show Recall in Memory Centre. Point at score/source/outcome label. Then show the fresh/novel incident result if prepared.] | "A differently worded incident can recall that experience, with its source and outcome label shown. And when there is no relevant history, ATHRIX says so instead of inventing a cause. In an outage, a confident wrong answer is worse than no answer." |
 | 3:00–3:20 | [Show Reflect / Memory Centre patterns with source ids, or the analytics/tools view only if it matches the narration. Do not show a benchmark number unless its caveats are on screen.] | "Reflect then summarises patterns across retained experiences, with source references you can audit. Our pattern model is advisory only: ninety-eight point one nine percent on a synthetic held-out set across thirty-two problem categories, with caveats in the repo. That is not real-world accuracy, and it does not replace Hindsight memory." |
-| 3:20–3:35 | [Back to overview/title. Simulated label still visible. Stop.] | "Formal interface, local SQLite records, Hindsight memory server-side, and two hundred eighty-nine tests. We don't remember incidents. We remember which fixes failed. Thank you." |
+| 3:20–3:35 | [Back to overview/title. Simulated label still visible. Stop.] | "Formal interface, local SQLite records, Hindsight memory server-side, and 387 tests [presenter: replace 387 with the final
+verified count before recording; never read the token aloud]. We don't remember incidents. We remember which fixes failed. Thank you." |
 
 **If a live call fails while recording:** stop, keep the take, and say
 on the next take: "That live call did not complete, so I am showing
@@ -109,7 +110,7 @@ behind him. Say word for word:
 "And it doesn't only react. Before we deploy an http-lib upgrade to Orders, we ask ATHRIX. It remembers this dependency caused trouble before, and which response made it worse. It warns us before the outage, not after." [Only keep the middle sentence if the final seed/UI shows exactly that.]
 
 **[2:45 — Close]**
-"When it has no relevant history, it says so instead of inventing a cause — we can show you that too. A future import could start from postmortems a team already has (not built yet), no production access needed, and a human approves every action. We don't remember incidents. We remember which fixes failed. Thank you — happy to take questions, or you can pick the next failure yourselves."
+"When it has no relevant history, it says so instead of inventing a cause — we can show you that too. Post-mortems generated and published in ATHRIX are retained as lessons (importing a team's existing post-mortems is future work), no production access needed, and a human approves every action. We don't remember incidents. We remember which fixes failed. Thank you — happy to take questions, or you can pick the next failure yourselves."
 
 ## 5-minute version
 
@@ -193,3 +194,81 @@ with synthetic data in a throwaway bank; what you are seeing now is
 clause if it is true that day. If any operation is incomplete on
 camera, label it and explain the remaining work. The optional Groq LLM is disabled by default; if it is
 off, say the analysis is deterministic plus retrieved evidence.
+
+## Advanced-build demo beats (insert into the scripts above)
+
+Keep the simulated label and memory mode stated. Each beat is
+optional if time is short; the runbook-effectiveness and
+post-mortem learning moments are the two to protect.
+
+**Webhook dedup + SLA/command (30s, opening).** [Show the webhook-
+filed incident arriving on the Incident Command Centre, assignee set, SLA
+clock running; send the same webhook again.] "Production is down
+and every minute counts, so the alert files itself — API-key
+authenticated, and deduplicated: that second delivery created no
+second incident. It already has an owner and an SLA clock. A human
+still decides the fix; the machine only does the filing."
+[If live webhook is risky that day, show the recorded delivery and
+say so. Never fake a live call.]
+
+**Runbook effectiveness moment (30s, at diagnosis).** [Open the
+runbook panel / Analytics effectiveness.] "ATHRIX remembers which
+runbooks worked — and which only looked like they worked. This
+runbook: verified successful twice, temporary once, and here are
+the incidents behind those numbers. No magic score, no hidden
+denominator. That is why the restart is in the warning box, not
+the suggestion."
+
+**Post-mortem learning moment (40s, after outcome).** [Generate
+post-mortem from the incident record, edit one line, publish; show
+retain reference or "queued" label; open the differently worded
+follow-up incident.] "The post-mortem drafts itself from the
+record — timeline, root cause, resolution steps, what failed — a
+human edits and publishes it, and publishing retains the lesson
+into Hindsight. Watch the next similar incident: it recalls that
+lesson and warns us before we repeat the temporary fix. That is
+learning from post-mortems, on screen, not in a slide."
+[If Hindsight is unavailable: "The retain is queued in the outbox
+and labelled queued — not yet learned. We would rather show you
+that than fake it."]
+
+**SHIELD / SELF-HEAL / FUTUREGUARD beat (45s).** [Open the Incident
+Command Centre; point at SELF-HEAL health, then FUTUREGUARD WHAT
+COULD BREAK NEXT?; open Intelligence Dependency Risk Map; open
+Settings ATHRIX SHIELD.] "Hindsight remembers, SELF-HEAL repairs
+recoverable faults — measured health: Healthy, Degraded, Recovering
+or Unavailable, and only allowlisted recovery a human approves; we
+do not claim one hundred percent uptime. FUTUREGUARD prepares us:
+this is predicted, not confirmed — risk level, signals, historical
+evidence, preventive action and a preparation checklist, with no
+invented percentage. We acknowledge it, and later record whether it
+actually happened, so even a false alarm teaches ATHRIX. The
+Dependency Risk Map shows potential blast radius, not a guaranteed
+cascade. And SHIELD shows security posture with suspicious kept
+separate from confirmed — suspicious is not a breach, and no secret
+value is ever on screen." [Only click Retry outbox / allowlisted
+recovery / acknowledge / outcome live if the backend that day
+supports it and the result is labelled; otherwise show the panels
+and say the action is human-approved. Never fake a recovery, an
+alert or a prediction.]
+
+**Close line (advanced).** "Formal interface, local SQLite records
+— schema version five, twenty-five tables — Hindsight memory
+server-side, pattern model advisory at ninety-eight point one nine
+percent synthetic held-out across thirty-two categories, caveated,
+and three hundred twenty-seven tests. We don't
+remember incidents. We remember which fixes failed, which runbooks
+worked, and what the post-mortem taught us."
+
+### Phrase checklist for the presenter (full table: `../PDF_COMPLIANCE_AUDIT.md`)
+
+| PDF phrase | Demo beat that proves it |
+|---|---|
+| remembers past incidents | Differently worded incident recalls INC-1001/INC-1002 with outcome labels |
+| root causes | Diagnosis hypotheses vs engineer-confirmed root cause, cited |
+| resolution steps | Actions timeline Suggested → Attempted → confirmed; post-mortem resolution section |
+| which runbooks worked (and failed/temporary) | Runbook effectiveness moment above, counts + incident evidence |
+| learns from post-mortems | Post-mortem learning moment above, lesson recalled on next incident |
+| suggests faster fixes for similar issues | Suggested fix starts from prior verified fix; failed/temporary fix in Do-NOT (no invented MTTR %) |
+| production-down speed/value (every minute counts) | Webhook dedup + Incident Command Centre SLA clock + assignment opening beat |
+| SHIELD / SELF-HEAL / FUTUREGUARD | SHIELD suspicious vs confirmed (Settings); SELF-HEAL measured health + human-approved recovery; FUTUREGUARD WHAT COULD BREAK NEXT? predicted vs confirmed, no invented %; Dependency Risk Map potential blast radius |

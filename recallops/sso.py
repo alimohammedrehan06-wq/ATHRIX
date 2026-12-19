@@ -72,14 +72,20 @@ def sso_config():
 
 
 def _require_https(url, what):
+    """SHIELD SSRF guard for issuer/discovery/token/JWKS endpoints
+    and every redirect target: https to a public host (http only to
+    loopback for a local dev IdP); private/metadata IPs, internal
+    hostnames and URL credentials are refused. Query strings on a
+    discovery-published endpoint are tolerated — the host is what
+    the guard pins — so validation runs on scheme://netloc/path."""
+    from .safety import validate_provider_url
     parts = urllib.parse.urlparse(url or "")
-    if parts.scheme == "https" and parts.netloc:
-        return
-    if parts.scheme == "http" and parts.hostname in (
-            "localhost", "127.0.0.1", "::1"):
-        return  # local development IdP only
-    raise SsoError(f"SSO {what} must be an https URL; refusing to "
-                   "continue.", status=503)
+    candidate = urllib.parse.urlunparse(
+        (parts.scheme, parts.netloc, parts.path, "", "", ""))
+    if validate_provider_url(candidate) is not None:
+        raise SsoError(f"SSO {what} must be an https URL to a public "
+                       "host (http only for localhost); refusing to "
+                       "continue.", status=503)
 
 
 def _fetch_json(url, data=None, headers=None):
@@ -89,8 +95,18 @@ def _fetch_json(url, data=None, headers=None):
     req = urllib.request.Request(
         url, data=data, method="POST" if data is not None else "GET",
         headers={"Accept": "application/json", **(headers or {})})
+
+    class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+        # A redirect must never bounce the client secret / code to
+        # an internal or plaintext target (SSRF/redirect validation).
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            _require_https(newurl, "redirect target")
+            return super().redirect_request(req, fp, code, msg, hdrs,
+                                            newurl)
+
+    opener = urllib.request.build_opener(_GuardedRedirect)
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+        with opener.open(req, timeout=_TIMEOUT) as resp:
             body = resp.read(_MAX_RESPONSE + 1)
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise SsoError("The identity provider could not be reached "

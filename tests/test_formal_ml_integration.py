@@ -30,7 +30,8 @@ def test_formal_css_no_neon():
 def test_schema_version_tables_and_backup(tmp_path):
     store = SQLiteStore(tmp_path / "db.sqlite")
     info = store.schema_info()
-    assert info["schema_version"] == 4
+    assert info["schema_version"] == 5
+    assert info["table_count"] == 25
     assert info["integrity"] == "ok"
     assert info["foreign_key_violations"] == 0
     for table in ("organisations", "users", "sessions", "incidents",
@@ -89,7 +90,7 @@ def test_incident_analysis_includes_ml_and_pagination():
 def test_frontend_calls_map_to_routes():
     api = (ROOT / "dist/api.js").read_text()
     main = (ROOT / "recallops/main.py").read_text()
-    routes = set(re.findall(r'@app\.(?:get|post)\("([^"]+)"', main))
+    routes = set(re.findall(r'@app\.(?:get|post|delete|put|patch)\("([^"]+)"', main))
     for call in re.findall(r'"(/api/[^"?]+)', api):
         assert any(call == r or r.startswith(call) for r in routes), call
     assert "/api/ml/model" in routes and "/api/ml/predict" in routes

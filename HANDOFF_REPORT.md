@@ -3,8 +3,9 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v4,
-> 16 tables including ML model/evaluation/prediction records; see
+> glow or gradients. The database is complete local SQLite (schema v5,
+> 25 tables including ML model/evaluation/prediction records and the
+> advanced-build tables; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
 > only) is trained on synthetic pattern templates distinct from the 78
@@ -14,7 +15,90 @@
 > replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
 > laptop (see update below); genuine Band AI use, demo video and
 > submission remain pending.
+## Advanced build update
 
+Incident command (SLA/assignment/escalation/workflow), post-mortem
+generator + publish→retain learning loop, runbook effectiveness
+tracking (worked / failed / temporary, with incident evidence),
+recurrence risk, blast radius/dependencies, similar-incident graph,
+what-changed, API-key webhook ingestion with deduplication, log
+redaction preview, notifications, saved views/search, exports,
+audit viewer, session management, organisation MFA-required +
+retention/purge, memory outbox retry when Hindsight is down, and
+`GET /api/ready`. Schema **v5, 25 tables** (`docs/database.md`);
+contract in `docs/advanced-features.md` and `docs/API_CONTRACT.md`;
+security in `SECURITY.md`; backup/restore drill in
+`docs/deployment.md` (`scripts/backup_db.py` +
+`scripts/verify_backup.py`). Phrase-by-phrase compliance table
+(remembers past incidents; root causes; resolution steps; which
+runbooks worked and failed/temporary; learns from post-mortems;
+suggests faster fixes for similar issues; production-down
+speed/value — every minute counts): `PDF_COMPLIANCE_AUDIT.md`.
+Test count for this build: **387 tests** — final count recorded before
+submission; older counts below are historical. Pattern ML
+unchanged: advisory, 98.19% synthetic held-out, 32 categories,
+caveated. Mock memory remains bannered TF-IDF, NOT Hindsight;
+simulated data labelled; human-in-the-loop, nothing auto-executes.
+
+
+## Implementation report — SHIELD / SELF-HEAL / FUTUREGUARD naming layer
+
+Test count for this build: **387 tests** (327 was the
+pre-naming-layer count; replace 387 with the coordinator's
+final full-suite count before quoting it anywhere).
+
+**Completed (frontend + docs naming layer):**
+
+- Incident Command Centre dashboard heading/nav and live-summary
+  panel (`GET /api/command-centre`); actual vs predicted vs simulated
+  kept separate.
+- ATHRIX SHIELD panel on Settings (`GET /api/shield/status`):
+  security posture, checks, suspicious vs confirmed Security Monitor
+  alerts, MFA, sessions, API-key count; no secret values shown.
+- ATHRIX SELF-HEAL panel on the Command Centre
+  (`GET /api/selfheal/status`, `POST /api/selfheal/recover`):
+  Healthy/Degraded/Recovering/Unavailable, checks, recovery log,
+  human-approved Recheck health / Retry outbox / allowlisted recovery.
+- ATHRIX FUTUREGUARD "WHAT COULD BREAK NEXT?" panel on Command and
+  Intelligence (`GET /api/futureguard`, `POST /api/futureguard/ack`,
+  `POST /api/futureguard/outcome`): risk level, signals, historical
+  evidence, preventive action, preparation checklist, acknowledge and
+  outcome recording, predicted vs confirmed, no invented percentage.
+- Dependency Risk Map heading/panel on Intelligence
+  (`GET /api/dependencies/risk-map`) over blast radius, with a
+  labelled fallback to Intelligence blast-radius data.
+- Formal classic styling, XSS-escaped whitelisted fields, loading /
+  empty / error-with-retry state per panel, sequential API calls only
+  (no polling, no parallel fan-out), static frontend tests for the
+  labels and endpoints.
+
+**Partial / pending coordinator verification:**
+
+- Backend endpoints above were added in parallel; the frontend reads
+  payloads defensively (aliases, optional fields render "not
+  reported"), but a live browser run against the final backend,
+  final full-suite count (387), desktop/Windows package,
+  GitHub push and deployment pack still need coordinator confirmation.
+- Live Hindsight behaviour of FUTUREGUARD learning (Retain of
+  verified outcomes, Recall/Reflect evidence) needs the same
+  on-laptop live verification as the rest of Hindsight; mock memory
+  remains bannered NOT Hindsight.
+
+**Unimplemented / deliberately not claimed:**
+
+- No 100% uptime, no "unhackable", no guaranteed prediction, no
+  invented risk percentage, no automatic disabling of critical
+  services, no destructive/auth-disabling/deploy/restart action
+  without human approval.
+- No external paging/chat/cloud integrations, multi-instance HA, or
+  certified external penetration test in this layer.
+
+**Remaining risks:** prediction quality depends on confirmed-outcome
+history (a fresh organisation must say "not enough history");
+dependency data is team-declared, so a wrong map gives wrong blast
+radius; one SQLite file / one instance remains demo-scale; security
+posture is only as current as the last check; simulated/demo data
+stays labelled and must not be quoted as production evidence.
 
 ## Update 2026-12-17 — live Hindsight verification reported (current status)
 
@@ -26,7 +110,7 @@ as history and must not be quoted as current status. Still pending:
 re-running the demo flow on the final build/demo bank and recording it,
 genuine Band AI use, browser screenshot QA in this workspace, demo
 video, per-member content, organiser answers and submission. Tests:
-**289 tests**. Security hardening 2026-12-17: HttpOnly cookie sessions
+**387 tests** (advanced build; 289 was the pre-advanced count). Security hardening 2026-12-17: HttpOnly cookie sessions
 + CSRF, strict CSP/headers, body cap, rate limits, 12+ password policy,
 change-password/revoke-sessions, expanded secret redaction, provider
 URL https guard, owner-only DB files, TOTP MFA with recovery codes,

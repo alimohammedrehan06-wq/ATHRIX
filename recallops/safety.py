@@ -61,22 +61,59 @@ def redact_all(items: list[str] | None) -> list[str]:
     return [redact(i) for i in (items or [])]
 
 
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+# Hostnames that resolve to cloud metadata / internal services even
+# though they are not literal IPs.
+_METADATA_HOSTS = ("metadata.google.internal", "metadata", "instance-data")
+
+
 def validate_provider_url(url):
-    """SSRF / key-leak guard for operator-configured provider base URLs.
-    Returns an error string, or None if acceptable: https anywhere, or
-    http only to loopback (local Hindsight). No userinfo/query/fragment,
-    so an API key can never be sent in clear to a remote host or smuggled
-    to an internal metadata address via a tampered env var."""
+    """SSRF / key-leak guard for operator-configured provider base URLs
+    (ATHRIX SHIELD). Returns an error string, or None if acceptable:
+    https to a public host, or http/https only to loopback (local
+    Hindsight / local IdP). Private, link-local (incl. the
+    169.254.169.254 cloud metadata address), reserved, multicast and
+    unspecified IPs are blocked even over https, as are metadata
+    hostnames, *.local / *.internal names, numeric-encoded IPs,
+    credentials in the URL, and query/fragment — so an API key can
+    never be sent in clear to a remote host or smuggled to an
+    internal address via a tampered env var or redirect target."""
+    import ipaddress
     from urllib.parse import urlparse
     try:
         u = urlparse(url or "")
+        _port = u.port  # raises ValueError on a malformed port
     except ValueError:
         return "provider base URL is not a valid URL"
     if u.scheme not in ("https", "http") or not u.hostname:
         return "provider base URL must be an http(s) URL with a host"
     if u.username or u.password or u.query or u.fragment:
         return "provider base URL must not contain credentials, query or fragment"
-    loopback = u.hostname in ("localhost", "127.0.0.1", "::1")
+    host = u.hostname.strip().lower().rstrip(".")
+    loopback = host in _LOOPBACK_HOSTS
+    if not loopback:
+        if host in _METADATA_HOSTS or host.endswith((".local",
+                                                     ".internal")):
+            return ("provider base URL host is an internal/metadata "
+                    "name; refusing (SSRF guard)")
+        # Numeric-encoded IPs (2130706433, 0x7f000001, 0177.0.0.1)
+        # resolve as IPs in browsers/clients but dodge ipaddress.
+        if re.fullmatch(r"[0-9a-fx.]+", host) and (
+                host.isdigit() or host.startswith("0x")
+                or re.fullmatch(r"0[0-9]+(\.[0-9]+){0,3}", host)):
+            return ("provider base URL host is a numeric-encoded IP; "
+                    "refusing (SSRF guard)")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None  # a DNS name; resolution is the client's job
+        if ip is not None and (ip.is_private or ip.is_loopback
+                               or ip.is_link_local or ip.is_reserved
+                               or ip.is_multicast or ip.is_unspecified
+                               or ip.is_site_local):
+            return ("provider base URL host is a private/internal IP "
+                    "address; refusing (SSRF guard). Use https to a "
+                    "public host, or localhost for a local server.")
     if u.scheme == "http" and not loopback:
         return ("provider base URL must use https (http is allowed only "
                 "for localhost) so API keys are never sent in clear")

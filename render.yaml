@@ -1,0 +1,52 @@
+# Render Blueprint for ATHRIX. Docs: docs/deployment-pack.md
+# WARNING — SQLite: this needs the persistent disk below and exactly
+# ONE instance. Without the disk (or on an ephemeral/free filesystem)
+# every redeploy/restart loses the database. Check current Render
+# pricing/plan limits before relying on any free tier: persistent
+# disks and always-on instances have historically required a paid
+# plan. No price or free-tier guarantee is made here.
+services:
+  - type: web
+    name: athrix
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter # change to suit; verify current pricing first
+    region: singapore # closest generally available region; verify
+    numInstances: 1 # SQLite: never raise this
+    healthCheckPath: /api/health
+    autoDeploy: false # deploy deliberately; a redeploy restarts SQLite
+    disk:
+      name: athrix-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ATHRIX_ENV
+        value: production
+      - key: ATHRIX_DB_PATH
+        value: /data/athrix.db
+      - key: ATHRIX_ALLOW_SIGNUP
+        value: "1" # set to "0" once your accounts exist
+      - key: MEMORY_MODE
+        value: mock # "hindsight" only with a real key below
+      - key: HINDSIGHT_BASE_URL
+        value: https://api.hindsight.ai
+      - key: HINDSIGHT_BANK_PREFIX
+        value: recallops
+      - key: LLM_MODE
+        value: disabled
+      # Secrets: entered in the Render dashboard only (sync: false
+      # means "prompt me", the value is never stored in this repo).
+      - key: HINDSIGHT_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ATHRIX_MFA_ENCRYPTION_KEY
+        sync: false
+      - key: ATHRIX_SSO_ISSUER
+        sync: false
+      - key: ATHRIX_SSO_CLIENT_ID
+        sync: false
+      - key: ATHRIX_SSO_CLIENT_SECRET
+        sync: false
+      - key: ATHRIX_SSO_REDIRECT_URI
+        sync: false
