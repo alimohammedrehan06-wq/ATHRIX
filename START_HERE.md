@@ -3,8 +3,8 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v5,
-> 25 tables including ML model/evaluation/prediction records and the
+> glow or gradients. The database is complete local SQLite (schema v8,
+> 49 tables including ML model/evaluation/prediction records and the
 > advanced-build tables; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
@@ -25,7 +25,7 @@ what-changed, API-key webhook ingestion with deduplication, log
 redaction preview, notifications, saved views/search, exports,
 audit viewer, session management, organisation MFA-required +
 retention/purge, memory outbox retry when Hindsight is down, and
-`GET /api/ready`. Schema **v5, 25 tables** (`docs/database.md`);
+`GET /api/ready`. Schema **v5, 49 tables** (`docs/database.md`);
 contract in `docs/advanced-features.md` and `docs/API_CONTRACT.md`;
 security in `SECURITY.md`; backup/restore drill in
 `docs/deployment.md` (`scripts/backup_db.py` +
@@ -34,7 +34,7 @@ security in `SECURITY.md`; backup/restore drill in
 runbooks worked and failed/temporary; learns from post-mortems;
 suggests faster fixes for similar issues; production-down
 speed/value — every minute counts): `PDF_COMPLIANCE_AUDIT.md`.
-Test count for this build: **387 tests** — final count recorded before
+Test count for this build: **463 tests** — final count recorded before
 submission; older counts below are historical. Pattern ML
 unchanged: advisory, 98.19% synthetic held-out, 32 categories,
 caveated. Mock memory remains bannered TF-IDF, NOT Hindsight;
@@ -70,7 +70,7 @@ labelled; configured ≠ verified. Outcomes: Suggested → Attempted →
 engineer-confirmed Verified successful/Failed/Inconclusive;
 suggested/attempted are never retained.
 
-**Verified locally:** 387 tests , including SQLite restart persistence, tenant
+**Verified locally:** 463 tests , including SQLite restart persistence, tenant
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
@@ -97,7 +97,7 @@ skip ahead: each step unblocks the next.
 
 ### Already done (in this repo)
 
-- [x] All pages, agent/backend, persistent local SQLite (schema v5, 25 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (387 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
+- [x] All pages, agent/backend, persistent local SQLite (schema v8, 49 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (463 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
 - [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py`; live verification reported PASSED 2026-12-17 on Rehan's laptop (see above; re-run on final build/demo bank before recording), bannered mock TF-IDF fallback, optional Groq disabled by default
 - [x] Architecture, API contract, local-first run/hosting guide (`docs/deployment.md`), stack comparison (`docs/comparison.md`)
 - [x] All submission docs adapted to SQLite + Hindsight

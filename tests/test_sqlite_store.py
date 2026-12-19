@@ -101,7 +101,7 @@ def test_schema_real_tables_columns_indexes_and_wal(tmp_path):
     # JSON columns: incident logs + ML artifact/metrics/prediction payloads
     # (genuinely flexible, never queried by key); everything else is a
     # real column.
-    assert schema.lower().count("_json") == 12  # + advanced: scopes/filters/steps/guardrails/payload
+    assert schema.lower().count("_json") == 18  # + master/enterprise/trust payloads
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     cols = {r[1] for r in conn.execute("PRAGMA table_info(incident_memories)")}
     assert {"memory_key", "outcome_state", "evidence", "confirmed_by_name",

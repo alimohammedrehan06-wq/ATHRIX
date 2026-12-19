@@ -272,7 +272,7 @@ def test_selfheal_status_shape_and_healthy():
         assert key in checks, key
     assert checks["memory_mode"] == "mock"
     assert "NOT Hindsight" in checks["hindsight_config"]["note"]
-    assert checks["database"]["table_count"] == 25
+    assert checks["database"]["table_count"] == 49
     assert body["circuit_breaker"]["state"] in (
         "closed", "open", "half_open")
     assert isinstance(body["recovery_log"], list)

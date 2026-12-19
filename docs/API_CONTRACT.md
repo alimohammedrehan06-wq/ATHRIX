@@ -552,3 +552,47 @@ insufficient **within your own organisation** (cross-org remains
 webhook `event_id` payload conflict; 429 webhook/expensive-endpoint
 rate limit with `retryable: true`. A queued retain is not an error
 and not a success claim: responses carry `retain.queued` explicitly.
+
+## Master platform endpoints (schema v6)
+
+See `docs/master-platform.md` for the full module map. All endpoints
+are authenticated and organisation-scoped; mutations require CSRF
+(double-submit) like the rest of the API.
+
+- `GET /api/sentinel`, `POST /api/sentinel/events`,
+  `POST /api/sentinel/events/{id}/ack`
+- `GET /api/digital-twin`, `POST /api/digital-twin/simulate`
+- `GET /api/chaos-predictor`
+- `GET /api/deployment-guard`, `POST /api/deployment-guard/assess`
+- `GET /api/team-brain?query=`, `POST /api/team-brain/notes`
+- `GET /api/rootcause-dna`
+- `GET /api/cost-guard`, `POST /api/cost-guard/observations`
+- `GET /api/commander`, `POST /api/commander/tasks`,
+  `POST /api/commander/tasks/{id}`
+- `GET /api/knowledge-graph?query=`
+- `GET /api/quality-watch`, `POST /api/quality-watch/checks`
+- `GET /api/futureguard/metrics`
+- `GET /api/autopilot`, `POST /api/autopilot/runs`,
+  `GET /api/autopilot/runs/{id}`,
+  `POST /api/autopilot/runs/{id}/approve` (owner/admin),
+  `POST /api/autopilot/runs/{id}/steps/complete`
+
+## Enterprise expansion endpoints (schema v7)
+
+See `docs/enterprise-expansion.md`. Authenticated, org-scoped:
+`/api/trust` (+decisions/challenge/outcome), `/api/governance`
+(+policies), `/api/shadow` (+observations/evaluate),
+`/api/disaster-shield` (+backups/restore-tests), `/api/game-day`
+(+sessions/complete), `/api/business-impact` (+profiles),
+`/api/drift-watch` (+observations), `/api/router` (+route),
+`/api/connect` (+integrations/disconnect),
+`/api/time-machine/{incident_id}`, `/api/learning-score`.
+
+## Final trust endpoints (schema v8)
+
+`/api/orchestrator` (+demo-run), `/api/memory-governance`
+(+corrections), `/api/zero-trust`, `/api/uncertainty`,
+`/api/global-intelligence` (+imports; sharing disabled),
+`/api/offline-resilience`, `/api/customer-trust-report`,
+`/api/customer-trust-report.pdf`, `/api/demo/start`,
+`/api/demo/{id}`, `/api/demo/{id}/control`.

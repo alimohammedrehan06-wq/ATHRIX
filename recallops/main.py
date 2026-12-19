@@ -69,7 +69,7 @@ from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
 from .stores import SQLiteStore, StoreError, now_iso, payload_hash  # noqa: E402
 
-VERSION = "2.0.0-athrix-advanced"
+VERSION = "4.0.0-athrix-enterprise"
 TEAM = [{"name": "Dasari Sumith", "role": "Team Leader"},
         {"name": "Mohammad Rehan Ali", "role": "Team member"},
         {"name": "G. Sree Satvik Reddy", "role": "Team member"}]
@@ -752,7 +752,7 @@ def _service_status():
     database = _schema_info_cached()
     db_ok = (database.get("integrity") == "ok"
              and database.get("foreign_key_violations") == 0
-             and database.get("table_count") == 25)
+             and database.get("table_count") == 49)
     return {
         "ok": bool(db_ok and not mode_error),
         "product": "ATHRIX", "codename": "RecallOps",
@@ -2963,6 +2963,12 @@ def futureguard_ack(body: FutureGuardAckBody,
         raise HTTPException(422, "service (or prediction_id) is "
                                  "required.")
     detail = f"{service}: {redact(body.note) or 'acknowledged'}"
+    try:
+        platform_store.upsert_prediction(token, service, "Medium", [], "")
+        platform_store.set_prediction_status(
+            token, service, "acknowledged", redact(body.note))
+    except Exception:
+        pass  # audit trail below remains the record
     store.audit_and_notify(
         token, "futureguard_ack", detail, kind="futureguard_ack",
         title=f"FUTUREGUARD prediction acknowledged for {service}")
@@ -3039,6 +3045,18 @@ def futureguard_outcome(body: FutureGuardOutcomeBody,
     saved = store.insert_learning_memory(token, memory_key, fields)
     retained, queued, retain = _retain_learning(
         token, saved["memory"], saved["organisation_id"])
+    try:
+        platform_store.upsert_prediction(
+            token, service,
+            (prediction or {}).get("risk_level", "Medium"),
+            (prediction or {}).get("signals", []),
+            (prediction or {}).get("preventive_action", ""))
+        platform_store.set_prediction_status(
+            token, service,
+            "confirmed" if outcome in ("occurred", "prevented")
+            else "disproved", note)
+    except Exception:
+        pass
     store.audit_and_notify(
         token, f"futureguard_outcome_{outcome}",
         f"{service}: {note or outcome}",
@@ -3165,6 +3183,1219 @@ def command_centre(authorization: str = Header(default=""),
         "note": "Actual incidents, predicted FUTUREGUARD risks and "
                 "simulated seed data are labelled distinctly; mock "
                 "memory is NOT Hindsight."}
+
+
+
+# ---- Master Mission platform modules ----
+from . import platform as _platform  # noqa: E402
+from .platform_store import PlatformStore  # noqa: E402
+
+platform_store = PlatformStore(store)
+
+
+def _platform_data(token):
+    data = _bootstrap(token)
+    deps = store.list_dependencies(token)["items"]
+    return data, deps
+
+
+@app.get("/api/sentinel")
+def sentinel(authorization: str = Header(default=""),
+             request: Request = None):
+    token = _token(authorization, request)
+    try:
+        audit = store.list_audit(token, limit=500)["items"]
+    except StoreError:
+        audit = []  # non-admin: recorded events still visible
+    try:
+        sessions = store.list_sessions(token)["items"]
+    except Exception:
+        sessions = []
+    try:
+        alerts = _shield_status(token)["security_alerts"]
+    except StoreError:
+        alerts = []
+    result = _platform.sentinel_overview(audit, sessions, alerts)
+    result["recorded_events"] = platform_store.list_security_events(token)
+    return result
+
+
+class SentinelEventBody(Body):
+    kind: str = Field(min_length=1, max_length=80)
+    severity: Literal["Low", "Medium", "High", "Critical"] = "Medium"
+    title: str = Field(min_length=1, max_length=200)
+    detail: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/sentinel/events")
+def sentinel_event(body: SentinelEventBody,
+                   authorization: str = Header(default=""),
+                   request: Request = None):
+    token = _token(authorization, request)
+    return platform_store.record_security_event(
+        token, redact(body.kind), body.severity, redact(body.title),
+        redact(body.detail))
+
+
+@app.post("/api/sentinel/events/{event_id}/ack")
+def sentinel_ack(event_id: int,
+                 authorization: str = Header(default=""),
+                 request: Request = None):
+    return platform_store.ack_security_event(
+        _token(authorization, request), event_id)
+
+
+@app.get("/api/digital-twin")
+def digital_twin(authorization: str = Header(default=""),
+                 request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    result = _platform.twin_model(deps, data["incidents"],
+                                  data["memories"])
+    result["scenarios"] = platform_store.list_twin_scenarios(token)
+    return result
+
+
+class TwinSimulateBody(Body):
+    service: str = Field(min_length=1, max_length=100)
+    failure_type: str = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/digital-twin/simulate")
+def digital_twin_simulate(body: TwinSimulateBody,
+                          authorization: str = Header(default=""),
+                          request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    try:
+        result = _platform.twin_simulate(
+            deps, data["incidents"], data["memories"],
+            redact(body.service), body.failure_type)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    saved = platform_store.save_twin_scenario(
+        token, result["service"], body.failure_type, result)
+    return {**result, "scenario_id": saved["id"]}
+
+
+@app.get("/api/chaos-predictor")
+def chaos_predictor(authorization: str = Header(default=""),
+                    request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    return _platform.chaos_scenarios(deps, data["incidents"],
+                                     data["memories"])
+
+
+class DeploymentGuardBody(Body):
+    service: str = Field(default="", max_length=100)
+    diff: str = Field(min_length=1, max_length=60000)
+
+
+@app.post("/api/deployment-guard/assess")
+def deployment_guard_assess(body: DeploymentGuardBody,
+                            authorization: str = Header(default=""),
+                            request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    clean = strip_prompt_injection(redact(body.diff))
+    result = _platform.deployment_guard(
+        clean, redact(body.service), data["memories"], deps)
+    saved = platform_store.save_deployment_assessment(
+        token, result["service"] or "", result["risk_level"],
+        result["warnings"], clean)
+    return {**result, "assessment_id": saved["id"]}
+
+
+@app.get("/api/deployment-guard")
+def deployment_guard_list(authorization: str = Header(default=""),
+                          request: Request = None):
+    token = _token(authorization, request)
+    return {"module": "ATHRIX DEPLOYMENT GUARD",
+            "assessments": platform_store.list_deployment_assessments(token),
+            "integration": "Manual diff/paste; Git/CI not connected "
+                           "without authorised credentials."}
+
+
+@app.get("/api/team-brain")
+def team_brain(query: str = Query(default="", max_length=200),
+               authorization: str = Header(default=""),
+               request: Request = None):
+    token = _token(authorization, request)
+    data, _deps = _platform_data(token)
+    runbooks = store.list_runbooks(token)["items"]
+    notes = platform_store.list_notes(token)
+    result = _platform.team_brain(data["incidents"], data["memories"],
+                                  runbooks, notes, redact(query))
+    result["tasks"] = platform_store.list_tasks(token)
+    return result
+
+
+class TeamNoteBody(Body):
+    kind: Literal["decision", "handover", "lesson", "ownership"] = "decision"
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(default="", max_length=5000)
+    service: str = Field(default="", max_length=100)
+
+
+@app.post("/api/team-brain/notes")
+def team_brain_note(body: TeamNoteBody,
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    return platform_store.create_note(
+        _token(authorization, request), body.kind, redact(body.title),
+        redact(body.body), redact(body.service))
+
+
+@app.get("/api/rootcause-dna")
+def rootcause_dna(authorization: str = Header(default=""),
+                  request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    return _platform.rootcause_dna(data["incidents"], data["memories"],
+                                   deps)
+
+
+@app.get("/api/cost-guard")
+def cost_guard(authorization: str = Header(default=""),
+               request: Request = None):
+    token = _token(authorization, request)
+    rows = platform_store.list_costs(token)
+    if not rows:
+        data, deps = _platform_data(token)
+        services = _platform.all_services(deps, data["incidents"],
+                                          data["memories"])[:6]
+        rows = _platform.simulated_cost_observations(services)
+    return _platform.cost_analysis(rows)
+
+
+class CostBody(Body):
+    service: str = Field(min_length=1, max_length=100)
+    amount: float = Field(ge=0, le=100000000)
+    currency: str = Field(default="USD", max_length=8)
+
+
+@app.post("/api/cost-guard/observations")
+def cost_record(body: CostBody,
+                authorization: str = Header(default=""),
+                request: Request = None):
+    return platform_store.record_cost(
+        _token(authorization, request), redact(body.service),
+        body.amount, redact(body.currency))
+
+
+@app.get("/api/commander")
+def commander(authorization: str = Header(default=""),
+              request: Request = None):
+    token = _token(authorization, request)
+    data, _deps = _platform_data(token)
+    fg = _futureguard_payload(token)["predictions"]
+    try:
+        alerts = _shield_status(token)["security_alerts"]
+    except StoreError:
+        alerts = []
+    return _platform.commander_overview(
+        data["incidents"], platform_store.list_tasks(token), fg, alerts)
+
+
+class TaskBody(Body):
+    title: str = Field(min_length=1, max_length=200)
+    incident_id: int = None
+    assignee_email: str = Field(default="", max_length=200)
+
+
+@app.post("/api/commander/tasks")
+def commander_task_create(body: TaskBody,
+                          authorization: str = Header(default=""),
+                          request: Request = None):
+    return platform_store.create_task(
+        _token(authorization, request), redact(body.title),
+        body.incident_id, redact(body.assignee_email) or None)
+
+
+class TaskUpdateBody(Body):
+    status: Literal["open", "acknowledged", "in_progress", "done",
+                    "blocked"]
+
+
+@app.post("/api/commander/tasks/{task_id}")
+def commander_task_update(task_id: int, body: TaskUpdateBody,
+                          authorization: str = Header(default=""),
+                          request: Request = None):
+    return platform_store.update_task(
+        _token(authorization, request), task_id, body.status)
+
+
+@app.get("/api/knowledge-graph")
+def knowledge_graph(query: str = Query(default="", max_length=200),
+                    authorization: str = Header(default=""),
+                    request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    fg = _futureguard_payload(token)["predictions"]
+    return _platform.knowledge_graph(
+        data["incidents"], data["memories"], deps,
+        predictions=fg, query=redact(query))
+
+
+@app.get("/api/quality-watch")
+def quality_watch(authorization: str = Header(default=""),
+                  request: Request = None):
+    token = _token(authorization, request)
+    data, _deps = _platform_data(token)
+    checks = platform_store.list_quality_checks(token)
+    return _platform.quality_analysis(checks, data["incidents"],
+                                      data["memories"])
+
+
+class QualityCheckBody(Body):
+    name: str = Field(min_length=1, max_length=120)
+    status: Literal["pass", "fail", "degraded"]
+    detail: str = Field(default="", max_length=2000)
+    service: str = Field(default="", max_length=100)
+
+
+@app.post("/api/quality-watch/checks")
+def quality_check_record(body: QualityCheckBody,
+                         authorization: str = Header(default=""),
+                         request: Request = None):
+    return platform_store.record_quality_check(
+        _token(authorization, request), redact(body.name), body.status,
+        redact(body.detail), redact(body.service))
+
+
+@app.get("/api/futureguard/metrics")
+def futureguard_metrics(authorization: str = Header(default=""),
+                        request: Request = None):
+    return platform_store.prediction_metrics(
+        _token(authorization, request))
+
+
+@app.get("/api/autopilot")
+def autopilot_list(authorization: str = Header(default=""),
+                   request: Request = None):
+    token = _token(authorization, request)
+    return {"module": "ATHRIX AUTOPILOT",
+            "levels": _platform.AUTOPILOT_LEVELS,
+            "cycle": _platform.autopilot_plan("observe")["cycle"],
+            "runs": platform_store.list_autopilot_runs(token),
+            "safety": _platform.autopilot_plan("observe")["safety"]}
+
+
+class AutopilotRunBody(Body):
+    level: Literal["observe", "recommend", "simulate",
+                   "approved_execution", "emergency"] = "recommend"
+    service: str = Field(default="", max_length=100)
+
+
+@app.post("/api/autopilot/runs")
+def autopilot_run_create(body: AutopilotRunBody,
+                         authorization: str = Header(default=""),
+                         request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    service = redact(body.service) or None
+    plan = _platform.autopilot_plan(body.level, service)
+    # Evidence per stage from real module outputs (analysis only;
+    # execution steps stay gated behind approval).
+    fg = _futureguard_payload(token)["predictions"]
+    evidence = {
+        "sentinel": f"{len(platform_store.list_security_events(token))} "
+                    "recorded security event(s)",
+        "recall": f"{len(data['memories'])} confirmed memor(ies) "
+                  "available to Recall",
+        "rootcause_dna": f"{len(_platform.rootcause_dna(data['incidents'], data['memories'], deps)['clusters'])} "
+                         "root-cause cluster(s)",
+        "knowledge_graph": f"{len(deps)} dependency edge(s) mapped",
+        "futureguard": f"{len(fg)} predicted risk(s); top="
+                       f"{fg[0]['risk_level'] if fg else 'none'}",
+        "chaos_predictor": f"{len(_platform.chaos_scenarios(deps, data['incidents'], data['memories'])['scenarios'])} "
+                           "scenario(s)",
+        "digital_twin": "Isolated simulation available; no production "
+                        "system touched",
+        "deployment_guard": f"{len(platform_store.list_deployment_assessments(token))} "
+                            "deployment assessment(s) recorded",
+        "quality_watch": f"{len(platform_store.list_quality_checks(token))} "
+                         "quality check(s) recorded",
+        "commander": "Human approval gate before any execution",
+        "self_heal": "Allowlisted reversible recovery only",
+        "cost_guard": "Estimate from recorded/simulated observations, "
+                      "labelled",
+        "verify": "Engineer verifies actual result",
+        "retain": "Retain only after human-confirmed outcome"}
+    for step in plan["steps"]:
+        step["evidence"] = evidence.get(step["module"], "")
+    run = platform_store.create_autopilot_run(
+        token, body.level, service, plan["steps"])
+    return {**plan, "run": run}
+
+
+@app.get("/api/autopilot/runs/{run_id}")
+def autopilot_run_get(run_id: int,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    return platform_store.get_autopilot_run(
+        _token(authorization, request), run_id)
+
+
+class AutopilotApproveBody(Body):
+    approved: bool
+
+
+@app.post("/api/autopilot/runs/{run_id}/approve")
+def autopilot_run_approve(run_id: int, body: AutopilotApproveBody,
+                          authorization: str = Header(default=""),
+                          request: Request = None):
+    return platform_store.approve_autopilot_run(
+        _token(authorization, request), run_id, body.approved)
+
+
+class AutopilotStepBody(Body):
+    module: str = Field(min_length=1, max_length=60)
+    evidence: str = Field(default="", max_length=2000)
+    verification: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/autopilot/runs/{run_id}/steps/complete")
+def autopilot_step_complete(run_id: int, body: AutopilotStepBody,
+                            authorization: str = Header(default=""),
+                            request: Request = None):
+    return platform_store.complete_autopilot_step(
+        _token(authorization, request), run_id, body.module,
+        redact(body.evidence), redact(body.verification))
+
+
+
+# ---- enterprise expansion: Trust/Governance/Shadow/Disaster/GameDay/
+# Business/Drift/Router/Connect/TimeMachine/Learning (schema v7) ----
+from . import enterprise as _ent
+from .enterprise_store import EnterpriseStore as _EnterpriseStore
+
+enterprise_store = _EnterpriseStore(store)
+
+
+def _safe_audit(token):
+    try:
+        return store.list_audit(token, limit=20)["items"]
+    except Exception:
+        return []
+
+
+class TrustDecisionIn(Body):
+    recommendation: str = Field(min_length=3, max_length=2000)
+    service: str = Field(default="", max_length=200)
+
+
+class TrustChallengeIn(Body):
+    note: str = Field(default="", max_length=2000)
+    revised_recommendation: str = Field(default="", max_length=2000)
+
+
+@app.get("/api/trust")
+def trust_dashboard(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    decisions = enterprise_store.list_decisions(token)
+    counts = {}
+    for d in decisions:
+        counts[d["status"]] = counts.get(d["status"], 0) + 1
+    return {"decisions": decisions, "counts": counts,
+            "note": "Evidence-backed decisions; citations are stored "
+                    "incident IDs, never invented."}
+
+
+@app.post("/api/trust/decisions", status_code=201)
+def trust_create(body: TrustDecisionIn, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    evidence = _ent.trust_evidence(body.recommendation, body.service,
+                                   _bootstrap(token)["memories"])
+    return enterprise_store.create_decision(
+        token, body.recommendation, body.service, evidence)
+
+
+@app.post("/api/trust/decisions/{decision_id}/challenge")
+def trust_challenge(decision_id: int,
+                    body: TrustChallengeIn, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    try:
+        return enterprise_store.challenge_decision(
+            token, decision_id, body.note, body.revised_recommendation)
+    except LookupError:
+        raise HTTPException(404, "decision not found")
+
+
+@app.post("/api/trust/decisions/{decision_id}/outcome")
+def trust_outcome(decision_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    try:
+        return enterprise_store.decide_outcome(
+            token, decision_id, str(body.get("outcome", ""))[:500])
+    except LookupError:
+        raise HTTPException(404, "decision not found")
+
+
+@app.get("/api/governance")
+def governance_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    audit = _safe_audit(token)
+    return {"policies": enterprise_store.list_policies(token),
+            "roles": ["owner", "admin", "member"],
+            "approval_levels": ["engineer", "lead", "admin",
+                                "multi-approval"],
+            "recent_audit": audit,
+            "retention": "Retention purge is dry-run by default; "
+                         "exports are audited.",
+            "note": "No compliance certification is claimed."}
+
+
+@app.post("/api/governance/policies")
+def governance_policy(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    if True:
+        return enterprise_store.upsert_policy(
+            token, str(body.get("action", ""))[:100] or "autopilot_approve",
+            str(body.get("required_role", "admin"))[:50],
+            int(body.get("approvals_required", 1)))
+
+
+@app.get("/api/shadow")
+def shadow_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    observations = enterprise_store.list_shadow(token)
+    evaluated = [o for o in observations if o["evaluation"] != "pending"]
+    correct = sum(1 for o in evaluated if o["evaluation"] == "correct")
+    return {"observations": observations,
+            "modes": ["Observe", "Recommend", "Simulate",
+                      "Human-Approved", "Restricted Policy"],
+            "production_execution": "disabled in Shadow Mode",
+            "accuracy_on_evaluated": (correct / len(evaluated)
+                                      if evaluated else None),
+            "evaluated": len(evaluated)}
+
+
+@app.post("/api/shadow/observations", status_code=201)
+def shadow_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return enterprise_store.create_shadow(
+        token, str(body.get("service", ""))[:200],
+        str(body.get("recommendation", ""))[:2000],
+        str(body.get("risk_level", "Medium"))[:50])
+
+
+@app.post("/api/shadow/observations/{shadow_id}/evaluate")
+def shadow_evaluate(shadow_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    evaluation = str(body.get("evaluation", "pending"))
+    if evaluation not in ("correct", "incorrect", "missed",
+                          "false_alarm", "unsafe"):
+        raise HTTPException(422, "invalid evaluation")
+    try:
+        return enterprise_store.evaluate_shadow(
+            token, shadow_id, evaluation,
+            str(body.get("outcome_note", ""))[:1000])
+    except LookupError:
+        raise HTTPException(404, "observation not found")
+
+
+@app.get("/api/disaster-shield")
+def disaster_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    backups = enterprise_store.list_backups(token)
+    tests = enterprise_store.list_restore_tests(token)
+    return {"backups": backups, "restore_tests": tests,
+            "objectives": {"rto": "set by organisation",
+                           "rpo": "set by organisation"},
+            "recoverable_claim": bool(tests and tests[0]["result"] == "passed"),
+            "note": "Recoverability is claimed only after a passed "
+                    "isolated restore test, never because a file exists."}
+
+
+@app.post("/api/disaster-shield/backups", status_code=201)
+def disaster_backup(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return enterprise_store.record_backup(
+        token, str(body.get("location", ""))[:500],
+        body.get("size_bytes"), str(body.get("integrity", "unknown"))[:50],
+        bool(body.get("encrypted")))
+
+
+@app.post("/api/disaster-shield/restore-tests")
+def disaster_restore_test(authorization: str = Header(default=""), request: Request = None):
+    """Real isolated restore test: backup current DB to a temp file,
+    open it, run SQLite integrity_check, delete it. Never touches
+    the live database."""
+    import os as _os
+    import sqlite3 as _sqlite3
+    import tempfile as _tempfile
+    import time as _time
+    token = _token(authorization, request)
+    started = _time.monotonic()
+    fd, path = _tempfile.mkstemp(suffix="-athrix-restore-test.db")
+    _os.close(fd)
+    try:
+        store.backup_to(path, force=True)
+        conn = _sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+        ).fetchone()[0]
+        conn.close()
+        result = "passed" if integrity == "ok" else "failed"
+        detail = "Isolated restore verified %d tables." % tables
+    except Exception as exc:  # recorded honestly, not hidden
+        result, integrity, detail = "failed", "error", str(exc)[:300]
+    finally:
+        try:
+            _os.unlink(path)
+        except OSError:
+            pass
+    duration = int((_time.monotonic() - started) * 1000)
+    return enterprise_store.record_restore_test(
+        token, result, integrity, duration, detail)
+
+
+@app.get("/api/game-day")
+def gameday_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return {"sessions": enterprise_store.list_gameday(token),
+            "kinds": ["database", "network", "api", "deployment",
+                      "resource", "queue", "security", "cascade",
+                      "failed_recovery"],
+            "note": "Simulated training only; never production chaos."}
+
+
+@app.post("/api/game-day/sessions", status_code=201)
+def gameday_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    kind = str(body.get("kind", "database"))[:50]
+    service = str(body.get("service", ""))[:200]
+    scenario = _ent.gameday_scenario(kind, service, _bootstrap(token)["memories"])
+    session = enterprise_store.create_gameday(
+        token, scenario["scenario"], service)
+    return {**session, "scenario_detail": scenario}
+
+
+@app.post("/api/game-day/sessions/{session_id}/complete")
+def gameday_complete(session_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    evaluation = _ent.evaluate_gameday(body.get("answers") or {})
+    try:
+        return enterprise_store.complete_gameday(
+            token, session_id, evaluation)
+    except LookupError:
+        raise HTTPException(404, "session not found")
+
+
+@app.get("/api/business-impact")
+def business_impact_view(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    incidents = _bootstrap(token)["incidents"]
+    return _ent.business_impact(
+        incidents, enterprise_store.list_business_profiles(token),
+        store.list_dependencies(token)["items"])
+
+
+@app.post("/api/business-impact/profiles")
+def business_profile(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return enterprise_store.upsert_business_profile(
+        token, str(body.get("service", ""))[:200],
+        str(body.get("business_function", ""))[:500],
+        body.get("hourly_value_estimate"),
+        str(body.get("currency", "USD"))[:10])
+
+
+@app.get("/api/drift-watch")
+def drift_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    memories = _bootstrap(token)["memories"]
+    return {"observations": [_ent.drift_assessment(o, memories)
+                             for o in enterprise_store.list_drift(token)],
+            "note": "Baseline vs authorised observations; corrections "
+                    "need human approval."}
+
+
+@app.post("/api/drift-watch/observations", status_code=201)
+def drift_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    obs = enterprise_store.record_drift(
+        token, str(body.get("component", ""))[:200],
+        str(body.get("expected", ""))[:500],
+        str(body.get("observed", ""))[:500])
+    return _ent.drift_assessment(obs, _bootstrap(token)["memories"])
+
+
+@app.get("/api/router")
+def router_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return {"decisions": enterprise_store.list_router_decisions(token),
+            "task_types": sorted(_ent.TASK_ROUTES),
+            "llm_configured": bool(os.environ.get("GROQ_API_KEY")),
+            "note": "Keys stay server-side; Hindsight remains the "
+                    "persistent memory source regardless of LLM."}
+
+
+@app.post("/api/router/route")
+def router_route(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    task = str(body.get("task_type", "assist"))[:50]
+    sensitivity = str(body.get("sensitivity", "internal"))[:50]
+    decision = _ent.route_task(task, sensitivity,
+                               bool(os.environ.get("GROQ_API_KEY")))
+    return enterprise_store.record_router_decision(
+        token, task, decision, sensitivity)
+
+
+@app.get("/api/connect")
+def connect_overview(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return {"integrations": enterprise_store.list_integrations(token),
+            "supported_kinds": ["github", "ci_cd", "monitoring",
+                                "logging", "alerting", "notification",
+                                "billing", "issue_tracking", "webhook"],
+            "note": "No integration is claimed working until a real "
+                    "authorised test succeeds. Webhook ingestion with "
+                    "API keys already works via /api/ingest."}
+
+
+@app.post("/api/connect/integrations", status_code=201)
+def connect_register(body: dict, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    return enterprise_store.register_integration(
+        token, str(body.get("provider", ""))[:100],
+        str(body.get("kind", "webhook"))[:50])
+
+
+@app.post("/api/connect/integrations/{integration_id}/disconnect")
+def connect_disconnect(integration_id: int, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    try:
+        return enterprise_store.disconnect_integration(
+            token, integration_id)
+    except LookupError:
+        raise HTTPException(404, "integration not found")
+
+
+@app.get("/api/time-machine/{incident_id}")
+def time_machine(incident_id: int, authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    data = _bootstrap(token)
+    incident = next((i for i in data["incidents"]
+                     if i.get("id") == incident_id), None)
+    if incident is None:
+        raise HTTPException(404, "incident not found")
+    memories = data["memories"]
+    prior = [m for m in memories
+             if (m.get("incident_id") or 0) < incident_id
+             and (m.get("service") or "").lower()
+             == (incident.get("service") or "").lower()]
+    later = [m for m in memories
+             if (m.get("incident_id") or 0) > incident_id
+             and (m.get("service") or "").lower()
+             == (incident.get("service") or "").lower()]
+    return {
+        "incident": incident,
+        "timeline": [t for t in data.get("timeline", []) if t.get("incident_id") == incident_id],
+        "known_then": {"prior_incidents_for_service": len(prior),
+                       "note": "Only memories recorded before this "
+                               "incident count as known then."},
+        "learned_later": {"later_incidents_for_service": len(later)},
+        "recommendation_then_vs_today": (
+            "Today ATHRIX also knows %d later incident(s) for this "
+            "service; history is not rewritten." % len(later)),
+        "lessons": ["Check failed/temporary fixes before repeating them.",
+                    "Record the confirmed outcome so the next replay "
+                    "is evidence-based."],
+    }
+
+
+@app.get("/api/learning-score")
+def learning_score_view(authorization: str = Header(default=""), request: Request = None):
+    token = _token(authorization, request)
+    incidents = _bootstrap(token)["incidents"]
+    scores = [s["score"] for s in enterprise_store.list_gameday(token)
+              if s.get("score") is not None]
+    return _ent.learning_score(
+        incidents, platform_store.list_predictions(token), scores,
+        enterprise_store.list_shadow(token))
+
+
+
+# ---- Central Intelligence Orchestrator (final integration) ----
+@app.get("/api/orchestrator")
+def orchestrator_status(authorization: str = Header(default=""),
+                        request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    fg = _futureguard_payload(token)["predictions"]
+    return {
+        "orchestrator": "ATHRIX Central Intelligence Orchestrator",
+        "workflow": ["Detect", "Recall", "Investigate root cause",
+                     "Predict downstream impact", "Simulate safe recovery",
+                     "Verify evidence", "Request approval",
+                     "Execute authorised recovery", "Verify health",
+                     "Retain confirmed outcome"],
+        "shared_memory": "Hindsight Retain/Recall/Reflect when configured; "
+                         "bannered mock otherwise — never relabelled.",
+        "modules": {
+            "sentinel_events": len(platform_store.list_security_events(token)),
+            "memories": len(data["memories"]),
+            "incidents": len(data["incidents"]),
+            "futureguard_predictions": len(fg),
+            "dependency_edges": len(deps),
+            "autopilot_runs": len(platform_store.list_autopilot_runs(token)),
+            "trust_decisions": len(enterprise_store.list_decisions(token)),
+            "shadow_observations": len(enterprise_store.list_shadow(token)),
+        },
+        "safety": "Human approval for high-impact actions; allowlisted "
+                  "reversible recovery only; simulations isolated.",
+    }
+
+
+class OrchestratorDemoBody(Body):
+    service: str = Field(default="Payments", max_length=100)
+
+
+@app.post("/api/orchestrator/demo-run")
+def orchestrator_demo_run(body: OrchestratorDemoBody,
+                          authorization: str = Header(default=""),
+                          request: Request = None):
+    """One polished end-to-end Autopilot demo trace: Detect -> Recall ->
+    Investigate -> Predict -> Simulate -> Verify evidence -> approval
+    gate. Stops at the human approval gate; executes nothing."""
+    token = _token(authorization, request)
+    service = redact(body.service) or "Payments"
+    data, deps = _platform_data(token)
+    memories = data["memories"]
+    related = [m for m in memories
+               if (m.get("service") or "").lower() == service.lower()]
+    fg = [p for p in _futureguard_payload(token)["predictions"]
+          if (p.get("service") or "").lower() == service.lower()]
+    twin = _platform.twin_simulate(deps, data["incidents"], memories,
+                                   service, "service_down")
+    trust = _ent.trust_evidence(
+        "Apply the confirmed fix for %s; avoid failed/temporary fixes"
+        % service, service, memories)
+    decision = enterprise_store.create_decision(
+        token, trust["recommendation"], service, trust)
+    shadow = enterprise_store.create_shadow(
+        token, service, trust["recommendation"],
+        fg[0]["risk_level"] if fg else "Medium")
+    plan = _platform.autopilot_plan("simulate", service)
+    run = platform_store.create_autopilot_run(
+        token, "simulate", service, plan["steps"])
+    trace = [
+        {"stage": "Detect", "evidence": "%d stored incident(s) for %s"
+         % (len([i for i in data["incidents"]
+                 if (i.get("service") or "").lower() == service.lower()]),
+            service)},
+        {"stage": "Recall", "evidence": "%d memor(ies) for %s; "
+         "failed/temporary fixes are remembered, not repeated"
+         % (len(related), service)},
+        {"stage": "Investigate root cause",
+         "evidence": "%d root-cause cluster(s)"
+         % len(_platform.rootcause_dna(data["incidents"], memories,
+                                       deps)["clusters"])},
+        {"stage": "Predict downstream impact",
+         "evidence": fg[0]["risk_level"] + " risk predicted"
+         if fg else "No FutureGuard prediction for this service"},
+        {"stage": "Simulate safe recovery",
+         "evidence": "Digital Twin (isolated): %d potentially affected "
+         "service(s)" % len(twin["after"]["potentially_affected"])},
+        {"stage": "Verify evidence",
+         "evidence": "Trust decision #%d, confidence %s, citations are "
+         "stored incident IDs" % (decision["id"], trust["confidence"])},
+        {"stage": "Request approval",
+         "evidence": "Autopilot run #%d stops at the human approval "
+         "gate; Shadow observation #%d records the would-have action"
+         % (run["id"], shadow["id"])},
+        {"stage": "Execute authorised recovery",
+         "evidence": "Not executed in demo — requires human approval"},
+        {"stage": "Verify health",
+         "evidence": "Engineer verifies after approved recovery"},
+        {"stage": "Retain confirmed outcome",
+         "evidence": "Retain only after human-confirmed outcome"},
+    ]
+    return {"demo": True, "service": service, "trace": trace,
+            "autopilot_run_id": run["id"],
+            "trust_decision_id": decision["id"],
+            "shadow_observation_id": shadow["id"],
+            "note": "Demo trace from real stored records; simulated "
+                    "stages labelled; nothing executed."}
+
+
+
+# ---- Final Trust Upgrade: Memory Governance / Zero Trust /
+# Uncertainty / Global Intelligence / Offline / Trust Report / Demo ----
+DEMO_STEPS = [
+    ("Sentinel", "Suspicious auth pattern flagged (simulated)"),
+    ("Recall", "Hindsight/mock-labelled recall of past Payments incidents"),
+    ("Rootcause DNA", "Recurring connection-leak hypothesis with evidence"),
+    ("Knowledge Graph", "Checkout depends on Payments; blast radius mapped"),
+    ("FutureGuard", "WHAT COULD BREAK NEXT? Payments risk predicted"),
+    ("Chaos Predictor", "Pool-exhaustion scenario suggested for simulation"),
+    ("Digital Twin", "Isolated simulation; no production touched"),
+    ("Trust", "Evidence-backed recommendation; failed fixes cited"),
+    ("Uncertainty", "Confidence category shown; missing evidence named"),
+    ("Commander", "Tasks and ownership prepared"),
+    ("Approval", "Human approval gate — demo pauses for the engineer"),
+    ("Self-Heal", "Simulated allowlisted recovery only"),
+    ("Quality Watch", "Verification checks recorded"),
+    ("Retain", "Confirmed outcome retained as a lesson (simulated demo)"),
+]
+
+
+def _org_id(token):
+    with store._connect() as conn:
+        return store._user(conn, token)["organisation_id"]
+
+
+def _require_admin(token):
+    with store._connect() as conn:
+        user = store._user(conn, token)
+    store._require_role(user, ("owner", "admin"))
+    return user
+
+
+@app.get("/api/memory-governance")
+def memory_governance(authorization: str = Header(default=""),
+                      request: Request = None):
+    token = _token(authorization, request)
+    data = _bootstrap(token)
+    memories = data["memories"]
+    categories = {
+        "incidents": len(memories),
+        "successful_fixes": sum(1 for m in memories
+                                if m.get("outcome_state")
+                                == "verified_successful"),
+        "failed_or_temporary": sum(1 for m in memories
+                                   if m.get("outcome_state")
+                                   in ("failed", "temporary")),
+        "simulated_seed": sum(1 for m in memories if m.get("simulated")),
+    }
+    with store._connect() as conn:
+        corrections = [dict(r) for r in conn.execute(
+            "SELECT * FROM memory_corrections WHERE organisation_id=?"
+            " ORDER BY id DESC LIMIT 50", (_org_id(token),))]
+    return {"categories": categories, "corrections": corrections,
+            "provenance": "Every memory carries source incident, outcome "
+                          "state and simulated flag.",
+            "retention": "Org retention policy; purge dry-run by default.",
+            "deletion": "Deletion is applied locally; Hindsight deletion "
+                        "is never promised where the provider does not "
+                        "confirm it.",
+            "history_rule": "History is never silently modified; "
+                            "corrections keep original vs corrected belief.",
+            "cross_org_retrieval": "disabled — organisation isolation "
+                                   "enforced on every request"}
+
+
+@app.post("/api/memory-governance/corrections", status_code=201)
+def memory_correction(body: dict,
+                      authorization: str = Header(default=""),
+                      request: Request = None):
+    token = _token(authorization, request)
+    user = _require_admin(token)
+    from .stores import now_iso as _now
+    with store._connect(write=True) as conn:
+        cur = conn.execute(
+            "INSERT INTO memory_corrections (organisation_id, incident_id,"
+            " original_belief, corrected_belief, reason, created_by,"
+            " created_at) VALUES (?,?,?,?,?,?,?)",
+            (user["organisation_id"], body.get("incident_id"),
+             redact(str(body.get("original_belief", "")))[:1000],
+             redact(str(body.get("corrected_belief", "")))[:1000],
+             redact(str(body.get("reason", "")))[:1000],
+             user["id"], _now()))
+        return {"id": cur.lastrowid, "status": "correction_recorded",
+                "original_preserved": True}
+
+
+@app.get("/api/zero-trust")
+def zero_trust(authorization: str = Header(default=""),
+               request: Request = None):
+    token = _token(authorization, request)
+    _require_admin(token)
+    shield = _shield_status(token)
+    return {"posture": {
+                "rbac": "owner/admin/member enforced in backend",
+                "org_boundary": "every query organisation-scoped",
+                "sessions": "HttpOnly SameSite=Strict, revocable, "
+                            "24h expiry, max 5",
+                "api_keys": "hashed, scoped, rotatable, revocable",
+                "mfa": "TOTP available; org can require it",
+                "sso": "OIDC auth-code+PKCE, off by default",
+                "secrets": "server-side only; never in JS/responses/logs",
+                "audit": "login/config/approval/export events recorded"},
+            "shield_alerts": shield.get("security_alerts", []),
+            "note": "Zero Trust posture from implemented controls; no "
+                    "certification claimed."}
+
+
+@app.get("/api/uncertainty")
+def uncertainty(authorization: str = Header(default=""),
+                request: Request = None):
+    token = _token(authorization, request)
+    data, deps = _platform_data(token)
+    services = {}
+    for m in data["memories"]:
+        svc = m.get("service") or "unknown"
+        services.setdefault(svc, []).append(m)
+    classified = []
+    for svc, mems in sorted(services.items()):
+        worked = sum(1 for m in mems
+                     if m.get("outcome_state") == "verified_successful")
+        failed = sum(1 for m in mems
+                     if m.get("outcome_state") in ("failed", "temporary"))
+        if worked and failed:
+            category = "Conflicting evidence"
+        elif worked >= 2:
+            category = "Strong evidence"
+        elif mems:
+            category = "Insufficient evidence"
+        else:
+            category = "No relevant history"
+        classified.append({
+            "service": svc, "category": category,
+            "memories": len(mems), "worked": worked, "failed": failed,
+            "would_improve": "More confirmed outcomes and current "
+                             "telemetry for this service."})
+    fg = _futureguard_payload(token)["predictions"]
+    low = [p for p in fg if p.get("risk_level") in ("Low", "Medium")]
+    return {"services": classified,
+            "low_confidence_predictions": len(low),
+            "categories": ["Strong evidence", "Conflicting evidence",
+                           "Insufficient evidence", "No relevant history",
+                           "Low-confidence prediction"],
+            "note": "No arbitrary percentages; model confidence is "
+                    "separate from measured performance."}
+
+
+@app.get("/api/global-intelligence")
+def global_intelligence(authorization: str = Header(default=""),
+                        request: Request = None):
+    token = _token(authorization, request)
+    with store._connect() as conn:
+        imports = [dict(r) for r in conn.execute(
+            "SELECT * FROM knowledge_imports WHERE organisation_id=?"
+            " ORDER BY id DESC LIMIT 50", (_org_id(token),))]
+    return {"imports": imports,
+            "cross_company_sharing": "disabled — not implemented. "
+            "Privacy/anonymisation not demonstrated, so sharing stays "
+            "off; no automatic sharing, no cross-org retrieval.",
+            "import_rule": "Imports are validated, secret-redacted and "
+                           "classified locally before any Retain."}
+
+
+@app.post("/api/global-intelligence/imports", status_code=201)
+def global_import(body: dict, authorization: str = Header(default=""),
+                  request: Request = None):
+    token = _token(authorization, request)
+    _require_admin(token)
+    from .stores import now_iso as _now
+    kind = str(body.get("kind", "postmortem"))[:50]
+    if kind not in ("incident", "postmortem", "runbook", "deployment",
+                    "recovery", "lesson", "service_doc"):
+        raise HTTPException(422, "invalid import kind")
+    content = redact(str(body.get("content", "")))[:4000]
+    classification = ("contains_failed_fix" if "failed" in content.lower()
+                      else "general_knowledge")
+    with store._connect(write=True) as conn:
+        cur = conn.execute(
+            "INSERT INTO knowledge_imports (organisation_id, kind, title,"
+            " classification, redacted_excerpt, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (_org_id(token), kind,
+             redact(str(body.get("title", "")))[:200], classification,
+             content[:500], _now()))
+        return {"id": cur.lastrowid, "classification": classification,
+                "status": "validated_local_only",
+                "shared": False}
+
+
+@app.get("/api/offline-resilience")
+def offline_resilience(authorization: str = Header(default=""),
+                       request: Request = None):
+    token = _token(authorization, request)
+    with store._connect() as conn:
+        pending = conn.execute(
+            "SELECT COUNT(*) FROM outbox WHERE organisation_id=?"
+            " AND status='pending'", (_org_id(token),)).fetchone()[0]
+    status = _service_status()
+    return {"memory_mode": status.get("memory_mode"),
+            "is_hindsight": status.get("memory_mode") == "hindsight",
+            "outbox_pending": pending,
+            "local_intake": "preserved locally when provider is down",
+            "queue": "bounded retry with backoff; duplicates prevented "
+                     "by idempotency keys",
+            "states": ["local", "queued", "remote-confirmed"],
+            "note": "Offline/mock is never presented as real Hindsight."}
+
+
+def _trust_report(token):
+    data = _bootstrap(token)
+    return {
+        "title": "ATHRIX Customer Trust Report",
+        "version": VERSION,
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "scope": "Implemented controls and test evidence; planned items "
+                 "labelled. No certification, compliance or pen-test "
+                 "claim unless independently performed.",
+        "architecture": "FastAPI + SQLite (schema v8, 49 tables) + "
+                        "Hindsight memory when configured; formal UI.",
+        "memory": "%d stored memories; Retain/Recall/Reflect; mock "
+                  "bannered, never relabelled." % len(data["memories"]),
+        "security": "SHIELD + SENTINEL + Zero Trust RBAC, MFA, OIDC SSO "
+                    "(off by default), hashed API keys, audit, CSRF, "
+                    "CSP, tenant isolation.",
+        "recovery": "SELF-HEAL allowlisted recovery, circuit breaker, "
+                    "Disaster Shield isolated restore tests.",
+        "autopilot": "Human approval gate; no unrestricted autonomy.",
+        "limitations": ["Single-instance SQLite (one replica + volume)",
+                        "Live Hindsight/SSO/hosting need customer "
+                        "accounts and keys",
+                        "External integrations not connected until "
+                        "authorised tests succeed",
+                        "Cross-company sharing disabled/not implemented"],
+    }
+
+
+@app.get("/api/customer-trust-report")
+def customer_trust_report(authorization: str = Header(default=""),
+                          request: Request = None):
+    token = _token(authorization, request)
+    _require_admin(token)
+    return _trust_report(token)
+
+
+@app.get("/api/customer-trust-report.pdf")
+def customer_trust_report_pdf(authorization: str = Header(default=""),
+                              request: Request = None):
+    token = _token(authorization, request)
+    _require_admin(token)
+    report = _trust_report(token)
+    lines = [report["title"], "Version: " + report["version"],
+             "Generated: " + report["generated_at"], ""]
+    for key in ("scope", "architecture", "memory", "security",
+                "recovery", "autopilot"):
+        lines.append(key.title() + ": " + report[key])
+        lines.append("")
+    lines.append("Limitations:")
+    lines += ["- " + item for item in report["limitations"]]
+    text = "\n".join(lines)
+    # Minimal valid single-font PDF (no external dependency).
+    escaped = []
+    y = 800
+    for line in text.split("\n"):
+        for chunk in [line[i:i + 95] for i in range(0, max(len(line), 1), 95)]:
+            safe = chunk.replace("\\", "\\\\").replace("(", "\\(") \
+                        .replace(")", "\\)")
+            escaped.append("BT /F1 10 Tf 40 %d Td (%s) Tj ET" % (y, safe))
+            y -= 14
+            if y < 40:
+                break
+    stream = "\n".join(escaped).encode("latin-1", "replace")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (i, obj)
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for off in offsets:
+        pdf += b"%010d 00000 n \n" % off
+    pdf += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF"
+            % (len(objects) + 1, xref))
+    return Response(content=bytes(pdf), media_type="application/pdf",
+                    headers={"Content-Disposition":
+                             "attachment; filename=ATHRIX-Customer-Trust-Report.pdf"})
+
+
+@app.post("/api/demo/start", status_code=201)
+def demo_start(body: dict = None,
+               authorization: str = Header(default=""),
+               request: Request = None):
+    token = _token(authorization, request)
+    from .stores import now_iso as _now
+    steps = [{"module": m, "evidence": e, "simulated": True,
+              "status": "pending"} for m, e in DEMO_STEPS]
+    steps[0]["status"] = "active"
+    with store._connect(write=True) as conn:
+        cur = conn.execute(
+            "INSERT INTO demo_runs (organisation_id, mode, status,"
+            " step_index, steps_json, created_at, updated_at)"
+            " VALUES (?,'simulated','running',0,?,?,?)",
+            (_org_id(token), json.dumps(steps), _now(), _now()))
+        return {"id": cur.lastrowid, "mode": "simulated",
+                "label": "START ATHRIX AUTOPILOT DEMONSTRATION "
+                         "(simulated, deterministic)",
+                "status": "running", "steps": steps,
+                "live_mode": "Separate labelled live Hindsight demo "
+                             "requires configured credentials."}
+
+
+@app.get("/api/demo/{demo_id}")
+def demo_get(demo_id: int, authorization: str = Header(default=""),
+             request: Request = None):
+    token = _token(authorization, request)
+    with store._connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM demo_runs WHERE id=? AND organisation_id=?",
+            (demo_id, _org_id(token))).fetchone()
+    if row is None:
+        raise HTTPException(404, "demo not found")
+    out = dict(row)
+    out["steps"] = json.loads(out.pop("steps_json"))
+    return out
+
+
+@app.post("/api/demo/{demo_id}/control")
+def demo_control(demo_id: int, body: dict,
+                 authorization: str = Header(default=""),
+                 request: Request = None):
+    token = _token(authorization, request)
+    action = str(body.get("action", ""))
+    if action not in ("pause", "resume", "reset", "replay", "advance"):
+        raise HTTPException(422, "invalid demo action")
+    from .stores import now_iso as _now
+    with store._connect(write=True) as conn:
+        row = conn.execute(
+            "SELECT * FROM demo_runs WHERE id=? AND organisation_id=?",
+            (demo_id, _org_id(token))).fetchone()
+        if row is None:
+            raise HTTPException(404, "demo not found")
+        steps = json.loads(row["steps_json"])
+        index, status = row["step_index"], row["status"]
+        if action == "pause":
+            status = "paused"
+        elif action == "resume":
+            status = "running"
+        elif action in ("reset", "replay"):
+            index, status = 0, "running"
+            for s in steps:
+                s["status"] = "pending"
+            steps[0]["status"] = "active"
+        elif action == "advance" and status == "running":
+            if index < len(steps):
+                steps[index]["status"] = "completed"
+                index += 1
+            if index < len(steps):
+                steps[index]["status"] = "active"
+            else:
+                status = "completed"
+        conn.execute(
+            "UPDATE demo_runs SET status=?, step_index=?, steps_json=?,"
+            " updated_at=? WHERE id=?",
+            (status, index, json.dumps(steps), _now(), demo_id))
+    return {"id": demo_id, "status": status, "step_index": index,
+            "steps": steps, "simulated": True}
 
 
 # ---- readiness ----

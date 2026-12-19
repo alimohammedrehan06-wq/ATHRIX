@@ -308,3 +308,14 @@ downstream impact, not guaranteed failure.
 Found a vulnerability? Tell the team privately (Dasari Sumith,
 Mohammad Rehan Ali, G. Sree Satvik Reddy) — do not post keys, tokens or
 company data in a public issue.
+
+## Master platform security notes
+
+SENTINEL derives alerts from the audit trail and sessions; suspicious
+activity is never labelled a confirmed breach without evidence.
+Deployment Guard diffs are secret-redacted and prompt-injection
+stripped before analysis/storage (excerpt capped). Digital Twin/Chaos
+simulations are isolated from production. Autopilot approval requires
+owner/admin; rejected runs cannot complete steps. Cost Guard simulated
+billing is labelled; no provider integration is claimed without
+authorised credentials.

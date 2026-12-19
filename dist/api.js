@@ -214,5 +214,106 @@
     futureGuardOutcome: (b) => post("/api/futureguard/outcome", b),
     commandCentre: () => get("/api/command-centre"),
     dependencyRiskMap: () => get("/api/dependencies/risk-map"),
+
+    /* ---- ATHRIX Master Mission modules ----
+       Same rules: explicit user action only, no polling, human
+       approval for Autopilot, and simulated/predicted results are
+       labelled by the caller. No secret is ever requested here. */
+    sentinel: () => get("/api/sentinel"),
+    sentinelCreateEvent: (b) => post("/api/sentinel/events", b),
+    sentinelAck: (id) => post("/api/sentinel/events/" + enc(id) + "/ack"),
+    digitalTwin: () => get("/api/digital-twin"),
+    digitalTwinSimulate: (b) => post("/api/digital-twin/simulate", b),
+    chaosPredictor: () => get("/api/chaos-predictor"),
+    deploymentGuard: () => get("/api/deployment-guard"),
+    deploymentGuardAssess: (b) => post("/api/deployment-guard/assess", b),
+    teamBrain: (query) => get("/api/team-brain" + qs({ query })),
+    teamBrainCreateNote: (b) => post("/api/team-brain/notes", b),
+    rootcauseDna: () => get("/api/rootcause-dna"),
+    costGuard: () => get("/api/cost-guard"),
+    costGuardCreateObservation: (b) =>
+      post("/api/cost-guard/observations", b),
+    commander: () => get("/api/commander"),
+    commanderCreateTask: (b) => post("/api/commander/tasks", b),
+    commanderUpdateTask: (id, b) =>
+      post("/api/commander/tasks/" + enc(id), b),
+    knowledgeGraph: (query) => get("/api/knowledge-graph" + qs({ query })),
+    qualityWatch: () => get("/api/quality-watch"),
+    qualityWatchCreateCheck: (b) => post("/api/quality-watch/checks", b),
+    autopilot: () => get("/api/autopilot"),
+    autopilotCreateRun: (b) => post("/api/autopilot/runs", b),
+    autopilotApprove: (id, b) =>
+      post("/api/autopilot/runs/" + enc(id) + "/approve", b),
+    autopilotCompleteStep: (id, b) =>
+      post("/api/autopilot/runs/" + enc(id) + "/steps/complete", b),
+
+    /* ---- ATHRIX Enterprise Expansion modules ----
+       Trust, Governance, Shadow Mode, Disaster Shield, Game Day,
+       Business Impact, Drift Watch, Intelligent Router, Connect,
+       Incident Time Machine and Learning Score. Same rules: explicit
+       user action only, no polling, simulated / estimate /
+       not-connected states labelled by the caller, and no secret,
+       key value or credential is ever requested or returned here. */
+    trust: () => get("/api/trust"),
+    trustCreateDecision: (b) => post("/api/trust/decisions", b),
+    trustChallenge: (id, b) =>
+      post("/api/trust/decisions/" + enc(id) + "/challenge", b),
+    trustOutcome: (id, b) =>
+      post("/api/trust/decisions/" + enc(id) + "/outcome", b),
+    governance: () => get("/api/governance"),
+    governanceCreatePolicy: (b) => post("/api/governance/policies", b),
+    shadow: () => get("/api/shadow"),
+    shadowCreateObservation: (b) => post("/api/shadow/observations", b),
+    shadowEvaluate: (id, b) =>
+      post("/api/shadow/observations/" + enc(id) + "/evaluate", b),
+    disasterShield: () => get("/api/disaster-shield"),
+    disasterShieldCreateBackup: (b) =>
+      post("/api/disaster-shield/backups", b),
+    disasterShieldRestoreTest: () =>
+      post("/api/disaster-shield/restore-tests"),
+    gameDay: () => get("/api/game-day"),
+    gameDayCreateSession: (b) => post("/api/game-day/sessions", b),
+    gameDayCompleteSession: (id, b) =>
+      post("/api/game-day/sessions/" + enc(id) + "/complete", b),
+    businessImpact: () => get("/api/business-impact"),
+    businessImpactCreateProfile: (b) =>
+      post("/api/business-impact/profiles", b),
+    driftWatch: () => get("/api/drift-watch"),
+    driftWatchCreateObservation: (b) =>
+      post("/api/drift-watch/observations", b),
+    intelligentRouter: () => get("/api/router"),
+    routerRoute: (b) => post("/api/router/route", b),
+    connect: () => get("/api/connect"),
+    connectCreateIntegration: (b) =>
+      post("/api/connect/integrations", b),
+    connectDisconnect: (id) =>
+      post("/api/connect/integrations/" + enc(id) + "/disconnect"),
+    timeMachine: (id) => get("/api/time-machine/" + enc(id)),
+    learningScore: () => get("/api/learning-score"),
+
+    /* ---- ATHRIX Final Trust Upgrade modules ----
+       Orchestrator, Memory Governance, Zero Trust (admin only; the
+       caller shows a graceful restricted state on 403), Uncertainty,
+       Global Intelligence (cross-company sharing disabled), Offline
+       Resilience, Customer Trust Report and the one-click Autopilot
+       demonstration (simulated steps, explicit controls only, no
+       polling or auto-play). The trust-report PDF is a plain link in
+       the page: the HttpOnly cookie session authenticates it in the
+       browser, so no token or key is ever put in a URL. */
+    orchestrator: () => get("/api/orchestrator"),
+    orchestratorDemoRun: (b) => post("/api/orchestrator/demo-run", b),
+    memoryGovernance: () => get("/api/memory-governance"),
+    memoryGovernanceCorrection: (b) =>
+      post("/api/memory-governance/corrections", b),
+    zeroTrust: () => get("/api/zero-trust"),
+    uncertainty: () => get("/api/uncertainty"),
+    globalIntelligence: () => get("/api/global-intelligence"),
+    globalIntelligenceImport: (b) =>
+      post("/api/global-intelligence/imports", b),
+    offlineResilience: () => get("/api/offline-resilience"),
+    customerTrustReport: () => get("/api/customer-trust-report"),
+    demoStart: () => post("/api/demo/start"),
+    demoGet: (id) => get("/api/demo/" + enc(id)),
+    demoControl: (id, b) => post("/api/demo/" + enc(id) + "/control", b),
   };
 })();

@@ -117,4 +117,17 @@ who/when, and honest persistence wording. No deployment or screenshot verificati
 
 ## Formal edition
 
-Formal classic light UI (no neon/gradients), SQLite schema v5 (25 tables) with ML and advanced-build tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
+Formal classic light UI (no neon/gradients), SQLite schema v8 (49 tables) with ML and advanced-build tables, and a stdlib Naive Bayes pattern model trained on synthetic templates distinct from seed/benchmark data. See `docs/database.md` and `docs/ml-pattern-model.md`.
+
+## Master platform layer (schema v6)
+
+`recallops/platform.py` holds deterministic module logic (SENTINEL,
+DIGITAL TWIN, CHAOS PREDICTOR, DEPLOYMENT GUARD, TEAM BRAIN,
+ROOTCAUSE DNA, COST GUARD, COMMANDER, KNOWLEDGE GRAPH, QUALITY
+WATCH, AUTOPILOT plan) over stored records; `recallops/platform_store.py`
+persists schema-v6 tables (36 total) with organisation isolation.
+Hindsight remains the memory/reasoning layer; SQLite is structured
+records only. Autopilot orchestrates DETECT→REMEMBER→INVESTIGATE→
+PREDICT→SIMULATE→PREPARE→APPROVE→RECOVER→VERIFY→LEARN with human
+approval gates and no unrestricted autonomous execution. Full map:
+`docs/master-platform.md`.

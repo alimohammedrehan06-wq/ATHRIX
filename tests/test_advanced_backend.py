@@ -63,10 +63,10 @@ def db():
 
 # ---- schema / readiness / bootstrap ----
 
-def test_schema_v5_twenty_five_tables_and_ready():
+def test_schema_v7_forty_six_tables_and_ready():
     info = main.store.schema_info()
-    assert info["schema_version"] == 5
-    assert info["table_count"] == 25
+    assert info["schema_version"] == 8
+    assert info["table_count"] == 49
     for table in ("api_keys", "alert_events", "outbox", "notifications",
                   "service_dependencies", "saved_views", "runbooks",
                   "runbook_runs", "postmortems"):
@@ -75,13 +75,13 @@ def test_schema_v5_twenty_five_tables_and_ready():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ready"] is True
-    assert body["checks"]["database"]["table_count"] == 25
+    assert body["checks"]["database"]["table_count"] == 49
     assert body["checks"]["memory_config"]["is_hindsight"] is False
     assert "NOT Hindsight" in body["checks"]["memory_config"]["note"]
-    assert body["version"] == "2.0.0-athrix-advanced"
+    assert body["version"] == "4.0.0-athrix-enterprise"
     status = client.get("/api/service-status").json()
     assert status["ok"] is True
-    assert status["database"]["table_count"] == 25
+    assert status["database"]["table_count"] == 49
 
 
 def test_migration_from_v4_shape_backfills_workflow_sla(tmp_path):
@@ -113,7 +113,7 @@ def test_migration_from_v4_shape_backfills_workflow_sla(tmp_path):
     conn.commit(); conn.close()
     store = SQLiteStore(path)
     info = store.schema_info()
-    assert info["schema_version"] == 5 and info["table_count"] == 25
+    assert info["schema_version"] == 8 and info["table_count"] == 49
     conn = sqlite3.connect(path); conn.row_factory = sqlite3.Row
     row = dict(conn.execute("SELECT * FROM incidents WHERE id=1").fetchone())
     assert row["workflow_stage"] == "new"

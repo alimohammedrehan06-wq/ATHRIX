@@ -131,7 +131,7 @@ DEFAULT_DB_PATH = _REPO_ROOT / "athrix.db"
 _LEGACY_DB_PATH = _REPO_ROOT / "project-k.db"
 PBKDF2_ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
 SESSION_TTL_SECONDS = 24 * 60 * 60  # 24h absolute expiry (was 7 days)
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 8
 
 # Advanced operations (schema v5): SLA / workflow defaults.
 SLA_HOURS = {"critical": 1, "high": 4, "medium": 24, "low": 72,
@@ -503,6 +503,183 @@ CREATE INDEX IF NOT EXISTS idx_incidents_org_fp
     ON incidents(organisation_id, fingerprint);
 CREATE INDEX IF NOT EXISTS idx_incidents_org_stage
     ON incidents(organisation_id, workflow_stage);
+
+CREATE TABLE IF NOT EXISTS security_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    kind TEXT NOT NULL, severity TEXT NOT NULL DEFAULT 'Medium',
+    classification TEXT NOT NULL DEFAULT 'suspicious',
+    title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+    actor_email TEXT, status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_secevents_org ON security_events(organisation_id, id DESC);
+CREATE TABLE IF NOT EXISTS predictions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL, risk_level TEXT NOT NULL DEFAULT 'Medium',
+    status TEXT NOT NULL DEFAULT 'open',
+    signals_json TEXT NOT NULL DEFAULT '[]',
+    preventive_action TEXT NOT NULL DEFAULT '',
+    outcome_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (organisation_id, service));
+CREATE TABLE IF NOT EXISTS twin_scenarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL, failure_type TEXT NOT NULL,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS deployment_assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL DEFAULT '', risk_level TEXT NOT NULL,
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    diff_excerpt TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS quality_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    name TEXT NOT NULL, status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '', service TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_quality_org ON quality_checks(organisation_id, id DESC);
+CREATE TABLE IF NOT EXISTS cost_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL, amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    source TEXT NOT NULL DEFAULT 'manual',
+    simulated INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    title TEXT NOT NULL, incident_id INTEGER REFERENCES incidents(id),
+    assignee_email TEXT, status TEXT NOT NULL DEFAULT 'open',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    kind TEXT NOT NULL DEFAULT 'decision', title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '', service TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id),
+    created_by_name TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS graph_edges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    source TEXT NOT NULL, target TEXT NOT NULL, relation TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (organisation_id, source, target, relation));
+CREATE TABLE IF NOT EXISTS autopilot_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    level TEXT NOT NULL, service TEXT,
+    status TEXT NOT NULL DEFAULT 'planned',
+    actor_email TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS autopilot_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES autopilot_runs(id),
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    module TEXT NOT NULL, phase TEXT NOT NULL,
+    action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    evidence TEXT NOT NULL DEFAULT '', verification TEXT NOT NULL DEFAULT '',
+    rollback TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trust_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    recommendation TEXT NOT NULL, service TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'unresolved',
+    challenge_note TEXT NOT NULL DEFAULT '',
+    revised_recommendation TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS backup_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    location TEXT NOT NULL DEFAULT '', size_bytes INTEGER,
+    integrity TEXT NOT NULL DEFAULT 'unknown',
+    encrypted INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'recorded',
+    created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS restore_tests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    result TEXT NOT NULL, integrity TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER, detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gameday_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    scenario TEXT NOT NULL, service TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    evaluation_json TEXT NOT NULL DEFAULT '{}',
+    score REAL, created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS business_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL, business_function TEXT NOT NULL DEFAULT '',
+    hourly_value_estimate REAL, currency TEXT NOT NULL DEFAULT 'USD',
+    UNIQUE (organisation_id, service));
+CREATE TABLE IF NOT EXISTS drift_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    component TEXT NOT NULL, expected TEXT NOT NULL DEFAULT '',
+    observed TEXT NOT NULL DEFAULT '', risk_level TEXT NOT NULL DEFAULT 'Low',
+    status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS governance_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    action TEXT NOT NULL, required_role TEXT NOT NULL DEFAULT 'admin',
+    approvals_required INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (organisation_id, action));
+CREATE TABLE IF NOT EXISTS router_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    task_type TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '', fallback_used INTEGER NOT NULL DEFAULT 0,
+    sensitivity TEXT NOT NULL DEFAULT 'internal', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS integrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    provider TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'webhook',
+    status TEXT NOT NULL DEFAULT 'not_connected',
+    detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS shadow_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    service TEXT NOT NULL DEFAULT '', recommendation TEXT NOT NULL,
+    risk_level TEXT NOT NULL DEFAULT 'Medium',
+    evaluation TEXT NOT NULL DEFAULT 'pending',
+    outcome_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS memory_corrections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    incident_id INTEGER, original_belief TEXT NOT NULL DEFAULT '',
+    corrected_belief TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS knowledge_imports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    kind TEXT NOT NULL, title TEXT NOT NULL,
+    classification TEXT NOT NULL DEFAULT 'unclassified',
+    redacted_excerpt TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'validated_local_only',
+    created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS demo_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organisation_id INTEGER NOT NULL REFERENCES organisations(id),
+    mode TEXT NOT NULL DEFAULT 'simulated',
+    status TEXT NOT NULL DEFAULT 'running',
+    step_index INTEGER NOT NULL DEFAULT 0,
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+
 """
 
 
@@ -557,7 +734,14 @@ _EXPECTED_TABLES = {
     "mfa_recovery_codes", "mfa_challenges", "sso_states",
     "api_keys", "alert_events", "outbox", "notifications",
     "service_dependencies", "saved_views", "runbooks", "runbook_runs",
-    "postmortems"}
+    "postmortems", "security_events", "predictions",
+    "twin_scenarios", "deployment_assessments", "quality_checks",
+    "cost_observations", "team_tasks", "team_notes", "graph_edges",
+    "autopilot_runs", "autopilot_steps", "trust_decisions",
+    "backup_records", "restore_tests", "gameday_sessions",
+    "business_profiles", "drift_observations", "governance_policies",
+    "router_decisions", "integrations", "shadow_observations",
+    "memory_corrections", "knowledge_imports", "demo_runs"}
 
 
 def _canonical_id(value):
@@ -746,7 +930,10 @@ class SQLiteStore:
                 for v, name in ((1, "base-schema"), (2, "ml-pattern-tables"),
                                 (3, "idempotency-payload-hash"),
                                 (4, "mfa-sso"),
-                                (5, "advanced-operations")):
+                                (5, "advanced-operations"),
+                                (6, "master-platform"),
+                                (7, "enterprise-expansion"),
+                                (8, "final-trust-upgrade")):
                     if version < v:
                         conn.execute(
                             "INSERT OR IGNORE INTO schema_migrations "

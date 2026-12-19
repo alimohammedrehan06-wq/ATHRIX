@@ -3,8 +3,8 @@
 > **Formal edition update (17 Dec 2026).** The interface was redesigned
 > formal and classic — warm off-white paper, deep navy and slate text,
 > muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v5,
-> 25 tables including ML model/evaluation/prediction records and the
+> glow or gradients. The database is complete local SQLite (schema v8,
+> 49 tables including ML model/evaluation/prediction records and the
 > advanced-build tables; see
 > `docs/database.md`), with backup (`scripts/backup_db.py`) and
 > paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
@@ -149,7 +149,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 387 tests
+.venv/bin/python -m pytest -q     # 463 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 
@@ -250,9 +250,9 @@ viewer, session management, organisation MFA-required + retention,
 a memory outbox so a Hindsight outage queues (never loses) a retain,
 `GET /api/ready`, and the SHIELD / SELF-HEAL / FUTUREGUARD /
 Dependency Risk Map / Incident Command Centre naming layer above. Full contract: `docs/advanced-features.md`;
-endpoints: `docs/API_CONTRACT.md`; schema v5/25 tables:
+endpoints: `docs/API_CONTRACT.md`; schema v8/49 tables:
 `docs/database.md`; security: `SECURITY.md`. Test count:
-**387 tests** (advanced build).
+**463 tests** (advanced build).
 Pattern ML unchanged: advisory, 98.19% synthetic held-out across 32
 categories, caveated.
 
@@ -267,3 +267,18 @@ categories, caveated.
 | learns from post-mortems | Publish post-mortem → lesson retained → recalled as warning on the next similar incident |
 | suggests faster fixes for similar issues | Diagnosis suggested fix + first check, citing the prior verified fix, excluding failed/temporary ones |
 | production-down speed/value (every minute counts) | Webhook ingestion with dedup, command board SLA clocks, assignment/escalation — no invented MTTR/downtime numbers |
+
+## Master + Enterprise + Final Trust platform
+
+ATHRIX now includes SENTINEL, DIGITAL TWIN, CHAOS PREDICTOR,
+DEPLOYMENT GUARD, TEAM BRAIN, ROOTCAUSE DNA, COST GUARD, COMMANDER,
+KNOWLEDGE GRAPH, QUALITY WATCH, AUTOPILOT, TRUST, DISASTER SHIELD,
+GAME DAY, BUSINESS IMPACT, DRIFT WATCH, GOVERNANCE, INTELLIGENT
+ROUTER, ATHRIX CONNECT, INCIDENT TIME MACHINE, LEARNING SCORE,
+SHADOW MODE, Memory Governance, Zero Trust, Uncertainty Engine,
+Global Intelligence imports (sharing disabled), Offline Resilience,
+Customer Trust Report (PDF), One-Click Demo and the Central
+Intelligence Orchestrator. See `docs/master-platform.md`,
+`docs/enterprise-expansion.md`, `docs/final-trust-upgrade.md`,
+`IMPLEMENTATION_TRACKER.md`, `IMPLEMENTATION_REPORT.md`.
+463 tests, schema v8/49 tables.

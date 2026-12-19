@@ -82,6 +82,7 @@ def test_every_visible_control_is_wired():
         "selfHealRecheckBtn": '$("#selfHealRecheckBtn"',
         "selfHealRecoverBtn": '$("#selfHealRecoverBtn"',
         "selfHealRetryOutboxBtn": '$("#selfHealRetryOutboxBtn"',
+        "demoStartBtn": '$("#demoStartBtn"',
     }
     assert button_ids == set(wired), button_ids ^ set(wired)  # new button => audit it
     for btn, evidence in wired.items():
@@ -91,7 +92,10 @@ def test_every_visible_control_is_wired():
         direct = bool(re.search(r'\$\("#' + form + r'"[^)]*\)\.onsubmit', APP))
         m = re.search(r'const (\w+) = \$\("#' + form + r'"', APP)
         indirect = bool(m and f"{m.group(1)}.onsubmit" in APP)
-        assert direct or indirect, form
+        helper = bool(re.search(
+            r'(masterWireForm|entWireForm|trustWireForm)\(\$\("#'
+            + form + r'"', APP))
+        assert direct or indirect or helper, form
     for data in set(re.findall(r"data-([a-z-]+)=", APP)):
         assert f'[data-{data}]' in APP or 'dataset.' + ''.join(w.title() if i else w for i,w in enumerate(data.split('-'))) in APP, data
     assert '$("#retryBtn").onclick = () => location.reload();' in APP  # boot-failure retry, no inline handler (CSP)

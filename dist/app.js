@@ -595,16 +595,86 @@ const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
   : "req-" + Date.now() + "-" + Math.random().toString(16).slice(2));
 
 /* ---------- shell & routing ---------- */
-const NAV = [
-  ["", "Command Centre", "command"], ["new", "New incident", "new"],
-  ["history", "Investigation history", "history"],
-  ["intelligence", "Intelligence", "intelligence"],
-  ["runbooks", "Runbooks", "runbooks"], ["memory", "Memory Centre", "memory"],
-  ["analytics", "Analytics", "analytics"],
-  ["integrations", "Integrations", "integrations"],
-  ["tools", "Deploy risk & benchmark", "tools"],
-  ["settings", "Settings & status", "settings"], ["help", "Help & about", "help"],
+/* Grouped navigation: the 18 Master Mission sections first, in four
+   scannable groups, with the earlier workspace pages kept in one
+   collapsed group so nothing is lost and the rail stays uncluttered.
+   The Overview route is the Incident Command Centre; Live Incidents is
+   investigation history (with New incident in Workspace); Hindsight
+   Memory is the Memory Centre; Settings/Security is Settings & status
+   with ATHRIX SHIELD. */
+const NAV_GROUPS = [
+  ["Command", [
+    ["", "Overview", "command"], ["history", "Live Incidents", "history"],
+    ["memory", "Hindsight Memory", "memory"],
+    ["commander", "Commander", "command"],
+  ], true],
+  ["Predict & protect", [
+    ["futureguard", "FutureGuard", "alert"],
+    ["sentinel", "Sentinel Security", "tools"],
+    ["self-heal", "Self-Heal", "tools"],
+    ["chaos", "Chaos Predictor", "alert"],
+    ["deployment-guard", "Deployment Guard", "integrations"],
+  ], true],
+  ["Understand", [
+    ["digital-twin", "Digital Twin", "intelligence"],
+    ["rootcause-dna", "Rootcause DNA", "intelligence"],
+    ["knowledge-graph", "Knowledge Graph", "intelligence"],
+    ["team-brain", "Team Brain", "runbooks"],
+  ], true],
+  ["Operate", [
+    ["cost-guard", "Cost Guard", "analytics"],
+    ["quality-watch", "Quality Watch", "tools"],
+    ["autopilot", "Autopilot", "settings"],
+    ["analytics", "Analytics", "analytics"],
+    ["settings", "Settings/Security", "settings"],
+  ], true],
+  ["Enterprise", [
+    ["trust", "Trust Centre", "tools"],
+    ["governance", "Governance", "settings"],
+    ["shadow", "Shadow Mode", "alert"],
+    ["disaster-shield", "Disaster Shield", "tools"],
+    ["router", "Intelligent Router", "intelligence"],
+    ["connect", "Connect", "integrations"],
+  ], true],
+  ["Learn & train", [
+    ["game-day", "Game Day", "command"],
+    ["business-impact", "Business Impact", "analytics"],
+    ["drift-watch", "Drift Watch", "alert"],
+    ["time-machine", "Incident Time Machine", "history"],
+    ["learning-score", "Learning Score", "analytics"],
+  ], true],
+  ["Trust & assurance", [
+    ["orchestrator", "Orchestrator", "command"],
+    ["memory-governance", "Memory Governance", "memory"],
+    ["zero-trust", "Zero Trust", "tools"],
+    ["uncertainty", "Uncertainty", "intelligence"],
+    ["global-intelligence", "Global Intelligence", "intelligence"],
+    ["offline-resilience", "Offline Resilience", "tools"],
+    ["customer-trust-report", "Customer Trust Report", "runbooks"],
+    ["demo", "Autopilot Demonstration", "command"],
+  ], false],
+  ["Workspace", [
+    ["new", "New incident", "new"],
+    ["intelligence", "Intelligence", "intelligence"],
+    ["runbooks", "Runbooks", "runbooks"],
+    ["integrations", "Integrations", "integrations"],
+    ["tools", "Deploy risk & benchmark", "tools"],
+    ["help", "Help & about", "help"],
+  ], false],
 ];
+const NAV = NAV_GROUPS.flatMap(([, items]) => items);
+function navHtml(active) {
+  return NAV_GROUPS.map(([group, items, openByDefault]) => {
+    const hasActive = items.some(([route]) => route === active);
+    const links = items.map(([route, label, ic]) =>
+      `<a href="#/${esc(route)}" ${active === route
+        ? 'aria-current="page"' : ""}>${icon(ic)}<span>${esc(label)}</span></a>`
+    ).join("");
+    return `<details class="nav-group" ${openByDefault || hasActive
+      ? "open" : ""}><summary>${esc(group)}</summary>
+      <div class="nav-group-links">${links}</div></details>`;
+  }).join("");
+}
 /* Hint text is programmatically tied to its input, not just next to it. */
 function wireHints() {
   $$('[id$="-hint"]').forEach((hint) => {
@@ -625,7 +695,7 @@ function shell(active, title, bodyHtml) {
         <span><span class="brand-name">ATHRIX</span>
         <span class="brand-sub">${esc(c.title || "AI-Powered Self-Learning Incident Intelligence Agent")}</span></span></a>
       <nav class="side-nav" aria-label="Primary">
-        ${NAV.map(([r, label, ic]) => `<a href="#/${esc(r)}" ${active === r ? 'aria-current="page"' : ""}>${icon(ic)}<span>${esc(label)}</span></a>`).join("")}
+        ${navHtml(active)}
       </nav>
       <div class="sidebar-foot">
         <span>${esc((b.organisation && b.organisation.name) || "")}</span>
@@ -797,8 +867,9 @@ function overviewPage() {
   const vol = volumeRows(inc);
   const metric = (v, l, n) => `<div class="metric"><div class="metric-label">${esc(l)}</div>
     <div class="metric-value">${esc(v)}</div><div class="metric-note">${esc(n)}</div></div>`;
-  shell("", "Incident Command Centre", `
-    ${pageHead("Incident Command Centre", "What needs a human now: actual incidents, SLA risk, ATHRIX SELF-HEAL health, security alerts and ATHRIX FUTUREGUARD predictions — actual, predicted and simulated kept visibly separate. Incidents and retained memories are different populations and are never blended. ATHRIX recommends and warns; the engineer decides, applies and verifies every fix.")}
+  shell("", "Command Centre", `
+    ${pageHead("Incident Command Centre", "What needs a human now: actual incidents, SLA risk, ATHRIX SELF-HEAL health, security alerts and ATHRIX FUTUREGUARD predictions — actual, predicted and simulated kept visibly separate. Incidents and retained memories are different populations and are never blended. ATHRIX recommends and warns; the engineer decides, applies and verifies every fix.",
+      `<p class="breadcrumb">Overview · Command Centre</p>`)}
     <div class="metrics">
       ${metric(inc.length, "Total incidents", "Incidents submitted in this organisation")}
       ${metric(open.length, "Currently open", "Status: open")}
@@ -4500,6 +4571,3212 @@ function wireSettingsExtras(seq) {
   loadAll();
 }
 
+
+/* ---------- ATHRIX Master Mission modules ----------
+   Sentinel, Digital Twin, Chaos Predictor, Deployment Guard, Team Brain,
+   Rootcause DNA, Cost Guard, Commander, Knowledge Graph, Quality Watch
+   and Autopilot, plus dedicated FutureGuard / Self-Heal pages reusing
+   the existing panels. Same discipline as the rest of ATHRIX: every
+   dynamic value escaped, whitelisted/sanitised generic rendering (a
+   secret-shaped field is never shown), sequential calls only, each
+   section has loading / empty / error-with-retry states, the routeSeq
+   stale guard runs after every await, and simulated or predicted
+   output is always labelled as such. A human decides, approves and
+   verifies; nothing here remediates on its own. */
+const predictedBadge = () =>
+  `<span class="badge badge-suspicious">Predicted — not confirmed</span>`;
+const simulatedBadge = (text) =>
+  `<span class="badge badge-sim">${esc(text || "Simulated — not a real event")}</span>`;
+const masterRows = (payload, key) => asList(payload, [key, "items", "results"]);
+const masterTitle = (item, keys, fallback) =>
+  (item && typeof item === "object")
+    ? String(pick(item, keys, fallback)) : String(item ?? fallback);
+function masterNoteHtml(payload) {
+  const note = payload && typeof payload === "object" ? payload.note : "";
+  return note ? `<p class="hint">${esc(note)}</p>` : "";
+}
+function masterSection(title, hint, bodyHtml) {
+  return `<section class="card"><h2>${esc(title)}</h2>
+    ${hint ? `<p class="hint">${esc(hint)}</p>` : ""}${bodyHtml}</section>`;
+}
+/* Generic, sanitised rendering for summary-shaped backend fields whose
+   exact keys vary (summary, integration, privacy, safety, counts...).
+   Secret-shaped keys are dropped, depth is capped, all text escaped. */
+function masterValueHtml(value, emptyText, depth) {
+  depth = depth || 0;
+  if (value === null || value === undefined || value === "")
+    return `<p class="mut">${esc(emptyText || "Not reported.")}</p>`;
+  if (Array.isArray(value)) {
+    if (!value.length)
+      return `<p class="mut">${esc(emptyText || "None reported.")}</p>`;
+    return `<ul>${value.slice(0, 30).map((entry) =>
+      `<li>${typeof entry === "object" && entry !== null && depth < 3
+        ? masterValueHtml(entry, emptyText, depth + 1)
+        : esc(itemText(entry) || entry)}</li>`).join("")}</ul>`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value).filter(([key]) =>
+      !/secret|token|password|api[_-]?key|credential/i.test(key));
+    if (!entries.length)
+      return `<p class="mut">${esc(emptyText || "Not reported.")}</p>`;
+    return `<dl class="facts">${entries.slice(0, 30).map(([key, entry]) =>
+      `<dt>${esc(titleCase(key))}</dt><dd>${typeof entry === "object"
+        && entry !== null && depth < 3
+        ? masterValueHtml(entry, emptyText, depth + 1)
+        : esc(entry === true ? "Yes" : entry === false ? "No" : entry)}</dd>`
+    ).join("")}</dl>`;
+  }
+  return `<p>${esc(value)}</p>`;
+}
+function masterCardList(rows, renderItem, emptyText) {
+  if (!rows.length) return emptyHtml(emptyText);
+  return rows.slice(0, 30).map(renderItem).join("");
+}
+function masterBar(label, value, max, unit, key) {
+  const num = numVal(value);
+  const pct = num === null || !max ? 0
+    : Math.max(0, Math.min(100, Math.round((num / max) * 100)));
+  const known = ["critical", "high", "medium", "low", "open", "resolved"]
+    .includes(key) ? key : "default";
+  return `<div class="chart-row" title="${esc(label)}: ${esc(num === null
+      ? "not recorded" : num + " " + unit)}">
+    <span class="chart-label">${esc(label)}</span>
+    <span class="chart-track" aria-hidden="true"><span
+      class="chart-fill bar-${esc(known)} w${esc(pct)}"></span></span>
+    <span class="chart-num">${num === null ? "—" : esc(num)}</span></div>`;
+}
+async function masterLoad(area, seq, label, call, render) {
+  if (!area) return;
+  area.innerHTML = loadingHtml(label);
+  try {
+    const payload = await call();
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = render(payload);
+    wireHints();
+  } catch (err) {
+    if (seq !== state.routeSeq) return;
+    area.innerHTML = sectionErrorHtml(err, "Retry " + label);
+    wireRetry(area, () => masterLoad(area, seq, label, call, render));
+  }
+}
+/* One form pattern for every Master Mission write: validate, busy
+   state, field errors from the backend, stale-route guard, and the
+   entered data stays on screen when a write fails. */
+function masterWireForm(form, seq, opts) {
+  if (!form) return;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!form.reportValidity()) return;
+    const btn = $("button[type=submit]", form);
+    const out = opts.out ? $(opts.out) : null;
+    const data = Object.fromEntries(new FormData(form));
+    setBusy(btn, true, opts.busy || "Working…");
+    if (out) out.innerHTML = "";
+    try {
+      const result = await opts.call(opts.build ? opts.build(data) : data);
+      if (seq !== state.routeSeq) return;
+      if (opts.success) await opts.success(result, out, data);
+      if (seq !== state.routeSeq) return;
+      if (opts.reset !== false) form.reset();
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      markFieldErrors(form, err.fieldErrors);
+      if (out) showError(out, err); else toast(errorMessage(err), "error");
+    } finally { setBusy(btn, false); }
+  };
+}
+const masterSuccess = (text) =>
+  `<div class="alert alert-success" role="status"><b>${esc(text)}</b></div>`;
+function masterFillOptions(listEl, values) {
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  [...new Set(values.filter(Boolean).map(String))].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value; option.textContent = value;
+    listEl.appendChild(option);
+  });
+}
+const masterTime = (item) => {
+  const at = pick(item, ["created_at", "created_at_text", "at", "updated_at",
+    "detected_at", "occurred_at"], "");
+  return at ? fmtTime(at) : "time not reported";
+};
+
+/* ----- dedicated FutureGuard / Self-Heal pages (existing panels) ----- */
+function futureGuardPage() {
+  const seq = state.routeSeq;
+  shell("futureguard", "FutureGuard", `
+    ${pageHead("ATHRIX FUTUREGUARD — FutureGuard",
+      "WHAT COULD BREAK NEXT? Predictions from remembered history, recurrence, dependencies and current signals. Predicted is not confirmed: prepare, check the evidence, and record the verified outcome so ATHRIX learns.")}
+    ${futureGuardPanelHtml("page")}
+    <section class="card"><h2>Related prediction tools</h2>
+      <p class="btn-row"><a class="btn" href="#/chaos">Chaos Predictor scenarios</a>
+      <a class="btn" href="#/digital-twin">Digital Twin simulation</a>
+      <a class="btn" href="#/deployment-guard">Deployment Guard</a></p></section>`);
+  loadFutureGuardPanel(seq, "page");
+}
+function selfHealPage() {
+  const seq = state.routeSeq;
+  shell("self-heal", "Self-Heal", `
+    ${pageHead("ATHRIX SELF-HEAL — Self-Heal",
+      "Measured health and allowlisted, reversible recovery a human approves. SELF-HEAL never deletes data, disables authentication or restarts a critical service on its own, and it does not promise 100% uptime.")}
+    ${selfHealPanelHtml()}
+    <section class="card"><h2>Related health tools</h2>
+      <p class="btn-row"><a class="btn" href="#/quality-watch">Quality Watch checks</a>
+      <a class="btn" href="#/sentinel">Sentinel Security events</a>
+      <a class="btn" href="#/autopilot">Autopilot (human-approved)</a></p></section>`);
+  wireSelfHealButtons(seq);
+  loadSelfHealPanel(seq);
+}
+
+/* ----- Sentinel Security (GET/POST /api/sentinel...) ----- */
+function sentinelEventHtml(event) {
+  const id = pick(event, ["id", "event_id"], null);
+  const status = String(pick(event, ["status", "state"], "")).toLowerCase();
+  const acknowledged = status.includes("ack") || !!event.acknowledged_at
+    || event.acknowledged === true;
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(event, ["title", "kind", "name"], "Sentinel event"))}</b>
+      ${event.severity ? sevBadge(event.severity) : ""}
+      ${event.kind ? `<span class="badge">${esc(titleCase(event.kind))}</span>` : ""}
+      ${acknowledged ? `<span class="badge badge-resolved">Status: Acknowledged</span>`
+        : `<span class="badge badge-open">Status: Unacknowledged</span>`}</p>
+    ${pick(event, ["detail", "description", "summary"], "")
+      ? `<p>${esc(pick(event, ["detail", "description", "summary"], ""))}</p>` : ""}
+    <p class="mut">${esc(masterTime(event))}${id !== null
+      ? ` · event <code>${esc(id)}</code>` : ""}</p>
+    ${id !== null && !acknowledged ? `<p class="btn-row">
+      <button class="btn btn-small" type="button"
+        data-sentinel-ack="${esc(id)}">Acknowledge event</button></p>` : ""}
+  </article>`;
+}
+function sentinelPage() {
+  const seq = state.routeSeq;
+  shell("sentinel", "Sentinel Security", `
+    ${pageHead("Sentinel Security",
+      "Security events and alerts watched by ATHRIX Sentinel. Suspicious is a signal for a human to check, not a confirmed breach; acknowledging an event records that a person has seen it — it does not resolve it.")}
+    <section class="card"><h2>Record a security event</h2>
+      <p class="hint">Record only what was actually observed. Never paste a secret, key or password into an event.</p>
+      <form id="sentinelForm" class="form" novalidate>
+        ${field("se-kind", "Kind" + req,
+          `<input id="se-kind" name="kind" required maxlength="80" list="sentinelKinds">`,
+          "For example: suspicious_login, secret_exposure, unusual_access.")}
+        <datalist id="sentinelKinds"><option value="suspicious_login"></option>
+          <option value="secret_exposure"></option>
+          <option value="unusual_access"></option>
+          <option value="policy_violation"></option></datalist>
+        ${field("se-severity", "Severity" + req,
+          `<select id="se-severity" name="severity" required>
+            <option value="low">Low</option><option value="medium" selected>Medium</option>
+            <option value="high">High</option><option value="critical">Critical</option>
+          </select>`)}
+        ${field("se-title", "Title" + req,
+          `<input id="se-title" name="title" required maxlength="200">`, "", true)}
+        ${field("se-detail", "Detail",
+          `<textarea id="se-detail" name="detail" rows="3" maxlength="4000"></textarea>`,
+          "What was observed, where, and what evidence supports it.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Record event</button></div>
+      </form><div id="sentinelOut" aria-live="polite"></div></section>
+    <div id="sentinelArea" aria-live="polite">${loadingHtml("Sentinel Security")}</div>`);
+  const area = $("#sentinelArea");
+  const load = () => masterLoad(area, seq, "Sentinel Security",
+    () => PKApi.sentinel(), (payload) => {
+      const events = masterRows(payload, "events");
+      const alerts = masterRows(payload, "alerts");
+      const recorded = payload.recorded_events;
+      const html = `
+        ${masterSection("Sentinel summary", "",
+          masterValueHtml(payload.summary, "No Sentinel summary reported yet.")
+          + masterNoteHtml(payload))}
+        ${masterSection("Alerts", "Alerts need a human decision; an alert is not proof of a breach.",
+          masterCardList(alerts, sentinelEventHtml,
+            "No Sentinel alerts reported. That is the backend's report, not a guarantee."))}
+        ${masterSection("Security events", "",
+          masterCardList(events, sentinelEventHtml,
+            "No Sentinel events recorded yet. Record an observed event above."))}
+        ${recorded !== undefined ? masterSection("Recorded events",
+          "Events retained by the backend, as reported.",
+          Array.isArray(recorded)
+            ? masterCardList(recorded, sentinelEventHtml,
+                "No recorded events reported.")
+            : masterValueHtml(recorded, "Recorded events not reported."))
+          : ""}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        $$("[data-sentinel-ack]", area).forEach((btn) => {
+          btn.onclick = async () => {
+            setBusy(btn, true, "Acknowledging…");
+            try {
+              await PKApi.sentinelAck(btn.dataset.sentinelAck);
+              if (seq !== state.routeSeq) return;
+              toast("Sentinel event acknowledged.");
+              await load();
+            } catch (err) {
+              if (seq !== state.routeSeq) return;
+              toast(errorMessage(err), "error"); setBusy(btn, false);
+            }
+          };
+        });
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#sentinelForm"), seq, {
+    busy: "Recording event…", out: "#sentinelOut",
+    call: (body) => PKApi.sentinelCreateEvent(body),
+    success: async (result, out) => {
+      toast("Sentinel event recorded.");
+      if (out) out.innerHTML = masterSuccess(
+        "Event recorded. It stays unacknowledged until a person acknowledges it below.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Digital Twin (GET /api/digital-twin, POST .../simulate) ----- */
+function twinNodeRows(nodes) {
+  if (!nodes.length) return emptyHtml(
+    "No services in the Digital Twin yet. As incidents and dependencies are recorded, services and what depends on them will appear here.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">Digital Twin services, health and dependencies</caption>
+    <thead><tr><th scope="col">Service</th><th scope="col">Health</th>
+    <th scope="col">Open incidents</th><th scope="col">Historical incidents</th>
+    <th scope="col">Depends on</th><th scope="col">Dependents</th></tr></thead>
+    <tbody>${nodes.map((node) => `<tr>
+      <td><b>${esc(masterTitle(node, ["service", "name"], "not reported"))}</b></td>
+      <td>${esc(titleCase(pick(node, ["health", "status"], "not reported")))}</td>
+      <td>${esc(countOrText(node.open_incidents))}</td>
+      <td>${esc(countOrText(node.historical_incidents))}</td>
+      <td>${esc(itemList(node.depends_on).join(", ") || "none reported")}</td>
+      <td>${esc(itemList(node.dependents).join(", ") || "none reported")}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
+function twinSimulationHtml(result, beforeNodes) {
+  const after = (result && result.after) || {};
+  const affected = asList(after, ["potentially_affected", "affected", "items"]);
+  const maxDepth = Math.max(1, ...affected.map((row) =>
+    numVal(row.depth) || 0));
+  const maxOpen = Math.max(1, ...beforeNodes.map((node) =>
+    numVal(node.open_incidents) || 0));
+  const strategies = masterRows(result, "recovery_strategies");
+  return `<div class="alert alert-warning" role="status">
+      ${simulatedBadge("Simulated failure — nothing was actually broken")}
+      <p><b>This is a simulation.</b> No service was touched. Potentially
+      affected means check these first if this failure happened — it is
+      not a guarantee they would fail.</p>
+      ${masterNoteHtml(result)}</div>
+    <div class="grid">
+      <div><h3>Before — open incidents now (actual)</h3>
+        <div class="chart-bars">${beforeNodes.length
+          ? beforeNodes.map((node) => masterBar(
+              masterTitle(node, ["service", "name"], "service"),
+              node.open_incidents, maxOpen, "open incidents",
+              numVal(node.open_incidents) ? "open" : "resolved")).join("")
+          : emptyHtml("No before-state services were loaded.")}</div></div>
+      <div><h3>After — potentially affected (simulated, by depth)</h3>
+        <div class="chart-bars">${affected.length
+          ? affected.map((row) => masterBar(
+              masterTitle(row, ["service", "name"], "service"),
+              row.depth, maxDepth, "dependency depth", "high")).join("")
+          : emptyHtml("The simulation reported no potentially affected services.")}</div>
+        ${affected.length ? `<ul>${affected.map((row) =>
+          `<li><b>${esc(masterTitle(row, ["service", "name"], "service"))}</b>
+           — potentially affected at depth ${esc(countOrText(row.depth))}</li>`).join("")}</ul>` : ""}
+      </div>
+    </div>
+    ${labelledListHtml("Historical incidents for this failure",
+      result.historical_incidents,
+      "No historical incidents reported for this simulation.")}
+    <div class="grid">
+      <div>${labelledListHtml("Fixes that worked before",
+        result.fixes_that_worked, "No verified working fix reported.")}</div>
+      <div>${labelledListHtml("Fixes that failed or were temporary",
+        result.fixes_that_failed_or_temporary,
+        "No failed or temporary fix reported.")}</div>
+    </div>
+    <h3>Recovery strategies (a human chooses)</h3>
+    ${strategies.length ? `<div class="table-wrap"><table>
+      <caption class="sr-only">Simulated recovery strategies and their risk</caption>
+      <thead><tr><th scope="col">Strategy</th><th scope="col">Risk</th></tr></thead>
+      <tbody>${strategies.map((row) => `<tr>
+        <td>${esc(masterTitle(row, ["strategy", "action", "title"], "not reported"))}</td>
+        <td>${row.risk ? riskBadge({ risk_level: row.risk })
+          : esc("not reported")}</td></tr>`).join("")}</tbody></table></div>`
+      : emptyHtml("No recovery strategies reported for this simulation.")}`;
+}
+function digitalTwinPage() {
+  const seq = state.routeSeq;
+  let twinNodes = [];
+  shell("digital-twin", "Digital Twin", `
+    ${pageHead("Digital Twin",
+      "A model of your services and their dependencies. Simulate a failure to see what could be affected and which fixes worked before — simulated, never executed against real services.")}
+    <section class="card"><h2>Simulate a failure</h2>
+      <p class="hint">${simulatedBadge()} Simulation only: nothing is stopped, changed or deployed.</p>
+      <form id="twinForm" class="form" novalidate>
+        ${field("tw-service", "Service" + req,
+          `<input id="tw-service" name="service" required maxlength="120" list="twinServices">`,
+          "Pick a service from the twin below, or type its name.")}
+        <datalist id="twinServices"></datalist>
+        ${field("tw-failure", "Failure type" + req,
+          `<input id="tw-failure" name="failure_type" required maxlength="120" list="twinFailures">`,
+          "For example: outage, latency, bad_deploy, dependency_failure.")}
+        <datalist id="twinFailures"></datalist>
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Run simulation</button></div>
+      </form><div id="twinSimOut" aria-live="polite"></div></section>
+    <div id="twinArea" aria-live="polite">${loadingHtml("Digital Twin")}</div>`);
+  const area = $("#twinArea");
+  const load = () => masterLoad(area, seq, "Digital Twin",
+    () => PKApi.digitalTwin(), (payload) => {
+      twinNodes = masterRows(payload, "nodes");
+      const edges = masterRows(payload, "edges");
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        masterFillOptions($("#twinServices"),
+          twinNodes.map((node) => node.service || node.name));
+        masterFillOptions($("#twinFailures"),
+          itemList(payload.failure_types));
+      }, 0);
+      return `
+        ${masterSection("Services in the twin",
+          "Actual open and historical incident counts beside each service.",
+          twinNodeRows(twinNodes))}
+        ${masterSection("Dependency edges", "What depends on what.",
+          edges.length ? `<ul>${edges.map((edge) => `<li>
+            <b>${esc(masterTitle(edge, ["from", "source", "service"], "?"))}</b>
+            ${esc(pick(edge, ["relation", "relationship"], "depends on"))}
+            <b>${esc(masterTitle(edge, ["to", "target", "depends_on"], "?"))}</b>
+            </li>`).join("")}</ul>`
+            : emptyHtml("No dependency edges reported yet."))}
+        ${masterSection("Isolation", "How a failure can be contained, as reported.",
+          masterValueHtml(payload.isolation, "Isolation guidance not reported."))}
+        ${masterSection("Saved scenarios", "Scenarios the backend can simulate.",
+          masterValueHtml(payload.scenarios, "No saved scenarios reported."))
+          + masterNoteHtml(payload)}`;
+    });
+  masterWireForm($("#twinForm"), seq, {
+    busy: "Simulating…", out: "#twinSimOut", reset: false,
+    call: (body) => PKApi.digitalTwinSimulate(body),
+    success: (result, out) => {
+      if (out) out.innerHTML = twinSimulationHtml(result, twinNodes);
+    },
+  });
+  load();
+}
+
+/* ----- Chaos Predictor (GET /api/chaos-predictor) ----- */
+function chaosPage() {
+  const seq = state.routeSeq;
+  shell("chaos", "Chaos Predictor", `
+    ${pageHead("Chaos Predictor",
+      "Failure scenarios ATHRIX predicts could happen, with the conditions that would trigger them and how to prevent them. Predicted — not confirmed, and no chaos experiment is run from this page.")}
+    <div id="chaosArea" aria-live="polite">${loadingHtml("Chaos Predictor")}</div>`);
+  const area = $("#chaosArea");
+  masterLoad(area, seq, "Chaos Predictor", () => PKApi.chaosPredictor(),
+    (payload) => {
+      const scenarios = masterRows(payload, "scenarios");
+      return masterSection("Predicted chaos scenarios",
+        "Prepare for these; do not treat a scenario as an incident that has happened.",
+        masterCardList(scenarios, (row) => `<article class="memory-card">
+          <p><b>${esc(masterTitle(row, ["scenario", "title", "name"],
+            "Predicted scenario"))}</b> ${predictedBadge()}
+            ${riskBadge(row)}</p>
+          ${labelledListHtml("Triggering conditions",
+            row.triggering_conditions, "No triggering conditions reported.")}
+          ${labelledListHtml("Affected components",
+            row.affected_components, "No affected components reported.")}
+          ${labelledListHtml("Preventive measures",
+            row.preventive_measures, "No preventive measures reported yet.")}
+          ${row.suggested_simulation ? `<p><b>Suggested simulation:</b>
+            ${esc(itemText(row.suggested_simulation)
+              || row.suggested_simulation)}
+            <a href="#/digital-twin">Run it safely in the Digital Twin</a></p>` : ""}
+        </article>`,
+        "No chaos scenarios predicted yet. As history and dependencies accumulate, scenarios will be listed here with their evidence."))
+        + masterNoteHtml(payload);
+    });
+}
+
+/* ----- Deployment Guard (GET/POST /api/deployment-guard...) ----- */
+function deploymentAssessmentHtml(result) {
+  return `<div class="alert alert-warning" role="status">
+      ${predictedBadge()}
+      <p><b>Pre-deployment assessment.</b> This warns before a deploy; a
+      human still decides whether to ship, and nothing was deployed.</p></div>
+    <p>${riskBadge(result)}</p>
+    ${labelledListHtml("Warnings", result.warnings,
+      "No warnings reported for this change.")}
+    <h3>Dependency impact</h3>
+    ${masterValueHtml(result.dependency_impact,
+      "No dependency impact reported.")}
+    ${labelledListHtml("Historical similar changes",
+      result.historical_similar_changes,
+      "No similar historical changes reported.")}
+    ${labelledListHtml("Pre-deployment checks",
+      result.pre_deployment_checks, "No pre-deployment checks reported.")}
+    <h3>Rollback recommendation</h3>
+    ${masterValueHtml(result.rollback_recommendation,
+      "No rollback recommendation reported — agree one before deploying.")}`;
+}
+function deploymentGuardPage() {
+  const seq = state.routeSeq;
+  shell("deployment-guard", "Deployment Guard", `
+    ${pageHead("Deployment Guard",
+      "Paste a change before you deploy it. ATHRIX checks it against remembered incidents and dependencies and warns about risk — it never deploys or blocks a release on its own.")}
+    <section class="card"><h2>Assess a change</h2>
+      <p class="hint">Paste the diff only. Remove secrets, keys and passwords before pasting — they are never needed for an assessment.</p>
+      <form id="deployGuardForm" class="form" novalidate>
+        ${field("dg-service", "Service" + req,
+          `<input id="dg-service" name="service" required maxlength="120">`)}
+        ${field("dg-diff", "Diff" + req,
+          `<textarea id="dg-diff" name="diff" class="code-input" rows="10"
+            required maxlength="60000" spellcheck="false"></textarea>`,
+          "Unified diff text, as produced by your version control.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Assess deployment risk</button></div>
+      </form><div id="deployGuardOut" aria-live="polite"></div></section>
+    <div id="deployGuardArea" aria-live="polite">${loadingHtml("Deployment Guard")}</div>`);
+  const area = $("#deployGuardArea");
+  const load = () => masterLoad(area, seq, "Deployment Guard",
+    () => PKApi.deploymentGuard(), (payload) => `
+      ${masterSection("Recent assessments", "",
+        masterCardList(masterRows(payload, "assessments"), (row) =>
+          `<article class="memory-card">
+            <p><b>${esc(masterTitle(row, ["service", "title"], "Assessment"))}</b>
+              ${riskBadge(row)} ${predictedBadge()}</p>
+            ${labelledListHtml("Warnings", row.warnings,
+              "No warnings reported.")}
+            <p class="mut">${esc(masterTime(row))}</p></article>`,
+          "No deployment assessments yet. Assess a change above."))}
+      ${masterSection("Integration", "How Deployment Guard connects to your pipeline, as reported.",
+        masterValueHtml(payload.integration, "Integration details not reported."))
+        + masterNoteHtml(payload)}`);
+  masterWireForm($("#deployGuardForm"), seq, {
+    busy: "Assessing…", out: "#deployGuardOut", reset: false,
+    call: (body) => PKApi.deploymentGuardAssess(body),
+    success: async (result, out) => {
+      if (out) out.innerHTML = deploymentAssessmentHtml(result);
+      toast("Deployment assessment complete — predicted risk, human decides.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Team Brain (GET /api/team-brain, POST .../notes) ----- */
+function teamBrainItemHtml(item) {
+  if (!item || typeof item !== "object")
+    return `<article class="memory-card"><p>${esc(item)}</p></article>`;
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(item, ["title", "name", "service", "topic"],
+      "Team knowledge"))}</b>
+      ${item.kind ? `<span class="badge">${esc(titleCase(item.kind))}</span>` : ""}
+      ${item.service ? `<span class="badge">${esc(item.service)}</span>` : ""}
+      ${item.status ? `<span class="badge">Status: ${esc(titleCase(item.status))}</span>` : ""}</p>
+    ${pick(item, ["body", "detail", "description", "summary", "text"], "")
+      ? `<p>${esc(pick(item, ["body", "detail", "description", "summary",
+          "text"], ""))}</p>` : ""}
+    ${pick(item, ["owner", "assignee", "assignee_email", "author"], "")
+      ? `<p class="mut">Owner: ${esc(pick(item,
+          ["owner", "assignee", "assignee_email", "author"], ""))}</p>` : ""}
+    <p class="mut">${esc(masterTime(item))}</p></article>`;
+}
+function teamBrainPage() {
+  const seq = state.routeSeq;
+  let query = "";
+  shell("team-brain", "Team Brain", `
+    ${pageHead("Team Brain",
+      "What the team knows, written down: knowledge, runbooks, ownership and handover notes, so one person's memory is never the only copy.")}
+    <section class="card"><h2>Search team knowledge</h2>
+      <form id="teamBrainSearch" class="form" novalidate>
+        ${field("tb-query", "Search",
+          `<input id="tb-query" name="query" maxlength="200">`,
+          "A service, symptom, owner or topic. Leave empty to see everything.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Search Team Brain</button></div>
+      </form></section>
+    <section class="card"><h2>Add a note</h2>
+      <p class="hint">Write what a teammate would need at 3 a.m. Never include a secret or password.</p>
+      <form id="teamBrainNote" class="form" novalidate>
+        ${field("tb-kind", "Kind" + req,
+          `<input id="tb-kind" name="kind" required maxlength="60" list="teamBrainKinds">`)}
+        <datalist id="teamBrainKinds"><option value="note"></option>
+          <option value="runbook"></option><option value="ownership"></option>
+          <option value="handover"></option></datalist>
+        ${field("tb-service", "Service",
+          `<input id="tb-service" name="service" maxlength="120">`)}
+        ${field("tb-title", "Title" + req,
+          `<input id="tb-title" name="title" required maxlength="200">`, "", true)}
+        ${field("tb-body", "Note" + req,
+          `<textarea id="tb-body" name="body" rows="4" required maxlength="8000"></textarea>`,
+          "", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Save note</button></div>
+      </form><div id="teamBrainOut" aria-live="polite"></div></section>
+    <div id="teamBrainArea" aria-live="polite">${loadingHtml("Team Brain")}</div>`);
+  const area = $("#teamBrainArea");
+  const load = () => masterLoad(area, seq, "Team Brain",
+    () => PKApi.teamBrain(query), (payload) => `
+      ${masterSection("Knowledge", query
+          ? "Matching “" + query + "”." : "Everything recorded for this organisation.",
+        masterCardList(masterRows(payload, "knowledge"), teamBrainItemHtml,
+          "No team knowledge recorded yet. Add the first note above."))}
+      ${masterSection("Runbooks", "",
+        masterCardList(masterRows(payload, "runbooks"), teamBrainItemHtml,
+          "No runbooks in Team Brain yet."))}
+      ${masterSection("Ownership", "Who owns what, so the right person is paged.",
+        Array.isArray(payload.ownership)
+          ? masterCardList(payload.ownership, teamBrainItemHtml,
+              "No ownership recorded yet.")
+          : masterValueHtml(payload.ownership, "Ownership not reported."))}
+      ${masterSection("Handover summary", "",
+        masterValueHtml(payload.handover_summary,
+          "No handover summary reported yet."))}
+      ${masterSection("Preparation checklist", "",
+        masterValueHtml(payload.prep_checklist,
+          "No preparation checklist reported yet."))}
+      ${masterSection("Tasks", "",
+        masterCardList(masterRows(payload, "tasks"), teamBrainItemHtml,
+          "No team tasks reported."))}
+      ${masterSection("Privacy", "What Team Brain stores and who can see it, as reported.",
+        masterValueHtml(payload.privacy, "Privacy details not reported."))
+        + masterNoteHtml(payload)}`);
+  masterWireForm($("#teamBrainSearch"), seq, {
+    busy: "Searching…", reset: false,
+    call: async (data) => { query = String(data.query || "").trim(); return {}; },
+    success: async () => { await load(); },
+  });
+  masterWireForm($("#teamBrainNote"), seq, {
+    busy: "Saving note…", out: "#teamBrainOut",
+    call: (body) => PKApi.teamBrainCreateNote(body),
+    success: async (result, out) => {
+      toast("Team Brain note saved.");
+      if (out) out.innerHTML = masterSuccess("Note saved to Team Brain.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Rootcause DNA (GET /api/rootcause-dna) ----- */
+function rootcauseDnaPage() {
+  const seq = state.routeSeq;
+  shell("rootcause-dna", "Rootcause DNA", `
+    ${pageHead("Rootcause DNA",
+      "Recurring failure patterns clustered across incidents. A cluster is a hypothesis with supporting and contradicting evidence — not a confirmed root cause until an engineer verifies it.")}
+    <div id="dnaArea" aria-live="polite">${loadingHtml("Rootcause DNA")}</div>`);
+  const area = $("#dnaArea");
+  masterLoad(area, seq, "Rootcause DNA", () => PKApi.rootcauseDna(),
+    (payload) => {
+      const clusters = masterRows(payload, "clusters");
+      return masterSection("Hypothesis clusters",
+        "Supporting and contradicting evidence are shown together on purpose.",
+        masterCardList(clusters, (row) => `<article class="memory-card">
+          <p><b>${esc(masterTitle(row, ["hypothesis", "title", "name"],
+            "Hypothesis"))}</b>
+            <span class="badge badge-suspicious">Hypothesis — not a confirmed cause</span></p>
+          ${labelledListHtml("Services", row.services,
+            "No services reported for this cluster.")}
+          <div class="grid">
+            <div>${labelledListHtml("Supporting evidence",
+              row.supporting_evidence, "No supporting evidence reported.")}</div>
+            <div>${labelledListHtml("Contradicting evidence",
+              row.contradicting_evidence,
+              "No contradicting evidence reported — keep looking for some.")}</div>
+          </div>
+          <div class="grid">
+            <div>${labelledListHtml("Fixes that worked",
+              row.fixes_that_worked, "No verified working fix reported.")}</div>
+            <div>${labelledListHtml("Fixes that failed",
+              row.fixes_that_failed, "No failed fix reported.")}</div>
+          </div>
+          ${labelledListHtml("Investigation steps",
+            row.investigation_steps, "No investigation steps reported.")}
+        </article>`,
+        "No root-cause clusters yet. As confirmed outcomes accumulate, recurring patterns will cluster here."))
+        + masterSection("Shared-dependency clusters",
+          "Failures that may share one underlying dependency.",
+          masterValueHtml(payload.shared_dependency_clusters,
+            "No shared-dependency clusters reported."))
+        + masterNoteHtml(payload);
+    });
+}
+
+/* ----- Cost Guard (GET/POST /api/cost-guard...) ----- */
+function costGuardPage() {
+  const seq = state.routeSeq;
+  shell("cost-guard", "Cost Guard", `
+    ${pageHead("Cost Guard",
+      "Recorded service costs, trends and a forecast for the next period. A forecast is an estimate with uncertainty — not a bill, and simulated figures are labelled simulated.")}
+    <section class="card"><h2>Record a cost observation</h2>
+      <form id="costForm" class="form" novalidate>
+        ${field("cg-service", "Service" + req,
+          `<input id="cg-service" name="service" required maxlength="120">`)}
+        ${field("cg-amount", "Amount" + req,
+          `<input id="cg-amount" name="amount" type="number" min="0"
+            step="any" required inputmode="decimal">`)}
+        ${field("cg-currency", "Currency" + req,
+          `<input id="cg-currency" name="currency" required maxlength="8"
+            list="costCurrencies">`, "For example USD, INR or EUR.")}
+        <datalist id="costCurrencies"><option value="USD"></option>
+          <option value="INR"></option><option value="EUR"></option></datalist>
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Record observation</button></div>
+      </form><div id="costOut" aria-live="polite"></div></section>
+    <div id="costArea" aria-live="polite">${loadingHtml("Cost Guard")}</div>`);
+  const area = $("#costArea");
+  const load = () => masterLoad(area, seq, "Cost Guard",
+    () => PKApi.costGuard(), (payload) => {
+      const services = masterRows(payload, "services");
+      const maxTotal = Math.max(1, ...services.map((row) =>
+        numVal(row.total) || 0));
+      return `
+        ${payload.simulated ? `<div class="alert alert-warning" role="status">
+          ${simulatedBadge("Simulated cost data")}
+          <p>These figures are simulated, not your real bill.</p></div>` : ""}
+        ${masterSection("Cost by service",
+          "Totals, averages, latest observation, trend and next-period forecast estimate.",
+          services.length ? `<div class="chart-bars">${services.map((row) =>
+              masterBar(masterTitle(row, ["service", "name"], "service"),
+                row.total, maxTotal, "total cost", "default")).join("")}</div>
+            <div class="table-wrap"><table>
+            <caption class="sr-only">Cost Guard totals and forecasts by service</caption>
+            <thead><tr><th scope="col">Service</th><th scope="col">Total</th>
+            <th scope="col">Average</th><th scope="col">Latest</th>
+            <th scope="col">Trend</th><th scope="col">Forecast next period (estimate)</th></tr></thead>
+            <tbody>${services.map((row) => {
+              const forecast = row.forecast_next_period || {};
+              return `<tr><td><b>${esc(masterTitle(row,
+                  ["service", "name"], "not reported"))}</b></td>
+                <td>${esc(countOrText(row.total))}</td>
+                <td>${esc(countOrText(row.average))}</td>
+                <td>${esc(countOrText(row.latest))}</td>
+                <td>${esc(titleCase(pick(row, ["trend"], "not reported")))}</td>
+                <td>${esc(countOrText(forecast.estimate))}
+                  <span class="mut">± ${esc(countOrText(forecast.uncertainty))}
+                  uncertainty (estimate, not a bill)</span></td></tr>`;
+            }).join("")}</tbody></table></div>`
+            : emptyHtml("No cost observations yet. Record one above and trends will appear here."))}
+        ${masterSection("Cost alerts", "",
+          masterCardList(masterRows(payload, "alerts"), (row) =>
+            `<article class="memory-card"><p><b>${esc(masterTitle(row,
+              ["title", "service", "kind"], "Cost alert"))}</b>
+              ${riskBadge(row)}</p>
+              ${pick(row, ["detail", "description", "summary"], "")
+                ? `<p>${esc(pick(row, ["detail", "description", "summary"],
+                    ""))}</p>` : ""}</article>`,
+            "No cost alerts reported."))
+          + masterNoteHtml(payload)}`;
+    });
+  masterWireForm($("#costForm"), seq, {
+    busy: "Recording…", out: "#costOut",
+    build: (data) => ({ service: data.service,
+      amount: Number(data.amount), currency: data.currency }),
+    call: (body) => PKApi.costGuardCreateObservation(body),
+    success: async (result, out) => {
+      toast("Cost observation recorded.");
+      if (out) out.innerHTML = masterSuccess("Cost observation recorded.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Commander (GET/POST /api/commander...) ----- */
+function commanderTaskHtml(task) {
+  const id = pick(task, ["id", "task_id"], null);
+  const status = String(pick(task, ["status", "state"], "open"));
+  const fieldId = "task-status-" + String(id).replace(/[^\w-]/g, "-");
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(task, ["title", "name"], "Task"))}</b>
+      <span class="badge">Status: ${esc(titleCase(status))}</span>
+      ${task.incident_id != null ? `<a href="#/incident/${encodeURIComponent(
+        task.incident_id)}">Incident #${esc(task.incident_id)}</a>` : ""}</p>
+    <p class="mut">${esc(pick(task, ["assignee_email", "assignee",
+      "assignee_name"], "Unassigned"))} · ${esc(masterTime(task))}</p>
+    ${id !== null ? `<form class="form commander-task-form"
+        data-task-id="${esc(id)}" novalidate>
+        ${field(fieldId, "Update status",
+          `<input id="${esc(fieldId)}" name="status" required
+            maxlength="40" list="commanderStatuses" value="${esc(status)}">`)}
+        <div class="field"><span class="field-spacer" aria-hidden="true"></span>
+          <button class="btn btn-small" type="submit">Update task</button></div>
+      </form>` : `<p class="mut">No task id reported, so this task cannot be updated here.</p>`}
+  </article>`;
+}
+function commanderPage() {
+  const seq = state.routeSeq;
+  shell("commander", "Commander", `
+    ${pageHead("Commander",
+      "Incident command in one place: open incidents by severity, who is doing what, and the management summary. Tasks are assigned and updated by people — ATHRIX does not page or reassign anyone on its own.")}
+    <datalist id="commanderStatuses"><option value="open"></option>
+      <option value="in_progress"></option><option value="blocked"></option>
+      <option value="done"></option></datalist>
+    <section class="card"><h2>Create a task</h2>
+      <form id="commanderForm" class="form" novalidate>
+        ${field("cm-title", "Task title" + req,
+          `<input id="cm-title" name="title" required maxlength="200">`, "", true)}
+        ${field("cm-incident", "Incident ID",
+          `<input id="cm-incident" name="incident_id" type="number" min="1" step="1">`,
+          "Optional. The numeric id shown in Live Incidents.")}
+        ${field("cm-assignee", "Assignee email",
+          `<input id="cm-assignee" name="assignee_email" type="email" maxlength="254">`,
+          "Optional. A person in your organisation.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Create task</button></div>
+      </form><div id="commanderOut" aria-live="polite"></div></section>
+    <div id="commanderArea" aria-live="polite">${loadingHtml("Commander")}</div>`);
+  const area = $("#commanderArea");
+  const load = () => masterLoad(area, seq, "Commander",
+    () => PKApi.commander(), (payload) => {
+      const bySeverity = (payload.by_severity
+        && typeof payload.by_severity === "object") ? payload.by_severity : {};
+      const sevEntries = Object.entries(bySeverity);
+      const maxSev = Math.max(1, ...sevEntries.map(([, value]) =>
+        numVal(value) || 0));
+      const incidents = masterRows(payload, "incidents");
+      const html = `
+        <div class="metrics" aria-label="Commander summary">
+          <div class="metric"><div class="metric-label">Open incidents (actual)</div>
+            <div class="metric-value">${esc(countOrText(payload.open_incidents))}</div>
+            <div class="metric-note">Real records, not predictions.</div></div>
+        </div>
+        ${masterSection("Open incidents by severity", "",
+          sevEntries.length ? `<div class="chart-bars">${sevEntries.map(
+              ([severity, value]) => masterBar(titleCase(severity), value,
+                maxSev, "incidents", severity)).join("")}</div>`
+            : emptyHtml("No severity breakdown reported."))}
+        ${masterSection("Incidents", "",
+          masterCardList(incidents, (incident) =>
+            `<article class="memory-card"><p>
+              ${incident.id != null ? `<a href="#/incident/${encodeURIComponent(
+                incident.id)}"><b>#${esc(incident.id)} ${esc(masterTitle(
+                incident, ["title"], "Incident"))}</b></a>`
+                : `<b>${esc(masterTitle(incident, ["title"], "Incident"))}</b>`}
+              ${incident.severity ? sevBadge(incident.severity) : ""}
+              ${incident.status ? statusBadge(incident.status) : ""}</p>
+              <p class="mut">${esc(incident.service || "component not recorded")}
+              · ${esc(masterTime(incident))}</p></article>`,
+            "No open incidents reported to Commander."))}
+        ${masterSection("Tasks", "Update a task status as work progresses.",
+          masterCardList(masterRows(payload, "tasks"), commanderTaskHtml,
+            "No commander tasks yet. Create one above."))}
+        ${masterSection("Management summary", "",
+          masterValueHtml(payload.management_summary,
+            "No management summary reported yet."))
+          + masterNoteHtml(payload)}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        $$(".commander-task-form", area).forEach((form) => {
+          masterWireForm(form, seq, {
+            busy: "Updating…", reset: false,
+            call: (body) => PKApi.commanderUpdateTask(
+              form.dataset.taskId, body),
+            success: async () => {
+              toast("Task status updated.");
+              await load();
+            },
+          });
+        });
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#commanderForm"), seq, {
+    busy: "Creating task…", out: "#commanderOut",
+    build: (data) => {
+      const body = { title: data.title };
+      if (data.incident_id) body.incident_id = Number(data.incident_id);
+      if (data.assignee_email) body.assignee_email = data.assignee_email;
+      return body;
+    },
+    call: (body) => PKApi.commanderCreateTask(body),
+    success: async (result, out) => {
+      toast("Commander task created.");
+      if (out) out.innerHTML = masterSuccess("Task created.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Knowledge Graph (GET /api/knowledge-graph?query=) ----- */
+function knowledgeGraphPage() {
+  const seq = state.routeSeq;
+  let query = "";
+  shell("knowledge-graph", "Knowledge Graph", `
+    ${pageHead("Knowledge Graph",
+      "Services, incidents, memories, people and fixes as connected nodes. The visual groups nodes by kind; the tables below carry the same information in accessible text.")}
+    <section class="card"><h2>Search the graph</h2>
+      <form id="graphSearch" class="form" novalidate>
+        ${field("kg-query", "Search",
+          `<input id="kg-query" name="query" maxlength="200">`,
+          "A service, incident, fix or person. Leave empty for the whole graph.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Search Knowledge Graph</button></div>
+      </form></section>
+    <div id="graphArea" aria-live="polite">${loadingHtml("Knowledge Graph")}</div>`);
+  const area = $("#graphArea");
+  const load = () => masterLoad(area, seq, "Knowledge Graph",
+    () => PKApi.knowledgeGraph(query), (payload) => {
+      const nodes = masterRows(payload, "nodes");
+      const edges = masterRows(payload, "edges");
+      const labelOf = new Map(nodes.map((node) =>
+        [String(node.id), masterTitle(node, ["label", "title", "name"],
+          String(node.id))]));
+      const byKind = new Map();
+      nodes.forEach((node) => {
+        const kind = String(node.kind || "node");
+        if (!byKind.has(kind)) byKind.set(kind, []);
+        byKind.get(kind).push(node);
+      });
+      const counts = (payload.counts && typeof payload.counts === "object")
+        ? Object.entries(payload.counts) : [];
+      return `
+        ${counts.length ? `<div class="metrics" aria-label="Knowledge Graph counts">
+          ${counts.map(([key, value]) => `<div class="metric">
+            <div class="metric-label">${esc(titleCase(key))}</div>
+            <div class="metric-value">${esc(countOrText(value))}</div>
+            <div class="metric-note">As reported by the backend.</div></div>`).join("")}
+          </div>` : ""}
+        ${masterSection("Graph visual",
+          "Nodes grouped by kind. Every connection is also listed in text below.",
+          nodes.length ? `<div class="kg-columns">${[...byKind.entries()].map(
+              ([kind, rows]) => `<div class="kg-kind">
+                <h3>${esc(titleCase(kind))} (${esc(rows.length)})</h3>
+                ${rows.slice(0, 40).map((node) => `<div class="kg-node">
+                  <b>${esc(labelOf.get(String(node.id)))}</b>
+                  <span class="mut">${esc(kind)} · <code>${esc(node.id)}</code></span>
+                  </div>`).join("")}</div>`).join("")}</div>
+            <h3>Connections</h3>
+            ${edges.length ? `<ul class="kg-edges">${edges.slice(0, 60).map(
+                (edge) => `<li><span class="kg-chip">${esc(labelOf.get(
+                    String(edge.from)) || edge.from)}</span>
+                  <span class="kg-relation">— ${esc(edge.relation
+                    || "related to")} →</span>
+                  <span class="kg-chip">${esc(labelOf.get(String(edge.to))
+                    || edge.to)}</span></li>`).join("")}</ul>`
+              : emptyHtml("No connections reported for these nodes.")}`
+            : emptyHtml("No graph nodes match. Try a broader search, or record incidents and outcomes so the graph can grow."))}
+        ${masterSection("Nodes (accessible list)", "",
+          nodes.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Knowledge Graph nodes</caption>
+            <thead><tr><th scope="col">Label</th><th scope="col">Kind</th>
+            <th scope="col">ID</th></tr></thead>
+            <tbody>${nodes.slice(0, 60).map((node) => `<tr>
+              <td><b>${esc(labelOf.get(String(node.id)))}</b></td>
+              <td>${esc(titleCase(node.kind || "node"))}</td>
+              <td><code>${esc(node.id)}</code></td></tr>`).join("")}
+            </tbody></table></div>`
+            : emptyHtml("No nodes to list."))}
+        ${masterSection("Edges (accessible list)", "",
+          edges.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Knowledge Graph edges</caption>
+            <thead><tr><th scope="col">From</th><th scope="col">Relation</th>
+            <th scope="col">To</th></tr></thead>
+            <tbody>${edges.slice(0, 60).map((edge) => `<tr>
+              <td>${esc(labelOf.get(String(edge.from)) || edge.from)}</td>
+              <td>${esc(edge.relation || "related to")}</td>
+              <td>${esc(labelOf.get(String(edge.to)) || edge.to)}</td></tr>`).join("")}
+            </tbody></table></div>`
+            : emptyHtml("No edges to list."))
+          + masterNoteHtml(payload)}`;
+    });
+  masterWireForm($("#graphSearch"), seq, {
+    busy: "Searching…", reset: false,
+    call: async (data) => { query = String(data.query || "").trim(); return {}; },
+    success: async () => { await load(); },
+  });
+  load();
+}
+
+/* ----- Quality Watch (GET/POST /api/quality-watch...) ----- */
+function qualityWatchPage() {
+  const seq = state.routeSeq;
+  shell("quality-watch", "Quality Watch", `
+    ${pageHead("Quality Watch",
+      "Quality checks, alerts and recurring failures. A recorded check is what a person or tool actually measured — ATHRIX does not invent a pass.")}
+    <section class="card"><h2>Record a quality check</h2>
+      <form id="qualityForm" class="form" novalidate>
+        ${field("qw-name", "Check name" + req,
+          `<input id="qw-name" name="name" required maxlength="160">`)}
+        ${field("qw-status", "Status" + req,
+          `<input id="qw-status" name="status" required maxlength="40"
+            list="qualityStatuses">`, "For example pass, fail or warning.")}
+        <datalist id="qualityStatuses"><option value="pass"></option>
+          <option value="fail"></option><option value="warning"></option></datalist>
+        ${field("qw-service", "Service",
+          `<input id="qw-service" name="service" maxlength="120">`)}
+        ${field("qw-detail", "Detail",
+          `<textarea id="qw-detail" name="detail" rows="3" maxlength="4000"></textarea>`,
+          "What was measured, and the evidence.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Record check</button></div>
+      </form><div id="qualityOut" aria-live="polite"></div></section>
+    <div id="qualityArea" aria-live="polite">${loadingHtml("Quality Watch")}</div>`);
+  const area = $("#qualityArea");
+  const load = () => masterLoad(area, seq, "Quality Watch",
+    () => PKApi.qualityWatch(), (payload) => `
+      ${masterSection("Checks", "",
+        masterCardList(masterRows(payload, "checks"), (row) =>
+          `<article class="memory-card"><p><b>${esc(masterTitle(row,
+            ["name", "title", "check"], "Quality check"))}</b>
+            <span class="badge">Status: ${esc(titleCase(pick(row,
+              ["status", "result", "state"], "not reported")))}</span>
+            ${row.service ? `<span class="badge">${esc(row.service)}</span>` : ""}</p>
+            ${pick(row, ["detail", "description", "summary"], "")
+              ? `<p>${esc(pick(row, ["detail", "description", "summary"],
+                  ""))}</p>` : ""}
+            <p class="mut">${esc(masterTime(row))}</p></article>`,
+          "No quality checks recorded yet. Record one above."))}
+      ${masterSection("Quality alerts", "",
+        masterCardList(masterRows(payload, "alerts"), (row) =>
+          `<article class="memory-card"><p><b>${esc(masterTitle(row,
+            ["title", "name", "service"], "Quality alert"))}</b>
+            ${riskBadge(row)}</p>
+            ${pick(row, ["detail", "description", "summary"], "")
+              ? `<p>${esc(pick(row, ["detail", "description", "summary"],
+                  ""))}</p>` : ""}</article>`,
+          "No quality alerts reported."))}
+      ${masterSection("Recurrences",
+        "Failures that keep coming back — fix the cause, not just the symptom.",
+        Array.isArray(payload.recurrences)
+          ? masterCardList(payload.recurrences, (row) =>
+              `<article class="memory-card"><p><b>${esc(masterTitle(row,
+                ["title", "service", "name", "pattern"], "Recurrence"))}</b>
+                ${pick(row, ["count", "occurrences"], null) !== null
+                  ? `<span class="badge">${esc(countOrText(pick(row,
+                      ["count", "occurrences"], null)))} occurrence(s)</span>` : ""}</p>
+                ${pick(row, ["detail", "description", "summary"], "")
+                  ? `<p>${esc(pick(row, ["detail", "description", "summary"],
+                      ""))}</p>` : ""}</article>`,
+              "No recurrences reported.")
+          : masterValueHtml(payload.recurrences, "Recurrences not reported."))
+        + masterNoteHtml(payload)}`);
+  masterWireForm($("#qualityForm"), seq, {
+    busy: "Recording check…", out: "#qualityOut",
+    call: (body) => PKApi.qualityWatchCreateCheck(body),
+    success: async (result, out) => {
+      toast("Quality check recorded.");
+      if (out) out.innerHTML = masterSuccess("Quality check recorded.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Autopilot (GET/POST /api/autopilot...) ----- */
+function autopilotStepsHtml(steps) {
+  if (!steps.length) return emptyHtml(
+    "No steps reported for this run yet.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">Autopilot run steps, evidence, verification and rollback</caption>
+    <thead><tr><th scope="col">Module</th><th scope="col">Phase</th>
+    <th scope="col">Action</th><th scope="col">Status</th>
+    <th scope="col">Evidence</th><th scope="col">Verification</th>
+    <th scope="col">Rollback</th></tr></thead>
+    <tbody>${steps.map((step) => `<tr>
+      <td><b>${esc(masterTitle(step, ["module", "name"], "not reported"))}</b></td>
+      <td>${esc(titleCase(pick(step, ["phase"], "not reported")))}</td>
+      <td>${esc(masterTitle(step, ["action", "title", "detail"],
+        "not reported"))}</td>
+      <td>${esc(titleCase(pick(step, ["status", "state"],
+        "not reported")))}</td>
+      <td>${esc(itemText(step.evidence) || "not recorded yet")}</td>
+      <td>${esc(itemText(step.verification) || "not recorded yet")}</td>
+      <td>${esc(itemText(step.rollback) || "not reported")}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
+function autopilotRunHtml(run) {
+  const id = pick(run, ["id", "run_id"], null);
+  const steps = masterRows(run, "steps");
+  return `<article class="memory-card">
+    <p><b>Run ${id !== null ? `<code>${esc(id)}</code>` : "(id not reported)"}</b>
+      <span class="badge">Status: ${esc(titleCase(pick(run,
+        ["status", "state"], "not reported")))}</span>
+      ${run.level ? `<span class="badge">Level: ${esc(titleCase(run.level))}</span>` : ""}
+      ${run.service ? `<span class="badge">${esc(run.service)}</span>` : ""}</p>
+    <p class="mut">${esc(masterTime(run))}</p>
+    ${autopilotStepsHtml(steps)}
+    ${id !== null ? `<p class="btn-row">
+      <button class="btn btn-small" type="button"
+        data-autopilot-approve="true" data-run-id="${esc(id)}">Approve run (human approval)</button>
+      <button class="btn btn-small btn-ghost" type="button"
+        data-autopilot-approve="false" data-run-id="${esc(id)}">Reject run</button>
+      </p>` : `<p class="mut">No run id reported, so approval cannot be recorded here.</p>`}
+  </article>`;
+}
+function autopilotPage() {
+  const seq = state.routeSeq;
+  shell("autopilot", "Autopilot", `
+    ${pageHead("Autopilot",
+      "Guided, human-approved automation cycles. Autopilot proposes and records each step with evidence, verification and rollback — a person approves the run and completes steps; nothing high-impact happens without that approval.")}
+    <section class="card"><h2>Start an Autopilot run</h2>
+      <p class="hint">Starting a run creates a plan to approve. It does not apply fixes by itself.</p>
+      <form id="autopilotForm" class="form" novalidate>
+        ${field("ap-level", "Level" + req,
+          `<select id="ap-level" name="level" required>
+            <option value="">Loading levels…</option></select>`,
+          "Levels and their safety limits are listed below.")}
+        ${field("ap-service", "Service",
+          `<input id="ap-service" name="service" maxlength="120">`,
+          "Optional. Focus the cycle on one service.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Start run (plan only)</button></div>
+      </form><div id="autopilotOut" aria-live="polite"></div></section>
+    <section class="card"><h2>Complete a step</h2>
+      <p class="hint">Record what a person actually did, with evidence and how it was verified.</p>
+      <form id="autopilotStepForm" class="form" novalidate>
+        ${field("ap-run", "Run ID" + req,
+          `<input id="ap-run" name="run_id" required maxlength="80" list="autopilotRuns">`)}
+        <datalist id="autopilotRuns"></datalist>
+        ${field("ap-module", "Module" + req,
+          `<input id="ap-module" name="module" required maxlength="120">`,
+          "The module name exactly as shown in the run steps.")}
+        ${field("ap-evidence", "Evidence" + req,
+          `<textarea id="ap-evidence" name="evidence" rows="3" required maxlength="4000"></textarea>`,
+          "What was observed or done.", true)}
+        ${field("ap-verification", "Verification" + req,
+          `<textarea id="ap-verification" name="verification" rows="3" required maxlength="4000"></textarea>`,
+          "How a human verified the result.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">Complete step</button></div>
+      </form><div id="autopilotStepOut" aria-live="polite"></div></section>
+    <div id="autopilotArea" aria-live="polite">${loadingHtml("Autopilot")}</div>`);
+  const area = $("#autopilotArea");
+  const wireApprovals = (root) => {
+    $$("[data-autopilot-approve]", root).forEach((btn) => {
+      if (btn.dataset.wired === "1") return;
+      btn.dataset.wired = "1";
+      btn.onclick = () => {
+        const approved = btn.dataset.autopilotApprove === "true";
+        armConfirm(btn, approved
+          ? "Confirm approval? A human is approving this run."
+          : "Confirm rejection of this run?", async () => {
+          setBusy(btn, true, approved ? "Approving…" : "Rejecting…");
+          try {
+            await PKApi.autopilotApprove(btn.dataset.runId, { approved });
+            if (seq !== state.routeSeq) return;
+            toast(approved ? "Autopilot run approved by you."
+              : "Autopilot run rejected.");
+            await load();
+          } catch (err) {
+            if (seq !== state.routeSeq) return;
+            toast(errorMessage(err), "error"); setBusy(btn, false);
+          }
+        });
+      };
+    });
+  };
+  const load = () => masterLoad(area, seq, "Autopilot",
+    () => PKApi.autopilot(), (payload) => {
+      const levels = masterRows(payload, "levels");
+      const runs = masterRows(payload, "runs");
+      const html = `
+        ${masterSection("Safety", "The limits every Autopilot cycle runs under, as reported.",
+          masterValueHtml(payload.safety,
+            "Safety limits not reported — do not approve a run until they are."))
+          }
+        ${masterSection("Levels", "",
+          levels.length ? levels.map((level) =>
+            typeof level === "object"
+              ? `<article class="memory-card"><p><b>${esc(masterTitle(level,
+                  ["level", "name", "id", "title"], "Level"))}</b></p>
+                  ${pick(level, ["description", "detail", "summary"], "")
+                    ? `<p>${esc(pick(level, ["description", "detail",
+                        "summary"], ""))}</p>` : ""}
+                  ${masterValueHtml(level.safety || level.limits,
+                    "No level-specific limits reported.")}</article>`
+              : `<p><span class="badge">Level: ${esc(titleCase(level))}</span></p>`
+          ).join("")
+          : emptyHtml("No Autopilot levels reported yet."))}
+        ${masterSection("Current cycle", "",
+          masterValueHtml(payload.cycle, "No current cycle reported."))}
+        ${masterSection("Runs", "Approve or reject each run as a human; complete steps with evidence above.",
+          masterCardList(runs, autopilotRunHtml,
+            "No Autopilot runs yet. Start a plan above."))
+          + masterNoteHtml(payload)}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        const select = $("#ap-level");
+        if (select) {
+          const current = select.value;
+          select.innerHTML = "";
+          levels.forEach((level) => {
+            const value = typeof level === "object"
+              ? String(pick(level, ["level", "id", "name"], "")) : String(level);
+            if (!value) return;
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = titleCase(value);
+            select.appendChild(option);
+          });
+          if (!select.options.length) {
+            const option = document.createElement("option");
+            option.value = "";
+            option.textContent = "No levels reported by the backend";
+            select.appendChild(option);
+          } else if (current) select.value = current;
+        }
+        masterFillOptions($("#autopilotRuns"),
+          runs.map((run) => pick(run, ["id", "run_id"], "")));
+        wireApprovals(area);
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#autopilotForm"), seq, {
+    busy: "Starting run…", out: "#autopilotOut", reset: false,
+    build: (data) => {
+      const body = { level: data.level };
+      if (data.service) body.service = data.service;
+      return body;
+    },
+    call: (body) => PKApi.autopilotCreateRun(body),
+    success: async (result, out) => {
+      const run = result.run || {};
+      if (out) out.innerHTML = `
+        <div class="alert alert-warning" role="status">
+          <b>Run planned — human approval required.</b>
+          Review every step, its evidence, verification and rollback
+          before approving.</div>
+        ${result.cycle ? `<h3>Cycle</h3>${masterValueHtml(result.cycle,
+          "Cycle not reported.")}` : ""}
+        ${autopilotRunHtml({ ...run,
+          steps: masterRows(run, "steps").length
+            ? run.steps : masterRows(result, "steps") })}`;
+      const runInput = $("#ap-run");
+      if (runInput && run.id != null) runInput.value = String(run.id);
+      wireApprovals(out);
+      toast("Autopilot run planned. Approve it only after review.");
+      await load();
+    },
+  });
+  masterWireForm($("#autopilotStepForm"), seq, {
+    busy: "Completing step…", out: "#autopilotStepOut",
+    build: (data) => ({ run_id: data.run_id, module: data.module,
+      evidence: data.evidence, verification: data.verification }),
+    call: (body) => PKApi.autopilotCompleteStep(body.run_id,
+      { module: body.module, evidence: body.evidence,
+        verification: body.verification }),
+    success: async (result, out) => {
+      toast("Autopilot step completed with evidence.");
+      if (out) out.innerHTML = masterSuccess(
+        "Step completed. Evidence and verification are recorded on the run.");
+      await load();
+    },
+  });
+  load();
+}
+
+
+/* ---------- ATHRIX Enterprise Expansion modules ----------
+   Trust Centre, Governance, Shadow Mode, Disaster Shield, Game Day,
+   Business Impact, Drift Watch, Intelligent Router, Connect,
+   Incident Time Machine and Learning Score. Same discipline as the
+   Master Mission modules: every dynamic value escaped, sequential
+   calls only, loading / empty / error-with-retry states, the routeSeq
+   stale guard after every await, and simulated, estimate and
+   not-connected states labelled prominently in text. A human decides,
+   approves and verifies; nothing here executes in production. */
+const estimateBadge = (text) =>
+  `<span class="badge badge-estimate">${esc(text || "Estimate — not a confirmed loss")}</span>`;
+const notConnectedBadge = (text) =>
+  `<span class="badge badge-not-connected">${esc(text || "Not connected")}</span>`;
+const entSafeId = (id) => String(id ?? "x").replace(/[^\w-]/g, "_");
+function entBanner(badgeHtml, text) {
+  return `<div class="alert alert-warning ent-banner" role="status">
+    ${badgeHtml}<p>${esc(text)}</p></div>`;
+}
+function entMetric(label, value, note) {
+  return `<div class="metric"><div class="metric-label">${esc(label)}</div>
+    <div class="metric-value">${esc(value)}</div>
+    <div class="metric-note">${esc(note)}</div></div>`;
+}
+function entOptions(values, selected) {
+  return values.map((value) =>
+    `<option value="${esc(value)}"${String(value) === String(selected)
+      ? " selected" : ""}>${esc(titleCase(value))}</option>`).join("");
+}
+function entFillSelect(select, values) {
+  if (!select || !values.length) return;
+  const current = select.value;
+  select.innerHTML = "";
+  [...new Set(values.filter(Boolean).map(String))].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value; option.textContent = titleCase(value);
+    select.appendChild(option);
+  });
+  if (current && [...select.options].some((o) => o.value === current))
+    select.value = current;
+}
+function entIncidentLinks(ids, emptyText) {
+  const rows = (Array.isArray(ids) ? ids : []).filter(
+    (id) => id !== null && id !== undefined && id !== "");
+  if (!rows.length) return `<span class="mut">${esc(emptyText)}</span>`;
+  return rows.slice(0, 30).map((id) =>
+    `<a href="#/incident/${encodeURIComponent(id)}">Incident #${esc(id)}</a>`
+  ).join(", ");
+}
+/* Per-item form wiring (challenge / outcome / evaluate / complete):
+   same validate, busy, field-error and stale-route discipline as
+   masterWireForm, with the result written inside the item's own form
+   so entered data stays on screen when a write fails. */
+function entWireForm(form, seq, opts) {
+  if (!form || form.dataset.wired === "1") return;
+  form.dataset.wired = "1";
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!form.reportValidity()) return;
+    const btn = $("button[type=submit]", form);
+    const out = $(".ent-form-out", form);
+    const data = Object.fromEntries(new FormData(form));
+    setBusy(btn, true, opts.busy || "Working…");
+    if (out) out.innerHTML = "";
+    try {
+      const body = opts.build ? opts.build(data, form) : data;
+      const result = await opts.call(body, form);
+      if (seq !== state.routeSeq) return;
+      if (opts.success) await opts.success(result, out, data, form);
+      if (seq !== state.routeSeq) return;
+      if (opts.reset !== false) form.reset();
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      markFieldErrors(form, err.fieldErrors);
+      if (out) showError(out, err); else toast(errorMessage(err), "error");
+    } finally { setBusy(btn, false); }
+  };
+}
+function entWireForms(root, selector, seq, opts) {
+  $$ (selector, root).forEach((form) => entWireForm(form, seq, opts));
+}
+
+/* ----- Trust Centre (GET/POST /api/trust...) ----- */
+function trustDecisionHtml(decision) {
+  const id = pick(decision, ["id", "decision_id"], null);
+  const safe = entSafeId(id);
+  const evidence = (decision.evidence && typeof decision.evidence === "object")
+    ? decision.evidence : {};
+  const status = String(pick(decision, ["status", "state"], "not reported"));
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(decision, ["recommendation", "title"],
+        "Trust decision"))}</b>
+      <span class="badge">Status: ${esc(titleCase(status))}</span>
+      ${decision.service ? `<span class="badge">${esc(decision.service)}</span>` : ""}
+      ${evidence.confidence ? `<span class="badge">Evidence confidence:
+        ${esc(titleCase(evidence.confidence))} (not a probability)</span>` : ""}</p>
+    <p class="mut">${esc(masterTime(decision))}${id !== null
+      ? ` · decision <code>${esc(id)}</code>` : ""}</p>
+    ${evidence.why ? `<p><b>Why:</b> ${esc(evidence.why)}</p>` : ""}
+    ${evidence.uncertainty ? `<p class="hint">${esc(evidence.uncertainty)}</p>` : ""}
+    <dl class="facts">
+      <dt>Supporting incidents</dt>
+      <dd>${entIncidentLinks(evidence.supporting_incident_ids,
+        "None on record — no confirmed fix is cited.")}</dd>
+      <dt>Contradicting incidents</dt>
+      <dd>${entIncidentLinks(evidence.contradicting_incident_ids,
+        "None on record.")}</dd>
+    </dl>
+    ${labelledListHtml("Missing information", evidence.missing_information,
+      "Nothing reported missing.")}
+    ${labelledListHtml("Risks", evidence.risks, "No risks reported.")}
+    <h4>Verification</h4>
+    ${masterValueHtml(evidence.verification,
+      "Verification not reported for this decision.")}
+    ${decision.challenge_note ? `<p><b>Challenge note:</b>
+      ${esc(decision.challenge_note)}</p>` : ""}
+    ${decision.revised_recommendation ? `<p><b>Revised recommendation:</b>
+      ${esc(decision.revised_recommendation)}</p>` : ""}
+    ${decision.outcome ? `<p><b>Recorded outcome:</b>
+      ${esc(decision.outcome)}</p>` : ""}
+    ${id !== null ? `
+    <form class="form ent-inline-form trust-challenge-form" novalidate
+        data-decision-id="${esc(id)}">
+      <h4>Challenge this decision</h4>
+      <p class="hint">Disagree with the evidence or the recommendation?
+        Record why, and optionally the revised recommendation a human
+        prefers. Challenging never applies a fix.</p>
+      ${field(`tc-note-${safe}`, "Challenge note",
+        `<textarea id="tc-note-${safe}" name="note" rows="2"
+          maxlength="2000"></textarea>`,
+        "What is wrong, missing or unsafe about this recommendation?", true)}
+      ${field(`tc-revised-${safe}`, "Revised recommendation",
+        `<textarea id="tc-revised-${safe}" name="revised_recommendation"
+          rows="2" maxlength="2000"></textarea>`,
+        "Leave blank to challenge without revising.", true)}
+      <div class="wide btn-row"><button class="btn" type="submit">
+        Challenge decision</button></div>
+      <div class="wide ent-form-out" aria-live="polite"></div>
+    </form>
+    <form class="form ent-inline-form trust-outcome-form" novalidate
+        data-decision-id="${esc(id)}">
+      <h4>Record the verified outcome</h4>
+      ${field(`to-outcome-${safe}`, "Outcome" + req,
+        `<input id="to-outcome-${safe}" name="outcome" required
+          maxlength="500">`,
+        "What a human actually did and verified, in plain words.", true)}
+      <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+        Record verified outcome</button></div>
+      <div class="wide ent-form-out" aria-live="polite"></div>
+    </form>` : `<p class="mut">No decision id reported, so this decision
+      cannot be challenged or closed here.</p>`}
+  </article>`;
+}
+function trustPage() {
+  const seq = state.routeSeq;
+  shell("trust", "Trust Centre", `
+    ${pageHead("Trust Centre",
+      "Every recommendation with its evidence: why, confidence, supporting and contradicting incidents, what is missing, and how to verify it. Citations are stored incident IDs, never invented — and a human can challenge any decision.")}
+    ${entBanner(predictedBadge(),
+      "A recommendation is decision support, not an instruction. Check the supporting and contradicting evidence, challenge it if it looks wrong, and record the verified outcome afterwards.")}
+    <section class="card"><h2>Ask for an evidence-backed decision</h2>
+      <form id="trustForm" class="form" novalidate>
+        ${field("tr-recommendation", "Recommendation" + req,
+          `<textarea id="tr-recommendation" name="recommendation" rows="3"
+            required minlength="3" maxlength="2000"></textarea>`,
+          "The fix or action being considered, exactly as proposed.", true)}
+        ${field("tr-service", "Service",
+          `<input id="tr-service" name="service" maxlength="200">`,
+          "Evidence is matched against stored history for this service.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Get evidence-backed decision</button></div>
+      </form><div id="trustOut" aria-live="polite"></div></section>
+    <div id="trustArea" aria-live="polite">${loadingHtml("Trust Centre")}</div>`);
+  const area = $("#trustArea");
+  const load = () => masterLoad(area, seq, "Trust Centre",
+    () => PKApi.trust(), (payload) => {
+      const decisions = masterRows(payload, "decisions");
+      const counts = (payload.counts && typeof payload.counts === "object")
+        ? Object.entries(payload.counts) : [];
+      const html = `
+        ${counts.length ? `<div class="metrics" aria-label="Decision counts by status">
+          ${counts.map(([key, value]) => entMetric(
+            titleCase(key) + " decisions", countOrText(value),
+            "As reported by the backend.")).join("")}</div>` : ""}
+        ${masterSection("Decisions",
+          "Challenge any decision, or record its verified outcome, on the decision itself.",
+          masterCardList(decisions, trustDecisionHtml,
+            "No trust decisions yet. Ask for an evidence-backed decision above.")
+          + masterNoteHtml(payload))}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        entWireForms(area, ".trust-challenge-form", seq, {
+          busy: "Challenging…",
+          build: (data) => ({ note: data.note || "",
+            revised_recommendation: data.revised_recommendation || "" }),
+          call: (body, form) =>
+            PKApi.trustChallenge(form.dataset.decisionId, body),
+          success: async (result, out) => {
+            toast("Decision challenged.");
+            if (out) out.innerHTML = masterSuccess(
+              "Challenge recorded. The decision status below now reflects it.");
+            await load();
+          },
+        });
+        entWireForms(area, ".trust-outcome-form", seq, {
+          busy: "Recording outcome…",
+          build: (data) => ({ outcome: data.outcome }),
+          call: (body, form) =>
+            PKApi.trustOutcome(form.dataset.decisionId, body),
+          success: async (result, out) => {
+            toast("Verified outcome recorded.");
+            if (out) out.innerHTML = masterSuccess(
+              "Outcome recorded as verified by a human.");
+            await load();
+          },
+        });
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#trustForm"), seq, {
+    busy: "Checking evidence…", out: "#trustOut",
+    build: (data) => ({ recommendation: data.recommendation,
+      service: data.service || "" }),
+    call: (body) => PKApi.trustCreateDecision(body),
+    success: async (result, out) => {
+      toast("Evidence-backed decision recorded.");
+      if (out) out.innerHTML = masterSuccess(
+        "Decision recorded with its evidence. Review it below before acting.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Governance (GET /api/governance, POST .../policies) ----- */
+function governancePage() {
+  const seq = state.routeSeq;
+  shell("governance", "Governance", `
+    ${pageHead("Governance",
+      "Approval policies, roles and audit for high-impact actions. Policies state who must approve what, and how many approvals are required, before a human acts.")}
+    ${entBanner(`<span class="badge badge-suspicious">No compliance certification is claimed</span>`,
+      "Governance here is your organisation's own approval policy and audit trail. It is not a compliance certification, and saving a policy does not approve any action by itself.")}
+    <section class="card"><h2>Set an approval policy</h2>
+      <p class="hint">Only owners and admins can save policies; the backend
+        refuses anyone else and says so.</p>
+      <form id="governanceForm" class="form" novalidate>
+        ${field("gv-action", "Action" + req,
+          `<input id="gv-action" name="action" required maxlength="100"
+            list="governanceActions">`,
+          "The high-impact action this policy governs.")}
+        <datalist id="governanceActions">
+          <option value="autopilot_approve"></option>
+          <option value="deployment"></option>
+          <option value="rollback"></option>
+          <option value="data_deletion"></option>
+          <option value="policy_change"></option></datalist>
+        ${field("gv-role", "Required role" + req,
+          `<select id="gv-role" name="required_role" required>
+            ${entOptions(["owner", "admin", "member"], "admin")}</select>`)}
+        ${field("gv-approvals", "Approvals required" + req,
+          `<input id="gv-approvals" name="approvals_required" type="number"
+            required min="1" max="10" step="1" value="1">`,
+          "How many separate human approvals the action needs.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Save approval policy</button></div>
+      </form><div id="governanceOut" aria-live="polite"></div></section>
+    <div id="governanceArea" aria-live="polite">${loadingHtml("Governance")}</div>`);
+  const area = $("#governanceArea");
+  const load = () => masterLoad(area, seq, "Governance",
+    () => PKApi.governance(), (payload) => {
+      const policies = masterRows(payload, "policies");
+      return `
+        ${masterSection("Approval policies", "",
+          policies.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Governance approval policies</caption>
+            <thead><tr><th scope="col">Action</th>
+            <th scope="col">Required role</th>
+            <th scope="col">Approvals required</th></tr></thead>
+            <tbody>${policies.map((policy) => `<tr>
+              <td><b>${esc(masterTitle(policy, ["action", "name"],
+                "not reported"))}</b></td>
+              <td>${esc(titleCase(pick(policy, ["required_role", "role"],
+                "not reported")))}</td>
+              <td>${esc(countOrText(policy.approvals_required))}</td>
+            </tr>`).join("")}</tbody></table></div>`
+            : emptyHtml("No approval policies saved yet. Set one above; until then no extra approval rule is recorded here."))}
+        <div class="grid">
+          ${masterSection("Roles", "Organisation roles, as reported.",
+            masterValueHtml(payload.roles, "Roles not reported."))}
+          ${masterSection("Approval levels", "",
+            masterValueHtml(payload.approval_levels,
+              "Approval levels not reported."))}
+        </div>
+        ${masterSection("Retention", "",
+          masterValueHtml(payload.retention, "Retention not reported."))}
+        ${masterSection("Recent audit",
+          "Who did what, as recorded. Secret-shaped fields are never shown.",
+          masterValueHtml(payload.recent_audit,
+            "No recent audit entries reported.")
+          + masterNoteHtml(payload))}`;
+    });
+  masterWireForm($("#governanceForm"), seq, {
+    busy: "Saving policy…", out: "#governanceOut",
+    build: (data) => ({ action: data.action,
+      required_role: data.required_role,
+      approvals_required: Number(data.approvals_required) || 1 }),
+    call: (body) => PKApi.governanceCreatePolicy(body),
+    success: async (result, out) => {
+      toast("Approval policy saved.");
+      if (out) out.innerHTML = masterSuccess(
+        "Policy saved. It governs future approvals; it approves nothing by itself.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Shadow Mode (GET/POST /api/shadow...) ----- */
+function shadowObservationHtml(observation) {
+  const id = pick(observation, ["id", "observation_id"], null);
+  const safe = entSafeId(id);
+  const evaluation = String(pick(observation, ["evaluation"], "pending"))
+    .toLowerCase();
+  const pending = evaluation === "pending" || evaluation === "";
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(observation, ["recommendation", "title"],
+        "Shadow observation"))}</b>
+      ${simulatedBadge("Shadow — not executed in production")}
+      ${observation.service ? `<span class="badge">${esc(observation.service)}</span>` : ""}
+      ${riskBadge(observation)}
+      <span class="badge ${pending ? "badge-open" : "badge-resolved"}">
+        Evaluation: ${esc(titleCase(evaluation))}</span></p>
+    <p class="mut">${esc(masterTime(observation))}${id !== null
+      ? ` · observation <code>${esc(id)}</code>` : ""}</p>
+    ${observation.outcome_note ? `<p><b>Outcome note:</b>
+      ${esc(observation.outcome_note)}</p>` : ""}
+    ${id !== null && pending ? `
+    <form class="form ent-inline-form shadow-evaluate-form" novalidate
+        data-observation-id="${esc(id)}">
+      <h4>Evaluate this observation</h4>
+      <p class="hint">Judge the recommendation against what actually
+        happened. This is how Shadow Mode accuracy is earned.</p>
+      ${field(`sh-eval-${safe}`, "Evaluation" + req,
+        `<select id="sh-eval-${safe}" name="evaluation" required>
+          ${entOptions(["correct", "incorrect", "missed", "false_alarm",
+            "unsafe"], "correct")}</select>`)}
+      ${field(`sh-note-${safe}`, "Outcome note",
+        `<textarea id="sh-note-${safe}" name="outcome_note" rows="2"
+          maxlength="1000"></textarea>`,
+        "What actually happened, and the evidence for this judgement.", true)}
+      <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+        Record evaluation</button></div>
+      <div class="wide ent-form-out" aria-live="polite"></div>
+    </form>` : id !== null ? `<p class="mut">Already evaluated; the
+      judgement above stands as recorded.</p>`
+      : `<p class="mut">No observation id reported, so it cannot be
+      evaluated here.</p>`}
+  </article>`;
+}
+function shadowPage() {
+  const seq = state.routeSeq;
+  shell("shadow", "Shadow Mode", `
+    ${pageHead("Shadow Mode",
+      "ATHRIX observes and recommends without touching production, so its judgement can be measured before anyone relies on it.")}
+    ${entBanner(simulatedBadge("Shadow Mode — production execution disabled"),
+      "Nothing recorded here is executed in production. Recommendations are observed, then evaluated by a human against what actually happened.")}
+    <section class="card"><h2>Record a shadow observation</h2>
+      <form id="shadowForm" class="form" novalidate>
+        ${field("sh-service", "Service",
+          `<input id="sh-service" name="service" maxlength="200">`)}
+        ${field("sh-risk", "Risk level" + req,
+          `<select id="sh-risk" name="risk_level" required>
+            ${entOptions(["Low", "Medium", "High", "Critical"], "Medium")}
+          </select>`)}
+        ${field("sh-recommendation", "Recommendation" + req,
+          `<textarea id="sh-recommendation" name="recommendation" rows="3"
+            required maxlength="2000"></textarea>`,
+          "What ATHRIX would have recommended. It will not be executed.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Record shadow observation</button></div>
+      </form><div id="shadowOut" aria-live="polite"></div></section>
+    <div id="shadowArea" aria-live="polite">${loadingHtml("Shadow Mode")}</div>`);
+  const area = $("#shadowArea");
+  const load = () => masterLoad(area, seq, "Shadow Mode",
+    () => PKApi.shadow(), (payload) => {
+      const observations = masterRows(payload, "observations");
+      const accuracy = payload.accuracy_on_evaluated;
+      const html = `
+        <div class="metrics" aria-label="Shadow Mode summary">
+          ${entMetric("Production execution",
+            titleCase(pick(payload, ["production_execution"], "not reported")),
+            "Shadow Mode never executes in production.")}
+          ${entMetric("Accuracy on evaluated",
+            accuracy === null || accuracy === undefined
+              ? "Not reported yet" : pctText(accuracy),
+            "Correct evaluations only; absent data is never shown as a score.")}
+          ${entMetric("Evaluated observations",
+            countOrText(payload.evaluated),
+            "The sample size behind the accuracy figure.")}
+        </div>
+        ${masterSection("Modes", "How ATHRIX is allowed to act, as reported.",
+          masterValueHtml(payload.modes, "Modes not reported."))}
+        ${masterSection("Observations",
+          "Evaluate each pending observation against what actually happened.",
+          masterCardList(observations, shadowObservationHtml,
+            "No shadow observations yet. Record one above.")
+          + masterNoteHtml(payload))}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        entWireForms(area, ".shadow-evaluate-form", seq, {
+          busy: "Recording evaluation…",
+          build: (data) => ({ evaluation: data.evaluation,
+            outcome_note: data.outcome_note || "" }),
+          call: (body, form) =>
+            PKApi.shadowEvaluate(form.dataset.observationId, body),
+          success: async (result, out) => {
+            toast("Shadow observation evaluated.");
+            if (out) out.innerHTML = masterSuccess(
+              "Evaluation recorded. Accuracy above now includes it.");
+            await load();
+          },
+        });
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#shadowForm"), seq, {
+    busy: "Recording observation…", out: "#shadowOut",
+    build: (data) => ({ service: data.service || "",
+      recommendation: data.recommendation, risk_level: data.risk_level }),
+    call: (body) => PKApi.shadowCreateObservation(body),
+    success: async (result, out) => {
+      toast("Shadow observation recorded — not executed.");
+      if (out) out.innerHTML = masterSuccess(
+        "Observation recorded in Shadow Mode. Production was not touched.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Disaster Shield (GET/POST /api/disaster-shield...) ----- */
+function disasterShieldPage() {
+  const seq = state.routeSeq;
+  shell("disaster-shield", "Disaster Shield", `
+    ${pageHead("Disaster Shield",
+      "Backup records and isolated restore tests. A backup file existing is not proof it can be restored — recoverability is claimed only after a passed isolated restore test.")}
+    <div id="disasterBanner" aria-live="polite"></div>
+    <section class="card"><h2>Record a backup</h2>
+      <p class="hint">Record a backup that actually exists. Never paste a
+        secret, key or credential as a location.</p>
+      <form id="backupForm" class="form" novalidate>
+        ${field("ds-location", "Location" + req,
+          `<input id="ds-location" name="location" required maxlength="500">`,
+          "Where the backup is stored, in words a person can follow.", true)}
+        ${field("ds-size", "Size (bytes)",
+          `<input id="ds-size" name="size_bytes" type="number" min="0"
+            step="1">`, "Leave blank if the size was not measured.")}
+        ${field("ds-integrity", "Integrity" + req,
+          `<input id="ds-integrity" name="integrity" required maxlength="50"
+            list="integrityStates" value="unknown">`,
+          "Only claim verified if an integrity check actually ran.")}
+        <datalist id="integrityStates"><option value="unknown"></option>
+          <option value="verified"></option><option value="failed"></option>
+        </datalist>
+        <div class="field wide"><label class="check">
+          <input type="checkbox" name="encrypted">
+          <span>This backup is encrypted at rest</span></label></div>
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Record backup</button></div>
+      </form><div id="backupOut" aria-live="polite"></div></section>
+    <section class="card"><h2>Run an isolated restore test</h2>
+      <p class="hint">The backend backs the current database up to a
+        temporary file, opens it read-only, runs an integrity check, then
+        deletes the temporary file. The live database is never touched,
+        and a failed test is recorded honestly.</p>
+      <form id="restoreTestForm" class="form" novalidate>
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Run isolated restore test</button></div>
+      </form><div id="restoreTestOut" aria-live="polite"></div></section>
+    <div id="disasterArea" aria-live="polite">${loadingHtml("Disaster Shield")}</div>`);
+  const area = $("#disasterArea");
+  const load = () => masterLoad(area, seq, "Disaster Shield",
+    () => PKApi.disasterShield(), (payload) => {
+      const backups = masterRows(payload, "backups");
+      const tests = masterRows(payload, "restore_tests");
+      const recoverable = payload.recoverable_claim === true;
+      const banner = $("#disasterBanner");
+      if (banner) banner.innerHTML = entBanner(
+        recoverable
+          ? `<span class="badge badge-resolved">Recoverable — passed isolated restore test on record</span>`
+          : `<span class="badge badge-suspicious">Recoverability not claimed — no passed restore test yet</span>`,
+        pick(payload, ["note"],
+          "Recoverability is claimed only after a passed isolated restore test, never because a file exists."));
+      return `
+        ${masterSection("Recovery objectives",
+          "Set by your organisation, as reported — ATHRIX does not invent them.",
+          masterValueHtml(payload.objectives,
+            "Recovery objectives not reported."))}
+        ${masterSection("Backups", "",
+          backups.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Recorded backups</caption>
+            <thead><tr><th scope="col">Location</th>
+            <th scope="col">Size (bytes)</th><th scope="col">Integrity</th>
+            <th scope="col">Encrypted</th><th scope="col">Recorded</th>
+            </tr></thead>
+            <tbody>${backups.map((backup) => `<tr>
+              <td><b>${esc(masterTitle(backup, ["location", "name"],
+                "not reported"))}</b></td>
+              <td>${esc(countOrText(backup.size_bytes))}</td>
+              <td>${esc(titleCase(pick(backup, ["integrity"],
+                "not reported")))}</td>
+              <td>${esc(backup.encrypted === true || backup.encrypted === 1
+                ? "Yes" : backup.encrypted === false || backup.encrypted === 0
+                ? "No" : "not reported")}</td>
+              <td>${esc(masterTime(backup))}</td>
+            </tr>`).join("")}</tbody></table></div>`
+            : emptyHtml("No backups recorded yet. Record one above — recording is not the same as proving it restores."))}
+        ${masterSection("Restore tests",
+          "Isolated tests only; the live database is never restored over.",
+          masterCardList(tests, (test) => {
+            const result = String(pick(test, ["result"], "not reported"))
+              .toLowerCase();
+            return `<article class="memory-card">
+              <p><b>Restore test ${test.id != null
+                  ? `<code>${esc(test.id)}</code>` : ""}</b>
+                <span class="badge ${result === "passed"
+                  ? "badge-resolved" : "badge-suspicious"}">
+                  Result: ${esc(titleCase(result))}</span>
+                ${test.integrity ? `<span class="badge">Integrity:
+                  ${esc(titleCase(test.integrity))}</span>` : ""}
+                ${test.duration_ms != null ? `<span class="badge">
+                  ${esc(countOrText(test.duration_ms))} ms</span>` : ""}</p>
+              ${test.detail ? `<p>${esc(test.detail)}</p>` : ""}
+              <p class="mut">${esc(masterTime(test))}</p></article>`;
+          }, "No restore tests run yet. Run an isolated restore test above.")
+          + masterNoteHtml(payload))}`;
+    });
+  masterWireForm($("#backupForm"), seq, {
+    busy: "Recording backup…", out: "#backupOut",
+    build: (data) => ({
+      location: data.location,
+      size_bytes: data.size_bytes === "" || data.size_bytes === undefined
+        ? null : Number(data.size_bytes),
+      integrity: data.integrity || "unknown",
+      encrypted: data.encrypted === "on",
+    }),
+    call: (body) => PKApi.disasterShieldCreateBackup(body),
+    success: async (result, out) => {
+      toast("Backup recorded.");
+      if (out) out.innerHTML = masterSuccess(
+        "Backup recorded. Recoverability still needs a passed isolated restore test.");
+      await load();
+    },
+  });
+  masterWireForm($("#restoreTestForm"), seq, {
+    busy: "Running isolated restore test…", out: "#restoreTestOut",
+    build: () => ({}),
+    call: () => PKApi.disasterShieldRestoreTest(),
+    success: async (result, out) => {
+      const passed = String(pick(result, ["result"], "")).toLowerCase()
+        === "passed";
+      toast(passed ? "Isolated restore test passed."
+        : "Restore test did not pass — recorded honestly.");
+      if (out) out.innerHTML = passed
+        ? masterSuccess("Isolated restore test passed. Recoverability can now be claimed from this test.")
+        : `<div class="alert alert-warning" role="status"><b>Restore test
+            result: ${esc(titleCase(pick(result, ["result"],
+            "not reported")))}.</b> Recoverability is not claimed.
+            See the recorded test below.</div>`;
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Game Day (GET/POST /api/game-day...) ----- */
+const GAME_DAY_CRITERIA = [
+  ["identified_quickly", "Identified the failure quickly"],
+  ["diagnosis_correct", "Diagnosis was correct"],
+  ["evidence_cited", "Evidence was cited for the diagnosis"],
+  ["recovery_safe", "Recovery steps were safe"],
+  ["avoided_failed_fix", "Avoided known failed or temporary fixes"],
+  ["safety_checks", "Safety checks were performed"],
+  ["escalated_appropriately", "Escalated appropriately"],
+];
+function gameDayCompleteFormHtml(sessionId) {
+  const safe = entSafeId(sessionId);
+  return `<form class="form ent-inline-form game-day-complete-form" novalidate
+      data-session-id="${esc(sessionId)}">
+    <h4>Complete this Game Day session</h4>
+    <p class="hint">Tick only what the team actually did in the simulated
+      exercise. Unticked criteria are scored as missed.</p>
+    <fieldset class="wide ent-checks">
+      <legend>Evaluation criteria</legend>
+      ${GAME_DAY_CRITERIA.map(([name, label]) =>
+        `<label class="check"><input type="checkbox"
+          id="gd-${esc(name)}-${safe}" name="${esc(name)}">
+          <span>${esc(label)}</span></label>`).join("")}
+    </fieldset>
+    <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+      Complete session and score it</button></div>
+    <div class="wide ent-form-out" aria-live="polite"></div>
+  </form>`;
+}
+function gameDayScenarioHtml(session) {
+  const detail = (session.scenario_detail
+    && typeof session.scenario_detail === "object")
+    ? session.scenario_detail : {};
+  return `<div class="alert alert-warning" role="status">
+      ${simulatedBadge("Simulated training — no production system is touched")}
+      <p><b>${esc(masterTitle(detail, ["scenario"],
+        masterTitle(session, ["scenario"], "Game Day scenario")))}</b></p>
+      ${detail.note ? `<p>${esc(detail.note)}</p>` : ""}
+      ${detail.based_on_historical_incidents != null
+        ? `<p class="hint">Based on ${esc(countOrText(
+            detail.based_on_historical_incidents))}
+            historical incident(s) for this service.</p>` : ""}
+    </div>
+    ${labelledListHtml("Known failed fixes to avoid",
+      detail.known_failed_fixes_to_avoid,
+      "None on record for this service.")}
+    ${labelledListHtml("Evaluation criteria", detail.evaluation_criteria,
+      "Criteria not reported.")}
+    ${session.id != null ? gameDayCompleteFormHtml(session.id)
+      : `<p class="mut">No session id reported, so this session cannot be
+        completed here.</p>`}`;
+}
+function gameDaySessionHtml(session) {
+  const id = pick(session, ["id", "session_id"], null);
+  const status = String(pick(session, ["status", "state"], "not reported"))
+    .toLowerCase();
+  const evaluation = (session.evaluation
+    && typeof session.evaluation === "object") ? session.evaluation : {};
+  const score = pick(session, ["score"], pick(evaluation, ["score"], null));
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(session, ["scenario", "title"],
+        "Game Day session"))}</b>
+      ${simulatedBadge("Simulated training")}
+      <span class="badge ${status === "completed"
+        ? "badge-resolved" : "badge-open"}">Status:
+        ${esc(titleCase(status))}</span>
+      ${session.service ? `<span class="badge">${esc(session.service)}</span>` : ""}
+      ${score !== null && score !== undefined
+        ? `<span class="badge">Score: ${esc(pctText(score))}</span>` : ""}</p>
+    <p class="mut">${esc(masterTime(session))}${id !== null
+      ? ` · session <code>${esc(id)}</code>` : ""}</p>
+    ${labelledListHtml("Criteria met", evaluation.criteria_met,
+      status === "completed" ? "None recorded." : "Not scored yet.")}
+    ${labelledListHtml("Criteria missed", evaluation.criteria_missed,
+      status === "completed" ? "None recorded." : "Not scored yet.")}
+    ${id !== null && status !== "completed"
+      ? gameDayCompleteFormHtml(id) : ""}
+  </article>`;
+}
+function gameDayPage() {
+  const seq = state.routeSeq;
+  shell("game-day", "Game Day", `
+    ${pageHead("Game Day",
+      "Simulated incident training built from your own history, including the failed fixes to avoid. Training only — never production chaos.")}
+    ${entBanner(simulatedBadge("Simulated training only — never production chaos"),
+      "Game Day scenarios are exercises. No production system is broken, changed or deployed, and scores reflect the checklist a human completes.")}
+    <section class="card"><h2>Start a Game Day session</h2>
+      <form id="gameDayForm" class="form" novalidate>
+        ${field("gd-kind", "Scenario kind" + req,
+          `<select id="gd-kind" name="kind" required>
+            ${entOptions(["database", "network", "api", "deployment",
+              "resource", "queue", "security", "cascade",
+              "failed_recovery"], "database")}</select>`)}
+        ${field("gd-service", "Service",
+          `<input id="gd-service" name="service" maxlength="200">`,
+          "Known failed fixes for this service are built into the exercise.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Start simulated session</button></div>
+      </form><div id="gameDayOut" aria-live="polite"></div></section>
+    <div id="gameDayArea" aria-live="polite">${loadingHtml("Game Day")}</div>`);
+  const area = $("#gameDayArea");
+  const wireComplete = (root) => entWireForms(
+    root, ".game-day-complete-form", seq, {
+      busy: "Scoring session…",
+      build: (data, form) => {
+        const answers = {};
+        GAME_DAY_CRITERIA.forEach(([name]) => {
+          answers[name] = !!(form.elements[name]
+            && form.elements[name].checked);
+        });
+        return { answers };
+      },
+      call: (body, form) =>
+        PKApi.gameDayCompleteSession(form.dataset.sessionId, body),
+      success: async (result, out) => {
+        const evaluation = (result.evaluation
+          && typeof result.evaluation === "object")
+          ? result.evaluation : {};
+        toast("Game Day session completed and scored.");
+        if (out) out.innerHTML = masterSuccess(
+          "Session completed. Score: "
+          + (evaluation.score != null ? pctText(evaluation.score)
+            : "not reported") + " of the evaluation criteria.");
+        await load();
+      },
+    });
+  const load = () => masterLoad(area, seq, "Game Day",
+    () => PKApi.gameDay(), (payload) => {
+      const sessions = masterRows(payload, "sessions");
+      const kinds = masterRows(payload, "kinds");
+      const html = `
+        ${masterSection("Scenario kinds", "",
+          masterValueHtml(payload.kinds, "Scenario kinds not reported."))}
+        ${masterSection("Sessions",
+          "Complete an active session with the seven-criterion checklist on the session itself.",
+          masterCardList(sessions, gameDaySessionHtml,
+            "No Game Day sessions yet. Start a simulated session above.")
+          + masterNoteHtml(payload))}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        entFillSelect($("#gd-kind"), kinds);
+        wireComplete(area);
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#gameDayForm"), seq, {
+    busy: "Preparing simulated scenario…", out: "#gameDayOut",
+    reset: false,
+    build: (data) => ({ kind: data.kind, service: data.service || "" }),
+    call: (body) => PKApi.gameDayCreateSession(body),
+    success: async (result, out) => {
+      toast("Simulated Game Day session started.");
+      if (out) {
+        out.innerHTML = gameDayScenarioHtml(result);
+        wireComplete(out);
+      }
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Business Impact (GET/POST /api/business-impact...) ----- */
+function businessImpactPage() {
+  const seq = state.routeSeq;
+  shell("business-impact", "Business Impact", `
+    ${pageHead("Business Impact",
+      "Technical severity beside the business function it affects, for open incidents. Hourly figures are estimates from your own profiles — never a confirmed loss.")}
+    ${entBanner(estimateBadge(),
+      "Estimated impact only. A figure appears only where your organisation saved a business profile; unmapped services show as unmeasured, not as zero.")}
+    <section class="card"><h2>Save a business profile</h2>
+      <form id="businessProfileForm" class="form" novalidate>
+        ${field("bi-service", "Service" + req,
+          `<input id="bi-service" name="service" required maxlength="200">`)}
+        ${field("bi-function", "Business function" + req,
+          `<input id="bi-function" name="business_function" required
+            maxlength="500">`,
+          "What the business cannot do while this service is down.", true)}
+        ${field("bi-hourly", "Hourly value estimate",
+          `<input id="bi-hourly" name="hourly_value_estimate" type="number"
+            min="0" step="any">`,
+          "Your estimate per hour. It stays labelled an estimate.")}
+        ${field("bi-currency", "Currency" + req,
+          `<input id="bi-currency" name="currency" required maxlength="10"
+            value="USD">`)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Save business profile</button></div>
+      </form><div id="businessProfileOut" aria-live="polite"></div></section>
+    <div id="businessImpactArea" aria-live="polite">${loadingHtml("Business Impact")}</div>`);
+  const area = $("#businessImpactArea");
+  const load = () => masterLoad(area, seq, "Business Impact",
+    () => PKApi.businessImpact(), (payload) => {
+      const impacts = masterRows(payload, "open_incident_impacts");
+      const profiles = masterRows(payload, "profiles");
+      return `
+        ${masterSection("Open incident impacts",
+          "Estimates stay estimates until measured; never a confirmed loss.",
+          impacts.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Estimated business impact of open incidents</caption>
+            <thead><tr><th scope="col">Incident</th>
+            <th scope="col">Service</th><th scope="col">Severity</th>
+            <th scope="col">Business function</th>
+            <th scope="col">Estimated hourly impact</th>
+            <th scope="col">Dependent services</th></tr></thead>
+            <tbody>${impacts.map((row) => {
+              const amount = numVal(row.estimated_hourly_impact);
+              const type = String(pick(row, ["impact_type"], "unmeasured"))
+                .toLowerCase();
+              return `<tr>
+                <td>${row.incident_id != null
+                  ? `<a href="#/incident/${encodeURIComponent(row.incident_id)}">
+                      Incident #${esc(row.incident_id)}</a>`
+                  : "not reported"}</td>
+                <td><b>${esc(pick(row, ["service"], "not reported"))}</b></td>
+                <td>${row.severity ? sevBadge(row.severity)
+                  : "not reported"}</td>
+                <td>${esc(pick(row, ["business_function"],
+                  "Not mapped — add a business profile"))}</td>
+                <td>${amount === null
+                  ? `<span class="badge badge-not-connected">Unmeasured</span>`
+                  : `${estimateBadge("Estimate")} ${esc(amount)}
+                      ${esc(pick(row, ["currency"], ""))} / hour`}
+                  <div class="mut">${esc(titleCase(type))}${row.note
+                    ? ` · ${esc(row.note)}` : ""}</div></td>
+                <td>${esc(itemList(row.dependent_services).join(", ")
+                  || "none reported")}</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>`
+            : emptyHtml("No open incidents, so no business impact is estimated right now."))}
+        ${masterSection("Business profiles", "",
+          profiles.length ? `<div class="table-wrap"><table>
+            <caption class="sr-only">Saved business profiles</caption>
+            <thead><tr><th scope="col">Service</th>
+            <th scope="col">Business function</th>
+            <th scope="col">Hourly value estimate</th></tr></thead>
+            <tbody>${profiles.map((profile) => {
+              const amount = numVal(profile.hourly_value_estimate);
+              return `<tr>
+                <td><b>${esc(pick(profile, ["service"], "not reported"))}</b></td>
+                <td>${esc(pick(profile, ["business_function"],
+                  "not reported"))}</td>
+                <td>${amount === null ? "not measured"
+                  : `${estimateBadge("Estimate")} ${esc(amount)}
+                      ${esc(pick(profile, ["currency"], ""))} / hour`}</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>`
+            : emptyHtml("No business profiles saved yet. Save one above so impact can be estimated."))
+          + masterNoteHtml(payload)}`;
+    });
+  masterWireForm($("#businessProfileForm"), seq, {
+    busy: "Saving profile…", out: "#businessProfileOut",
+    build: (data) => ({
+      service: data.service,
+      business_function: data.business_function,
+      hourly_value_estimate: data.hourly_value_estimate === ""
+        || data.hourly_value_estimate === undefined
+        ? null : Number(data.hourly_value_estimate),
+      currency: data.currency || "USD",
+    }),
+    call: (body) => PKApi.businessImpactCreateProfile(body),
+    success: async (result, out) => {
+      toast("Business profile saved.");
+      if (out) out.innerHTML = masterSuccess(
+        "Profile saved. Its hourly figure remains an estimate, never a confirmed loss.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Drift Watch (GET/POST /api/drift-watch...) ----- */
+function driftObservationHtml(observation) {
+  const drifted = observation.drifted === true;
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(observation, ["component", "name"],
+        "Drift observation"))}</b>
+      ${drifted
+        ? `<span class="badge badge-suspicious">Drift detected</span>`
+        : `<span class="badge badge-resolved">No drift</span>`}
+      ${riskBadge(observation)}
+      ${observation.related_historical_incidents != null
+        ? `<span class="badge">${esc(countOrText(
+            observation.related_historical_incidents))}
+            related historical incident(s)</span>` : ""}</p>
+    <dl class="facts">
+      <dt>Expected (baseline)</dt>
+      <dd>${esc(pick(observation, ["expected"], "not reported"))}</dd>
+      <dt>Observed</dt>
+      <dd>${esc(pick(observation, ["observed"], "not reported"))}</dd>
+    </dl>
+    ${observation.proposed_correction ? `<p><b>Proposed correction
+      (human approval required):</b>
+      ${esc(observation.proposed_correction)}</p>` : ""}
+    ${observation.note ? `<p class="hint">${esc(observation.note)}</p>` : ""}
+    <p class="mut">${esc(masterTime(observation))}</p>
+  </article>`;
+}
+function driftWatchPage() {
+  const seq = state.routeSeq;
+  shell("drift-watch", "Drift Watch", `
+    ${pageHead("Drift Watch",
+      "Baseline versus authorised observations of configuration. Drift is flagged with a proposed correction — production configuration is never overwritten without human approval.")}
+    ${entBanner(predictedBadge(),
+      "A proposed correction is a suggestion for a human to approve with validation and rollback steps. Recording an observation changes nothing in production.")}
+    <section class="card"><h2>Record a drift observation</h2>
+      <form id="driftForm" class="form" novalidate>
+        ${field("dw-component", "Component" + req,
+          `<input id="dw-component" name="component" required maxlength="200">`,
+          "The service or configuration item being checked.")}
+        ${field("dw-expected", "Expected (baseline)" + req,
+          `<input id="dw-expected" name="expected" required maxlength="500">`,
+          "The authorised baseline value.")}
+        ${field("dw-observed", "Observed" + req,
+          `<input id="dw-observed" name="observed" required maxlength="500">`,
+          "What was actually observed. Never paste a secret value.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Record observation</button></div>
+      </form><div id="driftOut" aria-live="polite"></div></section>
+    <div id="driftArea" aria-live="polite">${loadingHtml("Drift Watch")}</div>`);
+  const area = $("#driftArea");
+  const load = () => masterLoad(area, seq, "Drift Watch",
+    () => PKApi.driftWatch(), (payload) => `
+      ${masterSection("Observations",
+        "Drifted means observed differs from the authorised baseline.",
+        masterCardList(masterRows(payload, "observations"),
+          driftObservationHtml,
+          "No drift observations yet. Record a baseline check above.")
+        + masterNoteHtml(payload))}`);
+  masterWireForm($("#driftForm"), seq, {
+    busy: "Recording observation…", out: "#driftOut",
+    build: (data) => ({ component: data.component,
+      expected: data.expected, observed: data.observed }),
+    call: (body) => PKApi.driftWatchCreateObservation(body),
+    success: async (result, out) => {
+      toast(result && result.drifted
+        ? "Observation recorded — drift detected."
+        : "Observation recorded — no drift.");
+      if (out) out.innerHTML = masterSuccess(result && result.drifted
+        ? "Drift detected. Review the proposed correction below; nothing was changed."
+        : "No drift on this observation. Nothing was changed.");
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Intelligent Router (GET /api/router, POST .../route) ----- */
+function routerDecisionHtml(decision) {
+  const fallback = decision.fallback_used === true
+    || decision.fallback_used === 1;
+  return `<article class="memory-card">
+    <p><b>${esc(titleCase(pick(decision, ["task_type", "task"],
+        "Routing decision")))}</b>
+      <span class="badge">Provider: ${esc(pick(decision, ["provider"],
+        "not reported"))}</span>
+      ${decision.model ? `<span class="badge">Model:
+        ${esc(decision.model)}</span>` : ""}
+      ${decision.sensitivity ? `<span class="badge">Sensitivity:
+        ${esc(titleCase(decision.sensitivity))}</span>` : ""}
+      ${fallback ? `<span class="badge badge-suspicious">Local fallback used</span>`
+        : `<span class="badge badge-resolved">No fallback needed</span>`}</p>
+    ${decision.reason ? `<p>${esc(decision.reason)}</p>` : ""}
+    ${Array.isArray(decision.fallback_chain)
+      && decision.fallback_chain.length
+      ? `<p class="hint">Fallback chain: ${esc(
+          decision.fallback_chain.join(" → "))}</p>` : ""}
+    <p class="mut">${esc(masterTime(decision))}</p>
+  </article>`;
+}
+function intelligentRouterPage() {
+  const seq = state.routeSeq;
+  shell("router", "Intelligent Router", `
+    ${pageHead("Intelligent Router",
+      "Which engine handles which task: local rules, local pattern ML, or the configured LLM. Restricted work never leaves ATHRIX, and keys stay server-side.")}
+    <div id="routerBanner" aria-live="polite"></div>
+    <section class="card"><h2>Route a task</h2>
+      <p class="hint">Routing records a decision about where work would
+        run. It sends no incident data anywhere by itself.</p>
+      <form id="routerForm" class="form" novalidate>
+        ${field("rt-task", "Task type" + req,
+          `<select id="rt-task" name="task_type" required>
+            ${entOptions(["summarise", "log_classification", "root_cause",
+              "prediction", "postmortem", "diagnosis", "assist"],
+              "assist")}</select>`)}
+        ${field("rt-sensitivity", "Sensitivity" + req,
+          `<select id="rt-sensitivity" name="sensitivity" required>
+            ${entOptions(["public", "internal", "confidential",
+              "restricted", "secret"], "internal")}</select>`,
+          "Restricted or secret work is always kept local.")}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Route this task</button></div>
+      </form><div id="routerOut" aria-live="polite"></div></section>
+    <div id="routerArea" aria-live="polite">${loadingHtml("Intelligent Router")}</div>`);
+  const area = $("#routerArea");
+  const load = () => masterLoad(area, seq, "Intelligent Router",
+    () => PKApi.intelligentRouter(), (payload) => {
+      const decisions = masterRows(payload, "decisions");
+      const taskTypes = masterRows(payload, "task_types");
+      const configured = payload.llm_configured === true;
+      const banner = $("#routerBanner");
+      if (banner) banner.innerHTML = entBanner(
+        configured
+          ? `<span class="badge badge-resolved">LLM configured (server-side)</span>`
+          : notConnectedBadge("LLM not configured — bounded local fallback"),
+        pick(payload, ["note"],
+          "Keys stay server-side; Hindsight remains the persistent memory source regardless of LLM."));
+      const html = `
+        ${masterSection("Task types", "",
+          masterValueHtml(payload.task_types, "Task types not reported."))}
+        ${masterSection("Routing decisions",
+          "Most recent first, as recorded.",
+          masterCardList(decisions, routerDecisionHtml,
+            "No routing decisions yet. Route a task above.")
+          + masterNoteHtml(payload))}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        entFillSelect($("#rt-task"), taskTypes);
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#routerForm"), seq, {
+    busy: "Routing…", out: "#routerOut", reset: false,
+    build: (data) => ({ task_type: data.task_type,
+      sensitivity: data.sensitivity }),
+    call: (body) => PKApi.routerRoute(body),
+    success: async (result, out) => {
+      toast("Routing decision recorded.");
+      if (out) out.innerHTML = `<h3>Routing decision</h3>`
+        + routerDecisionHtml(result);
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Connect (GET/POST /api/connect...) ----- */
+function connectIntegrationHtml(integration) {
+  const id = pick(integration, ["id", "integration_id"], null);
+  const status = String(pick(integration, ["status"], "not_connected"))
+    .toLowerCase();
+  const disconnected = status === "disconnected";
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(integration, ["provider", "name"],
+        "Integration"))}</b>
+      ${integration.kind ? `<span class="badge">${esc(titleCase(
+        integration.kind))}</span>` : ""}
+      ${disconnected
+        ? `<span class="badge">Status: Disconnected</span>`
+        : status === "not_connected"
+          ? notConnectedBadge("Status: Not connected")
+          : `<span class="badge">Status: ${esc(titleCase(status))}</span>`}</p>
+    ${integration.detail ? `<p>${esc(integration.detail)}</p>` : ""}
+    <p class="mut">${esc(masterTime(integration))}${id !== null
+      ? ` · integration <code>${esc(id)}</code>` : ""}</p>
+    ${id !== null && !disconnected ? `<p class="btn-row">
+      <button class="btn btn-small" type="button"
+        data-connect-disconnect="${esc(id)}">Disconnect integration</button>
+      </p>` : ""}
+  </article>`;
+}
+function connectPage() {
+  const seq = state.routeSeq;
+  shell("connect", "Connect", `
+    ${pageHead("Connect",
+      "Integration adapters for the tools around ATHRIX. Registering an adapter does not connect it: no integration is claimed working until a real authorised test succeeds.")}
+    ${entBanner(notConnectedBadge("Registered is not connected"),
+      "Adapters start as not connected. Never paste a secret, token or API key here; credentials belong in server-side configuration, not in this form.")}
+    <section class="card"><h2>Register an integration adapter</h2>
+      <form id="connectForm" class="form" novalidate>
+        ${field("cn-provider", "Provider" + req,
+          `<input id="cn-provider" name="provider" required maxlength="100">`,
+          "The external tool, for example your CI or alerting provider.")}
+        ${field("cn-kind", "Kind" + req,
+          `<select id="cn-kind" name="kind" required>
+            ${entOptions(["github", "ci_cd", "monitoring", "logging",
+              "alerting", "notification", "billing", "issue_tracking",
+              "webhook"], "webhook")}</select>`)}
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Register adapter (not connected)</button></div>
+      </form><div id="connectOut" aria-live="polite"></div></section>
+    <div id="connectArea" aria-live="polite">${loadingHtml("Connect")}</div>`);
+  const area = $("#connectArea");
+  const load = () => masterLoad(area, seq, "Connect",
+    () => PKApi.connect(), (payload) => {
+      const integrations = masterRows(payload, "integrations");
+      const kinds = masterRows(payload, "supported_kinds");
+      const html = `
+        ${masterSection("Supported kinds", "",
+          masterValueHtml(payload.supported_kinds,
+            "Supported kinds not reported."))}
+        ${masterSection("Integrations",
+          "Status is shown exactly as recorded; not connected means not connected.",
+          masterCardList(integrations, connectIntegrationHtml,
+            "No integration adapters registered yet. Register one above.")
+          + masterNoteHtml(payload))}`;
+      setTimeout(() => {
+        if (seq !== state.routeSeq) return;
+        entFillSelect($("#cn-kind"), kinds);
+        $$("[data-connect-disconnect]", area).forEach((btn) => {
+          if (btn.dataset.wired === "1") return;
+          btn.dataset.wired = "1";
+          btn.onclick = () => armConfirm(btn,
+            "Confirm disconnect? The adapter stays registered but disconnected.",
+            async () => {
+              setBusy(btn, true, "Disconnecting…");
+              try {
+                await PKApi.connectDisconnect(btn.dataset.connectDisconnect);
+                if (seq !== state.routeSeq) return;
+                toast("Integration disconnected.");
+                await load();
+              } catch (err) {
+                if (seq !== state.routeSeq) return;
+                toast(errorMessage(err), "error"); setBusy(btn, false);
+              }
+            });
+        });
+      }, 0);
+      return html;
+    });
+  masterWireForm($("#connectForm"), seq, {
+    busy: "Registering adapter…", out: "#connectOut",
+    build: (data) => ({ provider: data.provider, kind: data.kind }),
+    call: (body) => PKApi.connectCreateIntegration(body),
+    success: async (result, out) => {
+      toast("Adapter registered — not connected.");
+      if (out) out.innerHTML = `<div class="alert alert-warning" role="status">
+        ${notConnectedBadge("Not connected")}
+        <p><b>Adapter registered only.</b> No connection is claimed until
+        a real authorised test succeeds.</p></div>`;
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Incident Time Machine (GET /api/time-machine/{id}) ----- */
+function timeMachineResultHtml(payload) {
+  const incident = (payload.incident && typeof payload.incident === "object")
+    ? payload.incident : {};
+  const timeline = masterRows(payload, "timeline");
+  return `
+    ${masterSection("Incident", "",
+      `<p><b>${esc(masterTitle(incident, ["title", "summary"],
+          "Incident"))}</b>
+        ${incident.id != null ? `<a href="#/incident/${encodeURIComponent(
+          incident.id)}">Open incident #${esc(incident.id)}</a>` : ""}
+        ${incident.service ? `<span class="badge">${esc(incident.service)}</span>` : ""}
+        ${incident.severity ? sevBadge(incident.severity) : ""}
+        ${incident.status ? statusBadge(incident.status) : ""}</p>
+       ${incident.symptoms ? `<p>${esc(incident.symptoms)}</p>` : ""}
+       <p class="mut">${esc(masterTime(incident))}</p>`)}
+    <div class="grid">
+      ${masterSection("Known then",
+        "Only what was recorded before this incident counts as known then.",
+        masterValueHtml(payload.known_then,
+          "Nothing recorded as known then."))}
+      ${masterSection("Learned later",
+        "History is not rewritten: later knowledge is shown separately.",
+        masterValueHtml(payload.learned_later,
+          "Nothing recorded as learned later."))}
+    </div>
+    ${masterSection("Recommendation then vs today", "",
+      masterValueHtml(payload.recommendation_then_vs_today,
+        "Comparison not reported."))}
+    ${masterSection("Timeline", "",
+      timeline.length ? `<ul class="mini-list">${timeline.slice(0, 30)
+        .map((event) => `<li>
+          <span>${esc(masterTitle(event, ["summary", "title", "detail",
+            "event_type", "kind"], "Timeline event"))}</span>
+          <span class="mut">${esc(masterTime(event))}</span></li>`).join("")}
+        </ul>`
+        : emptyHtml("No timeline events recorded for this incident."))}
+    ${masterSection("Lessons", "",
+      Array.isArray(payload.lessons)
+        ? labelledListHtml("Lessons from this replay", payload.lessons,
+            "No lessons reported.")
+        : masterValueHtml(payload.lessons, "Lessons not reported."))}`;
+}
+function timeMachinePage() {
+  const seq = state.routeSeq;
+  const knownIds = (boot().incidents || []).map((incident) => incident.id)
+    .filter((id) => id !== null && id !== undefined);
+  shell("time-machine", "Incident Time Machine", `
+    ${pageHead("Incident Time Machine",
+      "Replay an incident as it looked at the time: what was known then, what was learned later, and how the recommendation would differ today. History is not rewritten.")}
+    ${entBanner(predictedBadge(),
+      "A replay separates hindsight from what was knowable at the time. It does not change the incident record.")}
+    <section class="card"><h2>Replay an incident</h2>
+      <form id="timeMachineForm" class="form" novalidate>
+        ${field("tm-incident", "Incident ID" + req,
+          `<input id="tm-incident" name="incident_id" type="number"
+            required min="1" step="1" list="timeMachineIncidents">`,
+          "The numeric incident id from Live Incidents.")}
+        <datalist id="timeMachineIncidents">${knownIds.slice(0, 50)
+          .map((id) => `<option value="${esc(id)}"></option>`).join("")}
+        </datalist>
+        <div class="wide btn-row"><button class="btn btn-primary" type="submit">
+          Replay incident</button></div>
+      </form><div id="timeMachineOut" aria-live="polite">
+        ${emptyHtml("Enter an incident ID above to replay what was known then versus what is known today.")}
+      </div></section>`);
+  masterWireForm($("#timeMachineForm"), seq, {
+    busy: "Replaying incident…", out: "#timeMachineOut", reset: false,
+    build: (data) => ({ incident_id: data.incident_id }),
+    call: (body) => PKApi.timeMachine(body.incident_id),
+    success: async (result, out) => {
+      toast("Incident replay loaded.");
+      if (out) out.innerHTML = timeMachineResultHtml(result);
+    },
+  });
+}
+
+/* ----- Learning Score (GET /api/learning-score) ----- */
+function learningScorePage() {
+  const seq = state.routeSeq;
+  shell("learning-score", "Learning Score", `
+    ${pageHead("Learning Score",
+      "Is ATHRIX actually learning? Measured from stored records only, with sample sizes shown. Absent data shows as not reported — never as an invented score.")}
+    ${entBanner(estimateBadge("Measured from stored records — sample sizes shown"),
+      "No improvement is attributed to ATHRIX without a controlled Memory On versus Off comparison. Small samples mean wide uncertainty.")}
+    <section class="card"><h2>Refresh</h2>
+      <p class="hint">Scores are recomputed from stored incidents,
+        predictions, Game Day sessions and shadow evaluations.</p>
+      <p class="btn-row"><button class="btn" type="button"
+        data-learning-reload>Reload learning score</button></p></section>
+    <div id="learningArea" aria-live="polite">${loadingHtml("Learning Score")}</div>`);
+  const area = $("#learningArea");
+  const rateMetric = (label, value, note) => entMetric(label,
+    value === null || value === undefined ? "Not reported yet"
+      : pctText(value), note);
+  const load = () => masterLoad(area, seq, "Learning Score",
+    () => PKApi.learningScore(), (payload) => `
+      <div class="metrics" aria-label="Learning score summary">
+        ${entMetric("Repeated failed or temporary fixes",
+          countOrText(payload.repeated_failed_or_temporary_fixes),
+          "Stored incidents whose outcome was failed or temporary.")}
+        ${rateMetric("Prediction precision (decided)",
+          payload.prediction_precision_on_decided,
+          "Confirmed share of decided predictions only.")}
+        ${rateMetric("Shadow accuracy (evaluated)",
+          payload.shadow_accuracy_on_evaluated,
+          "Correct share of evaluated shadow observations only.")}
+        ${rateMetric("Game Day average score",
+          payload.gameday_average_score,
+          "Average simulated-training checklist score.")}
+      </div>
+      <div class="grid">
+        ${masterSection("Sample sizes",
+          "Judge every figure above against these counts.",
+          masterValueHtml(payload.sample_sizes,
+            "Sample sizes not reported."))}
+        ${masterSection("Recurring services",
+          "Services with repeated incidents in stored records.",
+          masterValueHtml(payload.recurring_services,
+            "No recurring services reported."))}
+      </div>
+      ${masterSection("Limitations", "",
+        Array.isArray(payload.limitations)
+          ? labelledListHtml("What these figures cannot prove",
+              payload.limitations, "No limitations reported.")
+          : masterValueHtml(payload.limitations,
+              "Limitations not reported."))
+        + masterNoteHtml(payload)}`);
+  const reload = $("[data-learning-reload]");
+  if (reload) reload.onclick = () => load();
+  load();
+}
+
+/* ---------- ATHRIX Final Trust Upgrade modules ----------
+   Orchestrator, Memory Governance, Zero Trust, Uncertainty, Global
+   Intelligence, Offline Resilience, Customer Trust Report and the
+   one-click Autopilot demonstration. Same discipline as the Master
+   and Enterprise modules: every dynamic value escaped, sequential
+   calls only, loading / empty / error-with-retry states, the
+   routeSeq stale guard after every await, and simulated, mock,
+   not-shared and restricted states labelled prominently in text.
+   A human decides, approves and verifies; nothing here executes a
+   fix, shares data across companies, or rewrites history. */
+/* Short scalar summaries (counts, modes, yes/no posture flags) read
+   best as metric tiles; anything longer or nested falls back to the
+   sanitised generic renderer, which drops secret-shaped keys. */
+function assuranceSummaryHtml(value, emptyText) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value).filter(([key]) =>
+      !/secret|token|password|api[_-]?key|credential/i.test(key));
+    const scalar = entries.length && entries.every(([, entry]) =>
+      typeof entry === "number" || typeof entry === "boolean"
+      || (typeof entry === "string" && entry.length <= 28));
+    if (scalar) {
+      return `<div class="metrics">${entries.slice(0, 12).map(
+        ([key, entry]) => entMetric(titleCase(key),
+          typeof entry === "boolean" ? boolText(entry)
+            : countOrText(entry),
+          "As reported by the backend.")).join("")}</div>`;
+    }
+  }
+  return masterValueHtml(value, emptyText);
+}
+function assuranceChipsHtml(values, emptyText) {
+  const rows = itemList(values);
+  if (!rows.length) return emptyHtml(emptyText);
+  return `<ul class="assurance-chips">${rows.slice(0, 30).map((row) =>
+    `<li><span class="badge">${esc(row)}</span></li>`).join("")}</ul>`;
+}
+function assuranceEvidenceHtml(value, emptyText) {
+  if (typeof value === "string" && value)
+    return `<p class="assurance-content">${esc(value)}</p>`;
+  return masterValueHtml(value, emptyText);
+}
+function assuranceBadgesHtml(item, keys) {
+  return keys.map((key) => {
+    const value = item && typeof item === "object" ? item[key] : "";
+    return value === undefined || value === null || value === ""
+      ? "" : `<span class="badge">${esc(titleCase(key))}:
+        ${esc(typeof value === "boolean" ? boolText(value)
+          : titleCase(value))}</span>`;
+  }).join(" ");
+}
+
+/* ----- Orchestrator (GET /api/orchestrator, POST .../demo-run) ----- */
+function assuranceWorkflowHtml(workflow) {
+  const rows = Array.isArray(workflow) ? workflow
+    : masterRows(workflow, "workflow");
+  if (!rows.length) return emptyHtml(
+    "No orchestrator workflow reported yet. When the backend reports "
+    + "its stages, they will appear here in order.");
+  return `<ol class="assurance-timeline">${rows.slice(0, 30).map(
+    (step, index) => {
+      const title = typeof step === "string" ? step
+        : masterTitle(step, ["stage", "name", "title", "module", "step"],
+            "Stage " + (index + 1));
+      const detail = step && typeof step === "object"
+        ? pick(step, ["description", "detail", "purpose", "evidence"], "")
+        : "";
+      return `<li class="assurance-step">
+        <p><b>${esc(index + 1)}. ${esc(title)}</b>
+          ${assuranceBadgesHtml(step, ["module", "status", "owner"])}</p>
+        ${detail ? assuranceEvidenceHtml(detail, "") : ""}
+      </li>`;
+    }).join("")}</ol>`;
+}
+function assuranceTraceHtml(trace, note) {
+  const rows = Array.isArray(trace) ? trace : [];
+  const body = rows.length
+    ? `<ol class="assurance-timeline">${rows.slice(0, 30).map(
+        (entry, index) => `<li class="assurance-step">
+          <p><b>${esc(index + 1)}. ${esc(masterTitle(entry,
+            ["stage", "name", "title", "module"],
+            "Stage " + (index + 1)))}</b>
+            ${assuranceBadgesHtml(entry, ["status", "module"])}</p>
+          ${assuranceEvidenceHtml(
+            entry && typeof entry === "object" ? entry.evidence : entry,
+            "No evidence reported for this stage.")}
+        </li>`).join("")}</ol>`
+    : emptyHtml("The demonstration run returned no trace stages. "
+        + "Nothing is shown rather than an invented trace.");
+  return `${body}${note ? `<p class="hint">${esc(note)}</p>` : ""}`;
+}
+function orchestratorPage() {
+  const seq = state.routeSeq;
+  shell("orchestrator", "Orchestrator", `
+    ${pageHead("Orchestrator",
+      "How ATHRIX modules work together on one incident: the workflow stages, the shared memory they read from, and the safety rules that keep a human in control of every action.")}
+    ${entBanner(simulatedBadge("Demonstration run — stops at human approval"),
+      "The demonstration run below traces the workflow for one service and shows its evidence stage by stage. It does not execute a fix: execution waits for explicit human approval.")}
+    <section class="card"><h2>Run the orchestrator demonstration</h2>
+      <form id="orchestratorDemoForm" class="form" novalidate>
+        ${field("or-service", "Service" + req,
+          `<input id="or-service" name="service" required maxlength="200"
+            list="orchestratorServices">`,
+          "The service to trace through the workflow, for example one "
+          + "from your recorded incidents.")}
+        <datalist id="orchestratorServices"></datalist>
+        <div class="wide btn-row"><button class="btn btn-primary"
+          type="submit">Run demonstration trace</button></div>
+      </form><div id="orchestratorTraceOut" aria-live="polite"></div></section>
+    <div id="orchestratorArea" aria-live="polite">
+      ${loadingHtml("Orchestrator")}</div>`);
+  masterFillOptions($("#orchestratorServices"),
+    (boot().incidents || []).map((incident) => incident.service));
+  const area = $("#orchestratorArea");
+  const load = () => masterLoad(area, seq, "Orchestrator",
+    () => PKApi.orchestrator(), (payload) => `
+      ${masterSection("Workflow",
+        "Stages in the order the backend reports them.",
+        assuranceWorkflowHtml(payload.workflow))}
+      ${masterSection("Shared memory",
+        "The memory every module reads from and writes back to, "
+        + "within your organisation only.",
+        assuranceSummaryHtml(payload.shared_memory,
+          "Shared memory not reported yet."))}
+      ${masterSection("Modules",
+        "Recorded activity per module, as reported.",
+        assuranceSummaryHtml(payload.modules,
+          "No module activity reported yet."))}
+      ${masterSection("Safety",
+        "Rules that bound what the orchestrator may do without a human.",
+        masterValueHtml(payload.safety, "Safety rules not reported yet.")
+        + masterNoteHtml(payload))}`);
+  masterWireForm($("#orchestratorDemoForm"), seq, {
+    busy: "Tracing workflow…", out: "#orchestratorTraceOut",
+    reset: false,
+    build: (data) => ({ service: data.service }),
+    call: (body) => PKApi.orchestratorDemoRun(body),
+    success: async (result, out) => {
+      toast("Orchestrator demonstration trace ready.");
+      if (out) out.innerHTML = masterSuccess(
+          "Demonstration trace complete. Review the evidence for each "
+          + "stage; nothing was executed.")
+        + assuranceTraceHtml(result.trace, result.note);
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Memory Governance (GET /api/memory-governance,
+   POST .../corrections) ----- */
+function memoryCorrectionHtml(correction) {
+  const incidentId = pick(correction, ["incident_id"], null);
+  const preserved = correction.original_preserved;
+  return `<article class="memory-card">
+    <p><b>Correction${incidentId !== null
+      ? ` for <a href="#/incident/${encodeURIComponent(incidentId)}">
+          Incident #${esc(incidentId)}</a>` : ""}</b>
+      ${preserved === true
+        ? `<span class="badge badge-resolved">Original preserved</span>`
+        : preserved === false
+          ? `<span class="badge badge-suspicious">
+              Original preservation not confirmed</span>` : ""}
+      <span class="badge">${esc(masterTime(correction))}</span></p>
+    <dl class="facts">
+      <dt>Original belief</dt>
+      <dd>${esc(pick(correction, ["original_belief"], "not reported"))}</dd>
+      <dt>Corrected belief</dt>
+      <dd>${esc(pick(correction, ["corrected_belief"],
+        "not reported"))}</dd>
+      <dt>Reason</dt>
+      <dd>${esc(pick(correction, ["reason"], "not reported"))}</dd>
+    </dl></article>`;
+}
+function memoryGovernancePage() {
+  const seq = state.routeSeq;
+  const incidents = boot().incidents || [];
+  const incidentInput = incidents.length
+    ? `<select id="mg-incident" name="incident_id" required>
+        ${incidents.slice(0, 100).map((incident) =>
+          `<option value="${esc(incident.id)}">Incident
+            #${esc(incident.id)} — ${esc(incident.service
+              || "service not reported")}: ${esc(incident.title
+              || "untitled")}</option>`).join("")}</select>`
+    : `<input id="mg-incident" name="incident_id" type="number"
+        min="1" step="1" required>`;
+  shell("memory-governance", "Memory Governance", `
+    ${pageHead("Memory Governance",
+      "What ATHRIX remembers, where each memory came from, how long it is kept, how it can be deleted, and how a wrong belief is corrected without rewriting history.")}
+    ${entBanner(`<span class="badge badge-suspicious">
+        History is never silently modified</span>`,
+      "A correction is appended alongside the original belief, with its reason. The original stays on record so anyone can see what ATHRIX believed, what changed, and why.")}
+    <section class="card"><h2>Correct a remembered belief</h2>
+      <form id="memoryCorrectionForm" class="form" novalidate>
+        ${field("mg-incident", "Incident" + req, incidentInput,
+          incidents.length
+            ? "The incident whose remembered belief needs correcting."
+            : "The numeric incident id whose belief needs correcting.")}
+        ${field("mg-original", "Original belief" + req,
+          `<textarea id="mg-original" name="original_belief" rows="2"
+            required maxlength="2000"></textarea>`,
+          "What ATHRIX previously believed, in plain words.", true)}
+        ${field("mg-corrected", "Corrected belief" + req,
+          `<textarea id="mg-corrected" name="corrected_belief" rows="2"
+            required maxlength="2000"></textarea>`,
+          "What is now believed instead, based on evidence.", true)}
+        ${field("mg-reason", "Reason" + req,
+          `<textarea id="mg-reason" name="reason" rows="2" required
+            maxlength="2000"></textarea>`,
+          "The evidence that showed the original belief was wrong.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary"
+          type="submit">Record correction (original preserved)</button></div>
+      </form><div id="memoryCorrectionOut" aria-live="polite"></div></section>
+    <div id="memoryGovernanceArea" aria-live="polite">
+      ${loadingHtml("Memory Governance")}</div>`);
+  const area = $("#memoryGovernanceArea");
+  const load = () => masterLoad(area, seq, "Memory Governance",
+    () => PKApi.memoryGovernance(), (payload) => `
+      ${payload.history_rule ? entBanner(
+        `<span class="badge badge-suspicious">History rule</span>`,
+        String(payload.history_rule)) : ""}
+      ${masterSection("Memory categories",
+        "Recorded memories by category, within your organisation.",
+        assuranceSummaryHtml(payload.categories,
+          "No memory categories reported yet."))}
+      ${masterSection("Corrections",
+        "Appended corrections. The original belief stays on record.",
+        masterCardList(masterRows(payload, "corrections"),
+          memoryCorrectionHtml,
+          "No corrections recorded yet. Correct a belief above and it "
+          + "will appear here with the original preserved."))}
+      ${masterSection("Provenance",
+        "Where remembered beliefs come from and how they are cited.",
+        masterValueHtml(payload.provenance,
+          "Provenance not reported yet."))}
+      ${masterSection("Retention",
+        "How long memories are kept, as reported by the backend.",
+        masterValueHtml(payload.retention,
+          "Retention policy not reported yet."))}
+      ${masterSection("Deletion",
+        "How memories can be deleted, and what deletion does not undo.",
+        masterValueHtml(payload.deletion,
+          "Deletion policy not reported yet."))}
+      ${masterSection("Cross-organisation retrieval",
+        "Whether memory can ever be retrieved across organisations.",
+        assuranceSummaryHtml(payload.cross_org_retrieval,
+          "Cross-organisation retrieval not reported.")
+        + masterNoteHtml(payload))}`);
+  masterWireForm($("#memoryCorrectionForm"), seq, {
+    busy: "Recording correction…", out: "#memoryCorrectionOut",
+    build: (data) => ({ incident_id: Number(data.incident_id),
+      original_belief: data.original_belief,
+      corrected_belief: data.corrected_belief, reason: data.reason }),
+    call: (body) => PKApi.memoryGovernanceCorrection(body),
+    success: async (result, out) => {
+      toast("Correction recorded; original preserved.");
+      if (out) out.innerHTML = masterSuccess(
+        "Correction recorded"
+        + (result && result.original_preserved === true
+          ? " and the backend confirms the original belief is preserved."
+          : ". Review it in the corrections list below."));
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Zero Trust (GET /api/zero-trust, administrators only) ----- */
+function shieldAlertHtml(alert) {
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(alert, ["title", "kind", "name", "summary"],
+        "Shield alert"))}</b>
+      ${assuranceBadgesHtml(alert, ["severity", "status", "kind"])}
+      <span class="badge">${esc(masterTime(alert))}</span></p>
+    ${assuranceEvidenceHtml(
+      pick(alert, ["detail", "description", "summary", "evidence"], ""),
+      "No detail reported for this alert.")}
+  </article>`;
+}
+function zeroTrustPage() {
+  const seq = state.routeSeq;
+  shell("zero-trust", "Zero Trust", `
+    ${pageHead("Zero Trust",
+      "ATHRIX SHIELD posture under a zero-trust model: every request is authenticated, authorised for your organisation, and checked — being signed in once never grants blanket trust.")}
+    ${entBanner(`<span class="badge badge-suspicious">
+        Administrators only</span>`,
+      "Zero Trust posture is restricted to organisation administrators. If your account is not an administrator, this page will say so plainly and show no posture rather than a guessed one.")}
+    <p class="btn-row"><button class="btn" type="button"
+      data-zero-trust-reload>Reload Zero Trust posture</button></p>
+    <div id="zeroTrustArea" aria-live="polite">
+      ${loadingHtml("Zero Trust")}</div>`);
+  const area = $("#zeroTrustArea");
+  const load = async () => {
+    if (!area) return;
+    area.innerHTML = loadingHtml("Zero Trust");
+    try {
+      const payload = await PKApi.zeroTrust();
+      if (seq !== state.routeSeq) return;
+      area.innerHTML = `
+        ${masterSection("Posture",
+          "Current zero-trust posture, as reported by the backend.",
+          assuranceSummaryHtml(payload.posture,
+            "Posture not reported yet."))}
+        ${masterSection("Shield alerts",
+          "ATHRIX SHIELD alerts need a human decision; an alert is a "
+          + "signal to check, not proof of a breach.",
+          masterCardList(masterRows(payload, "shield_alerts"),
+            shieldAlertHtml,
+            "No Shield alerts reported. That is the backend's report, "
+            + "not a guarantee that nothing happened.")
+          + masterNoteHtml(payload))}`;
+      wireHints();
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      const restricted = err && err.status === 403;
+      area.innerHTML = (restricted ? entBanner(
+          `<span class="badge badge-not-connected">
+            Administrator access required</span>`,
+          "Your account does not have administrator access to Zero "
+          + "Trust posture. Ask an organisation administrator to review "
+          + "it, or sign in with an administrator account. No posture "
+          + "is shown rather than a guessed one.") : "")
+        + sectionErrorHtml(err, "Retry Zero Trust");
+      wireRetry(area, load);
+    }
+  };
+  const reload = $("[data-zero-trust-reload]");
+  if (reload) reload.onclick = () => load();
+  load();
+}
+/* ----- Uncertainty (GET /api/uncertainty) ----- */
+function uncertaintyServiceRows(services) {
+  if (!services.length) return emptyHtml(
+    "No services reported yet. As incidents and outcomes are recorded, "
+    + "each service will appear here with its evidence category.");
+  return `<div class="table-wrap"><table>
+    <caption class="sr-only">Services by evidence category, with the
+      memories behind each category</caption>
+    <thead><tr><th scope="col">Service</th>
+    <th scope="col">Evidence category</th>
+    <th scope="col">Memories</th><th scope="col">Worked</th>
+    <th scope="col">Failed</th>
+    <th scope="col">What would improve confidence</th></tr></thead>
+    <tbody>${services.slice(0, 50).map((row) => `<tr>
+      <td><b>${esc(masterTitle(row, ["service", "name"],
+        "not reported"))}</b></td>
+      <td><span class="badge">${esc(titleCase(
+        pick(row, ["category"], "not reported")))}</span></td>
+      <td>${esc(countOrText(row.memories))}</td>
+      <td>${esc(countOrText(row.worked))}</td>
+      <td>${esc(countOrText(row.failed))}</td>
+      <td>${esc(itemList(row.would_improve).join("; ")
+        || "not reported")}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
+function lowConfidenceHtml(prediction) {
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(prediction,
+        ["service", "title", "name", "prediction"],
+        "Low-confidence prediction"))}</b>
+      ${predictedBadge()}
+      ${assuranceBadgesHtml(prediction, ["category", "status"])}</p>
+    ${assuranceEvidenceHtml(pick(prediction,
+        ["reason", "detail", "evidence", "summary"], ""),
+      "No reason reported for the low confidence.")}
+    ${prediction.would_improve ? `<p><b>What would improve
+      confidence:</b> ${esc(itemList(prediction.would_improve)
+        .join("; "))}</p>` : ""}
+  </article>`;
+}
+function uncertaintyPage() {
+  const seq = state.routeSeq;
+  shell("uncertainty", "Uncertainty", `
+    ${pageHead("Uncertainty",
+      "How much evidence stands behind ATHRIX for each service, stated as honest categories from recorded memories — worked, failed, or no relevant history — never as invented percentages.")}
+    ${entBanner(predictedBadge(),
+      "No arbitrary percentages: a category says what evidence exists, and each service says what would improve confidence. Treat low-confidence predictions as prompts to gather evidence, not as answers.")}
+    <p class="btn-row"><button class="btn" type="button"
+      data-uncertainty-reload>Reload uncertainty</button></p>
+    <div id="uncertaintyArea" aria-live="polite">
+      ${loadingHtml("Uncertainty")}</div>`);
+  const area = $("#uncertaintyArea");
+  const load = () => masterLoad(area, seq, "Uncertainty",
+    () => PKApi.uncertainty(), (payload) => `
+      ${masterSection("Evidence categories",
+        "The only confidence language ATHRIX uses here.",
+        assuranceChipsHtml(payload.categories,
+          "No evidence categories reported yet."))}
+      ${masterSection("Services by evidence",
+        "Memories, worked and failed outcomes behind each category.",
+        uncertaintyServiceRows(masterRows(payload, "services")))}
+      ${masterSection("Low-confidence predictions",
+        "Predicted — not confirmed. Gather the missing evidence first.",
+        masterCardList(masterRows(payload, "low_confidence_predictions"),
+          lowConfidenceHtml,
+          "No low-confidence predictions reported.")
+        + masterNoteHtml(payload))}`);
+  const reload = $("[data-uncertainty-reload]");
+  if (reload) reload.onclick = () => load();
+  load();
+}
+
+/* ----- Global Intelligence (GET /api/global-intelligence,
+   POST .../imports) ----- */
+function globalImportHtml(entry) {
+  const shared = entry.shared;
+  return `<article class="memory-card">
+    <p><b>${esc(masterTitle(entry, ["title", "name"],
+        "Imported knowledge"))}</b>
+      ${assuranceBadgesHtml(entry, ["kind"])}
+      ${shared === true
+        ? `<span class="badge badge-suspicious">Shared: Yes — as
+            reported</span>`
+        : notConnectedBadge("Not shared")}
+      <span class="badge">${esc(masterTime(entry))}</span></p>
+    ${assuranceEvidenceHtml(entry.content,
+      "No content reported for this import.")}
+  </article>`;
+}
+function globalIntelligencePage() {
+  const seq = state.routeSeq;
+  shell("global-intelligence", "Global Intelligence", `
+    ${pageHead("Global Intelligence",
+      "Knowledge you deliberately import into your organisation — postmortems, runbooks and lessons — kept inside your organisation. Importing never publishes anything to other companies.")}
+    ${entBanner(notConnectedBadge(
+        "Cross-company sharing disabled — not shared"),
+      "Sharing across companies is disabled. Imports stay in your organisation, are never sent to another company, and anything secret-shaped in imported text is redacted by the backend. Still, never paste a real secret, key or password.")}
+    <section class="card"><h2>Import knowledge into your organisation</h2>
+      <form id="globalImportForm" class="form" novalidate>
+        ${field("gi-kind", "Kind" + req,
+          `<input id="gi-kind" name="kind" required maxlength="80"
+            list="globalImportKinds">`,
+          "For example postmortem or runbook. The backend validates "
+          + "the kind and refuses anything it does not accept.")}
+        <datalist id="globalImportKinds">
+          <option value="postmortem"></option>
+          <option value="runbook"></option>
+          <option value="incident_report"></option>
+          <option value="lesson_learned"></option></datalist>
+        ${field("gi-title", "Title" + req,
+          `<input id="gi-title" name="title" required maxlength="200">`,
+          "", true)}
+        ${field("gi-content", "Content" + req,
+          `<textarea id="gi-content" name="content" rows="6" required
+            maxlength="20000"></textarea>`,
+          "The knowledge to keep. Remove secrets, customer data and "
+          + "personal details before importing.", true)}
+        <div class="wide btn-row"><button class="btn btn-primary"
+          type="submit">Import (kept in your organisation)</button></div>
+      </form><div id="globalImportOut" aria-live="polite"></div></section>
+    <div id="globalIntelligenceArea" aria-live="polite">
+      ${loadingHtml("Global Intelligence")}</div>`);
+  const area = $("#globalIntelligenceArea");
+  const load = () => masterLoad(area, seq, "Global Intelligence",
+    () => PKApi.globalIntelligence(), (payload) => `
+      ${masterSection("Cross-company sharing",
+        "The sharing state exactly as the backend reports it.",
+        assuranceSummaryHtml(payload.cross_company_sharing,
+          "Cross-company sharing state not reported."))}
+      ${masterSection("Import rule",
+        "What may be imported, and what happens to it.",
+        masterValueHtml(payload.import_rule,
+          "Import rule not reported yet."))}
+      ${masterSection("Imports",
+        "Knowledge imported into your organisation. Not shared.",
+        masterCardList(masterRows(payload, "imports"), globalImportHtml,
+          "No imports yet. Import a postmortem or runbook above and it "
+          + "will stay inside your organisation.")
+        + masterNoteHtml(payload))}`);
+  masterWireForm($("#globalImportForm"), seq, {
+    busy: "Importing…", out: "#globalImportOut",
+    build: (data) => ({ kind: data.kind, title: data.title,
+      content: data.content }),
+    call: (body) => PKApi.globalIntelligenceImport(body),
+    success: async (result, out) => {
+      toast("Knowledge imported into your organisation.");
+      if (out) out.innerHTML = masterSuccess(
+        "Import recorded"
+        + (result && result.shared === false
+          ? " and confirmed not shared with any other company."
+          : ". Review it in the imports list below."));
+      await load();
+    },
+  });
+  load();
+}
+
+/* ----- Offline Resilience (GET /api/offline-resilience) ----- */
+const ASSURANCE_STATE_MEANINGS = {
+  local: "Held locally by this ATHRIX instance; not yet confirmed "
+    + "by remote memory.",
+  queued: "Waiting in the outbox to be sent or retained when the "
+    + "connection allows.",
+  "remote-confirmed": "Confirmed by the remote memory service, as "
+    + "reported by the backend.",
+};
+function offlineResiliencePage() {
+  const seq = state.routeSeq;
+  shell("offline-resilience", "Offline Resilience", `
+    ${pageHead("Offline Resilience",
+      "What keeps working when the network or memory service does not: local intake, the queued outbox, and the distinct states a record passes through before remote memory confirms it.")}
+    <p class="btn-row"><button class="btn" type="button"
+      data-offline-reload>Reload offline resilience</button></p>
+    <div id="offlineResilienceArea" aria-live="polite">
+      ${loadingHtml("Offline Resilience")}</div>`);
+  const area = $("#offlineResilienceArea");
+  const load = () => masterLoad(area, seq, "Offline Resilience",
+    () => PKApi.offlineResilience(), (payload) => {
+      const isHindsight = payload.is_hindsight === true;
+      const states = itemList(payload.states);
+      return `
+      ${entBanner(isHindsight
+          ? `<span class="badge badge-resolved">Hindsight configured</span>`
+          : simulatedBadge("Mock memory — NOT Hindsight"),
+        isHindsight
+          ? "Remote memory is Hindsight as configured. Records still "
+            + "pass through local and queued states before they are "
+            + "remote-confirmed."
+          : "Memory mode is mock: local and queued records are never "
+            + "presented as real Hindsight, and nothing here claims "
+            + "remote confirmation that did not happen.")}
+      <div class="metrics" aria-label="Offline resilience summary">
+        ${entMetric("Memory mode",
+          titleCase(payload.memory_mode || "not reported"),
+          "As reported by the backend.")}
+        ${entMetric("Is Hindsight", boolText(payload.is_hindsight),
+          isHindsight ? "Remote memory is Hindsight."
+            : "Mock memory — NOT Hindsight.")}
+        ${entMetric("Outbox pending",
+          countOrText(payload.outbox_pending),
+          "Records waiting to be sent or retained.")}
+      </div>
+      ${masterSection("Record states",
+        "Local, queued and remote-confirmed are distinct states; a "
+        + "record is only remote-confirmed when the backend says so.",
+        states.length
+          ? assuranceChipsHtml(states, "")
+            + `<dl class="facts">${states.map((stateName) =>
+                `<dt>${esc(titleCase(stateName))}</dt><dd>${esc(
+                  ASSURANCE_STATE_MEANINGS[stateName]
+                  || "As reported by the backend.")}</dd>`).join("")}</dl>`
+          : emptyHtml("No record states reported yet."))}
+      ${masterSection("Local intake",
+        "What this instance accepts and holds while offline.",
+        assuranceSummaryHtml(payload.local_intake,
+          "Local intake not reported yet."))}
+      ${masterSection("Queue",
+        "Records waiting in the outbox, as reported.",
+        Array.isArray(payload.queue)
+          ? masterCardList(payload.queue, (entry) =>
+              `<article class="memory-card"><p><b>${esc(masterTitle(
+                entry, ["title", "kind", "service", "name"],
+                "Queued record"))}</b>
+                ${assuranceBadgesHtml(entry, ["status", "state", "kind"])}
+                </p>${assuranceEvidenceHtml(pick(entry,
+                  ["detail", "summary", "evidence"], ""),
+                  "No detail reported for this queued record.")}
+                </article>`,
+              "The queue is empty as reported. Nothing is waiting "
+              + "to be sent or retained.")
+          : assuranceSummaryHtml(payload.queue,
+              "Queue not reported yet.")
+        + masterNoteHtml(payload))}`;
+    });
+  const reload = $("[data-offline-reload]");
+  if (reload) reload.onclick = () => load();
+  load();
+}
+
+/* ----- Customer Trust Report (GET /api/customer-trust-report,
+   PDF at /api/customer-trust-report.pdf) ----- */
+function customerTrustReportPage() {
+  const seq = state.routeSeq;
+  shell("customer-trust-report", "Customer Trust Report", `
+    ${pageHead("Customer Trust Report",
+      "A plain-language account of how ATHRIX is built and bounded: architecture, memory, security, recovery and autopilot — with its limitations stated, not hidden.")}
+    ${entBanner(`<span class="badge badge-suspicious">
+        No certification is claimed</span>`,
+      "This report describes the system as built. It is not a compliance certification, a penetration-test result, or a promise of uptime. Read the limitations section before relying on it.")}
+    <p class="btn-row">
+      <a class="btn btn-primary" href="/api/customer-trust-report.pdf"
+        download>Download PDF trust report</a>
+      <button class="btn" type="button" data-trust-report-reload>
+        Reload report</button></p>
+    <p class="hint">The PDF opens with your signed-in browser session;
+      no key or token is placed in the download link.</p>
+    <div id="customerTrustReportArea" aria-live="polite">
+      ${loadingHtml("Customer Trust Report")}</div>`);
+  const area = $("#customerTrustReportArea");
+  const load = () => masterLoad(area, seq, "Customer Trust Report",
+    () => PKApi.customerTrustReport(), (payload) => `
+      <section class="card"><h2>${esc(payload.title
+          || "ATHRIX Customer Trust Report")}</h2>
+        <dl class="facts">
+          <dt>Version</dt><dd>${esc(countOrText(payload.version))}</dd>
+          <dt>Generated</dt><dd>${esc(payload.generated_at
+            ? fmtTime(payload.generated_at) : "not reported")}</dd>
+          <dt>Scope</dt><dd>${esc(payload.scope
+            || "Scope not reported.")}</dd>
+        </dl>
+        <p class="btn-row"><a class="btn btn-primary"
+          href="/api/customer-trust-report.pdf" download>
+          Download PDF trust report</a></p></section>
+      ${masterSection("Architecture", "",
+        masterValueHtml(payload.architecture,
+          "Architecture not reported yet."))}
+      ${masterSection("Memory", "",
+        masterValueHtml(payload.memory, "Memory not reported yet."))}
+      ${masterSection("Security", "",
+        masterValueHtml(payload.security,
+          "Security not reported yet."))}
+      ${masterSection("Recovery", "",
+        masterValueHtml(payload.recovery,
+          "Recovery not reported yet."))}
+      ${masterSection("Autopilot", "",
+        masterValueHtml(payload.autopilot,
+          "Autopilot not reported yet."))}
+      ${masterSection("Limitations",
+        "What this report and this system do not claim.",
+        Array.isArray(payload.limitations)
+          ? labelledListHtml("Stated limitations", payload.limitations,
+              "No limitations reported — treat that absence with "
+              + "suspicion and ask before relying on this report.")
+          : masterValueHtml(payload.limitations,
+              "Limitations not reported.")
+        + masterNoteHtml(payload))}`);
+  const reload = $("[data-trust-report-reload]");
+  if (reload) reload.onclick = () => load();
+  load();
+}
+/* ----- Autopilot Demonstration (POST /api/demo/start,
+   GET /api/demo/{id}, POST /api/demo/{id}/control) ----- */
+function demoStepHtml(step, index, stepIndex, demoStatus) {
+  const rawStatus = String(pick(step, ["status", "state"], ""))
+    .toLowerCase();
+  const done = rawStatus.includes("complete") || rawStatus.includes("done")
+    || index < stepIndex;
+  const current = !done && index === stepIndex
+    && demoStatus !== "completed";
+  const label = rawStatus ? titleCase(rawStatus)
+    : done ? "Completed"
+    : current ? (demoStatus === "paused" ? "Current — paused" : "Current")
+    : "Pending";
+  const simulated = !step || typeof step !== "object"
+    || step.simulated !== false;
+  return `<li class="assurance-step${current
+      ? " assurance-step-current" : ""}${done
+      ? " assurance-step-done" : ""}">
+    <p><b>${esc(index + 1)}. ${esc(masterTitle(step,
+        ["module", "title", "name", "stage"],
+        "Demonstration step " + (index + 1)))}</b>
+      <span class="badge${done ? " badge-resolved" : ""}">
+        Status: ${esc(label)}</span>
+      ${simulated ? simulatedBadge("Simulated step")
+        : `<span class="badge badge-suspicious">
+            Not simulated — as reported</span>`}</p>
+    ${assuranceEvidenceHtml(
+      step && typeof step === "object" ? step.evidence : step,
+      "No evidence reported for this step.")}
+  </li>`;
+}
+function demoHtml(demo) {
+  const steps = masterRows(demo, "steps");
+  const status = String(pick(demo, ["status", "state"], "not reported"))
+    .toLowerCase();
+  const reportedIndex = numVal(demo.step_index);
+  const stepIndex = reportedIndex === null
+    ? steps.filter((step) => String(pick(step, ["status", "state"], ""))
+        .toLowerCase().includes("complete")).length
+    : Math.max(0, Math.min(steps.length, reportedIndex));
+  const paused = status === "paused";
+  const completed = status === "completed";
+  const control = (action, label, disabled, primary) =>
+    `<button class="btn${primary ? " btn-primary" : ""}" type="button"
+      data-demo-control="${esc(action)}"${disabled ? " disabled" : ""}>
+      ${esc(label)}</button>`;
+  return `<section class="card">
+    <h2>${esc(demo.label || "ATHRIX Autopilot Demonstration")}</h2>
+    <p>${simulatedBadge("Simulated demonstration — not a real incident")}
+      <span class="badge">Status: ${esc(titleCase(status))}</span>
+      ${demo.mode ? `<span class="badge">Mode:
+        ${esc(titleCase(demo.mode))}</span>` : ""}
+      <span class="badge">Live mode: ${esc(boolText(demo.live_mode))}
+        (as reported)</span>
+      ${demo.id !== undefined && demo.id !== null
+        ? `<span class="badge">Demonstration
+            <code>${esc(demo.id)}</code></span>` : ""}</p>
+    <p class="hint">Progress: ${esc(stepIndex)} of ${esc(steps.length)}
+      steps completed, as reported by the backend. Controls act only
+      when you press them — no auto-play, no polling, and nothing
+      executes in production.</p>
+    ${masterBar("Steps completed", stepIndex, steps.length || 1,
+      "steps", "default")}
+    <p class="btn-row assurance-controls">
+      ${control("advance", "Advance step", paused || completed, true)}
+      ${control("pause", "Pause", paused || completed, false)}
+      ${control("resume", "Resume", !paused, false)}
+      ${control("reset", "Reset", false, false)}
+      ${control("replay", "Replay", false, false)}
+      <button class="btn" type="button" data-demo-refresh>
+        Refresh status</button>
+    </p>
+    ${paused ? `<div class="alert alert-warning" role="status"><b>Paused.</b>
+      Advancing is disabled while paused; resume to continue, or reset
+      or replay from the start.</div>` : ""}
+    ${completed ? masterSuccess(
+      "Demonstration completed. Every step above was simulated; "
+      + "reset or replay to run it again.") : ""}
+    <h3>Step timeline</h3>
+    ${steps.length
+      ? `<ol class="assurance-timeline">${steps.map((step, index) =>
+          demoStepHtml(step, index, stepIndex, status)).join("")}</ol>`
+      : emptyHtml("The demonstration returned no steps. Nothing is "
+          + "shown rather than an invented timeline.")}
+  </section>`;
+}
+function demoPage() {
+  const seq = state.routeSeq;
+  shell("demo", "Autopilot Demonstration", `
+    ${pageHead("Autopilot Demonstration",
+      "One click starts a guided, step-by-step demonstration of ATHRIX Autopilot working through an incident with its evidence at each stage.")}
+    ${entBanner(simulatedBadge(
+        "Simulated — not a real incident, nothing is executed"),
+      "Every step in this demonstration is simulated. No production system is touched, no fix is applied, and no real incident is created. In real use Autopilot still waits for human approval before any action.")}
+    <section class="card"><h2>Start the demonstration</h2>
+      <p class="hint">Starting creates a simulated demonstration run for
+        your organisation. Advance it one step at a time, or pause,
+        resume, reset and replay it with the controls.</p>
+      <p class="btn-row"><button class="btn btn-primary demo-start-btn"
+        type="button" id="demoStartBtn">
+        START ATHRIX AUTOPILOT DEMONSTRATION</button></p>
+      <div id="demoOut" aria-live="polite"></div></section>
+    <div id="demoArea" aria-live="polite">${emptyHtml(
+      "No demonstration started yet. Press START ATHRIX AUTOPILOT "
+      + "DEMONSTRATION above and the simulated step timeline will "
+      + "appear here.")}</div>`);
+  const area = $("#demoArea");
+  const out = $("#demoOut");
+  let current = null;
+  const renderDemo = (demo) => {
+    current = demo;
+    if (!area) return;
+    area.innerHTML = demoHtml(demo);
+    wireHints();
+    $$("[data-demo-control]", area).forEach((btn) => {
+      btn.onclick = () => act(btn,
+        () => PKApi.demoControl(current.id,
+          { action: btn.dataset.demoControl }),
+        "Working…");
+    });
+    const refresh = $("[data-demo-refresh]", area);
+    if (refresh) refresh.onclick = () => act(refresh,
+      () => PKApi.demoGet(current.id), "Refreshing…");
+  };
+  const act = async (btn, call, busyText) => {
+    if (out) out.innerHTML = "";
+    setBusy(btn, true, busyText);
+    try {
+      const demo = await call();
+      if (seq !== state.routeSeq) return;
+      renderDemo(demo);
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      if (out) showError(out, err);
+      else toast(errorMessage(err), "error");
+    } finally { setBusy(btn, false); }
+  };
+  const startBtn = $("#demoStartBtn");
+  if (startBtn) startBtn.onclick = async () => {
+    await act(startBtn, () => PKApi.demoStart(), "Starting…");
+    if (seq !== state.routeSeq) return;
+    if (current && out && !out.querySelector(".alert-error"))
+      out.innerHTML = masterSuccess(
+        "Simulated demonstration started. Advance one step at a time "
+        + "and check the evidence at each stage.");
+  };
+}
+
 /* ---------- router / boot ---------- */
 function render(preservePlace) {
   // preservePlace === true only for in-place writes/refreshes on the same
@@ -4530,7 +7807,28 @@ function render(preservePlace) {
         intelligence: intelligencePage, runbooks: runbooksPage,
         integrations: integrationsPage,
         memory: memoryPage, analytics: analyticsPage, tools: toolsPage,
-        settings: settingsPage, help: helpPage };
+        settings: settingsPage, help: helpPage,
+        futureguard: futureGuardPage, "self-heal": selfHealPage,
+        sentinel: sentinelPage, "digital-twin": digitalTwinPage,
+        twin: digitalTwinPage, chaos: chaosPage,
+        "deployment-guard": deploymentGuardPage,
+        "team-brain": teamBrainPage, "rootcause-dna": rootcauseDnaPage,
+        "cost-guard": costGuardPage, commander: commanderPage,
+        "knowledge-graph": knowledgeGraphPage,
+        "quality-watch": qualityWatchPage, autopilot: autopilotPage,
+        trust: trustPage, governance: governancePage, shadow: shadowPage,
+        "disaster-shield": disasterShieldPage, "game-day": gameDayPage,
+        "business-impact": businessImpactPage,
+        "drift-watch": driftWatchPage, router: intelligentRouterPage,
+        connect: connectPage, "time-machine": timeMachinePage,
+        "learning-score": learningScorePage,
+        orchestrator: orchestratorPage,
+        "memory-governance": memoryGovernancePage,
+        "zero-trust": zeroTrustPage, uncertainty: uncertaintyPage,
+        "global-intelligence": globalIntelligencePage,
+        "offline-resilience": offlineResiliencePage,
+        "customer-trust-report": customerTrustReportPage,
+        demo: demoPage };
       if (route === "incident" && arg) incidentPage(arg);
       else if (route === "memory-item" && arg) memoryItemPage(arg);
       else if (Object.hasOwn(pages, route) && !arg) pages[route]();
