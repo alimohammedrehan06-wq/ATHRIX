@@ -29,9 +29,17 @@ def trust_evidence(recommendation, service, memories):
         "why": ("Based on %d confirmed fix(es) and %d failed/temporary "
                 "fix(es) for %s." % (len(supporting), len(contradicting),
                                      service or "the service")),
-        "supporting_incident_ids": [m.get("incident_id") for m in supporting],
-        "contradicting_incident_ids": [m.get("incident_id")
-                                       for m in contradicting],
+        # Stored memories carry their incident key as "id" (INC-...) and,
+        # for live outcomes, the numeric source_incident_id. There is no
+        # "incident_id" field on a memory; citing it produced [null, ...]
+        # while verification claimed citations exist (final-demo bug fix).
+        "supporting_incident_ids": [
+            m.get("source_incident_id") or m.get("id") for m in supporting
+            if m.get("source_incident_id") or m.get("id")],
+        "contradicting_incident_ids": [
+            m.get("source_incident_id") or m.get("id")
+            for m in contradicting
+            if m.get("source_incident_id") or m.get("id")],
         "missing_information": missing,
         "confidence": confidence,
         "uncertainty": ("Confidence reflects stored evidence volume only; "
@@ -39,7 +47,7 @@ def trust_evidence(recommendation, service, memories):
         "risks": (["A previously failed/temporary fix pattern exists for "
                    "this service."] if contradicting else []),
         "verification": {
-            "cited_incidents_exist": True,
+            "cited_incidents_exist": bool(supporting or contradicting),
             "contradicts_failed_fix": bool(contradicting),
             "independently_verifiable": True,
             "note": "Citations are stored incident IDs; none are invented.",
