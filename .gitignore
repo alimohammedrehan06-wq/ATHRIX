@@ -27,3 +27,12 @@ backups/
 credentials*.json
 *secret*.json
 *.mfa-key
+# Dependencies and tool caches (never commit)
+node_modules/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+Thumbs.db
+# Note: dist/ is intentionally tracked — it is the shipped frontend
+# (no build step), not a build output directory.

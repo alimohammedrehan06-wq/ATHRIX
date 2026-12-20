@@ -1,50 +1,82 @@
-# ATHRIX — AI-Powered Self-Learning Incident Intelligence Agent
+# ATHRIX
 
-> **Formal edition update (17 Dec 2026).** The interface was redesigned
-> formal and classic — warm off-white paper, deep navy and slate text,
-> muted burgundy accent, serif display headings, thin borders, no neon,
-> glow or gradients. The database is complete local SQLite (schema v8,
-> 49 tables including ML model/evaluation/prediction records and the
-> advanced-build tables; see
-> `docs/database.md`), with backup (`scripts/backup_db.py`) and
-> paginated list endpoints. A pattern ML model (Naive Bayes, stdlib
-> only) is trained on synthetic pattern templates distinct from the 78
-> seed stories and 26 benchmark cases, measured on a separate held-out
-> set (accuracy 0.9819 across 32 categories, top-3 0.9962, OOD rejection 1.00, synthetic caveats
-> in `docs/ml-pattern-model.md`); it is advisory only and does not
-> replace Hindsight memory. Live Hindsight verification was reported PASSED 2026-12-17 on Rehan's
-> laptop (see Honesty below and `evidence/hindsight-live-2026-12-17.md`);
-> genuine Band AI use, demo video and submission remain pending.
+**Incident response agents forget which fixes actually worked. ATHRIX
+remembers — it recalls engineer-confirmed outcomes (verified, failed, or
+temporary) from Hindsight memory before the next similar incident, while
+the engineer stays in control of every decision.**
 
+Team PROJECT K presents ATHRIX, a self-learning, human-in-the-loop
+incident intelligence agent built for the HackwithHyderabad 4.0
+Hindsight persistent-memory hackathon. Codename RecallOps; the Python
+package remains `recallops` (Hindsight bank/document ids and docs depend
+on it).
 
-Team: **Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy**.
-Codename RecallOps; the Python package remains `recallops` (Hindsight
-bank/document ids and docs depend on it).
+Team: **Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik
+Reddy**.
 
-Decision support for engineers: submit an incident, see observed facts
-separated from hypotheses, recall potentially relevant past experiences as
-leads (not proof), record Suggested → Attempted → engineer-confirmed
-**Verified successful / Failed / Inconclusive** outcomes, and retain
-confirmed experiences for the next incident. No autonomous remediation,
-`auto_execute: false`. The core analysis is deterministic; an optional Groq
-LLM layer is disabled by default (below).
+> **Status, honestly:** 463 automated tests pass in a clean environment
+> (fake/mock providers, no live keys). Live Hindsight Retain/Recall/
+> Reflect was reported verified on the team laptop on 2026-12-17
+> (redacted record: `evidence/hindsight-live-2026-12-17.md`); a live
+> re-record on the final build is still pending, so demo footage so far
+> is labelled mock/simulated mode. There is no public live-demo URL yet —
+> run it locally in under a minute (Getting Started below). Mock memory
+> is bannered TF-IDF and is never presented as Hindsight.
 
-> Honesty: Live Hindsight verification was reported PASSED on 2026-12-17 on Rehan's laptop (VS Code Copilot report; not run in this workspace): throwaway bank `recallops-verify-test-edc006b7`, both synthetic Retains `is_hindsight=True`, Recall verified rank 1 score 0.85 + failed rank 3 score 0.5412, Reflect cited records (8.43s), fresh-process read-only persistence passed, app via `run.bat` with no mock banner and status "Hindsight (configured)", fresh-org incident honestly showed no relevant history. Redacted record: `evidence/hindsight-live-2026-12-17.md`. No keys/secrets recorded; no live Groq verification claimed.
-> Structured records persist in local SQLite;
-> `MEMORY_MODE=mock` is bannered TF-IDF memory, NOT Hindsight;
-> seed/fixture data is simulated and labelled; configured ≠ verified
-> (the status wording alone is not the verification). Visual layout
-> was not screenshot-verified in this workspace. The pattern-ML
-> 98.19% figure is synthetic held-out accuracy only (caveated in
-> `docs/ml-pattern-model.md`), not real-world accuracy. See
-> `PDF_COMPLIANCE_AUDIT.md` and `HANDOFF_REPORT.md`.
+## Demo
 
-Start with [START_HERE.md](START_HERE.md), then `PDF_COMPLIANCE_AUDIT.md`.
+![ATHRIX system architecture](docs/assets/athrix-system-architecture.svg)
 
-> Stack note: an earlier design used Xano for structured data. Xano is
-> not mandatory in the hackathon PDF, so it was dropped to keep the app
-> simple: the only structured store is persistent local SQLite, and no
-> account is needed to run locally.
+![Hindsight Retain / Recall / Reflect integration](docs/assets/hindsight-integration.svg)
+
+![Retain and recall workflow](docs/assets/retain-recall-workflow.svg)
+
+Diagrams of the real design. The interface is formal and classic — warm
+off-white paper, deep navy and slate text, muted burgundy accent, serif
+display headings, no neon or gradients. A guided demo sequence is in
+`docs/demo-scripts.md`; the write-up of why outcome memory matters is
+[Why Hindsight Needs Outcomes, Not Just Incident Reports](https://dev.to/mohammed_rehan_ali/why-hindsight-needs-outcomes-not-just-incident-reports-2129).
+
+## Features
+
+- **Outcome memory, not just incident reports** — Suggested and Attempted
+  fixes are never retained; only engineer-confirmed Verified / Failed /
+  Inconclusive outcomes are retained in Hindsight and recalled as
+  possible leads (not proof) for the next similar incident.
+- **Do-not-repeat warnings** — failed and temporary fixes surface as
+  warnings with citations, so the same restart is not tried again blindly.
+- **Human-in-the-loop by design** — no autonomous remediation
+  (`auto_execute: false`); high-impact actions need engineer approval.
+- **Incident Command Centre** — severity/SLA, assignment, escalation,
+  post-mortems with a publish-to-retain learning loop, runbook
+  effectiveness tracking, recurrence risk and blast-radius views.
+- **SHIELD / SELF-HEAL / FUTUREGUARD** — security posture, measured
+  health with human-approved recovery, and "what could break next?"
+  warnings with evidence; no invented percentages or uptime claims.
+- **Master + Enterprise + Final Trust modules** — Sentinel, Digital
+  Twin, Autopilot orchestrator, Trust, Governance, Shadow Mode and more,
+  each classified honestly (fully implemented / partial /
+  demonstration-only / not implemented) in `IMPLEMENTATION_TRACKER.md`.
+- **Pattern ML (advisory)** — Naive Bayes over 32 problem categories,
+  98.19% on a synthetic held-out set (caveated in
+  `docs/ml-pattern-model.md`); it supports, never replaces, Hindsight.
+- **Complete local database** — SQLite schema v8, 49 tables,
+  organisation-scoped queries, hashed passwords and session tokens,
+  MFA and optional OIDC SSO (off by default), backup/restore scripts.
+- **Windows desktop build** — double-click installer package, data and
+  settings in `%LOCALAPPDATA%\ATHRIX`, no keys embedded.
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.12, FastAPI, Uvicorn, Pydantic |
+| Frontend | Vanilla HTML/CSS/JavaScript in `dist/` (no build step, no secrets) |
+| Database | SQLite (stdlib), schema v8 / 49 tables |
+| Persistent memory | Hindsight (`hindsight-client`), per-organisation banks; bannered mock TF-IDF mode for offline demo |
+| Optional LLM | Groq, disabled by default, server-side only, validated leads only |
+| Desktop | Python launcher + `Install-ATHRIX.bat` package for Windows |
+| Tests | pytest — 463 tests, fake Hindsight/Groq transports, no live keys |
 
 ## Architecture
 
@@ -124,17 +156,28 @@ Groq connection checks returned 403 Forbidden three times and no
 generation was run; if the team enables Groq, the app needs its own
 working key in `.env`.)
 
-## Run locally (zero accounts)
+## Getting Started
 
-Prerequisites: Python 3.12. No build step; Node only for optional syntax
-checks.
+### Prerequisites
+
+- Python 3.12
+- No build step and no accounts for local mock mode; Node only for
+  optional syntax checks
+- A Hindsight API key only if you want live memory mode (your own key,
+  kept in your local `.env` — see Environment Variables)
+
+### Clone and run
 
 ```bash
-unzip athrix-formal.zip
-cd athrix-formal
-./run.sh        # http://127.0.0.1:8000
+git clone https://github.com/alimohammedrehan06-wq/ATHRIX.git
+cd ATHRIX
+cp .env.example .env   # defaults run in bannered mock mode
+./run.sh               # http://127.0.0.1:8000
 # Windows: run.bat
 ```
+
+Windows desktop alternative: use the one-click `Install-ATHRIX.bat`
+package (see Desktop app below) — no VS Code or terminal needed.
 
 Sign up a fresh organisation (optional 78 simulated seed stories). There is
 no hard-coded or shared account. Data persists in `athrix.db` across
@@ -186,7 +229,20 @@ is potential, not guaranteed. Summary endpoint:
 `docs/advanced-features.md`; implementation report and remaining
 risks: `HANDOFF_REPORT.md`.
 
-## Demo flow
+## Usage
+
+1. Sign up a fresh organisation (optionally seed the 78 labelled
+   simulated stories).
+2. Submit an incident through guided intake; review observed facts
+   separated from hypotheses.
+3. Check recalled prior experience — verified fixes as leads, failed or
+   temporary fixes as warnings, each with citations.
+4. Record the outcome as Suggested → Attempted → engineer-confirmed
+   Verified successful / Failed / Inconclusive. Only confirmed outcomes
+   are retained.
+5. Submit a differently worded similar incident and see the
+   recommendation change; use Reflect for cited patterns across
+   experiences. A novel incident honestly reports no relevant history.
 
 Synthetic fixture `fixtures/two_incident_demo.json`; 5–7 minute sequence
 and on-screen evidence checklist in `docs/demo-scripts.md`. First incident
@@ -195,17 +251,26 @@ and on-screen evidence checklist in `docs/demo-scripts.md`. First incident
 source ids → limitations. The primary demo is the local laptop; say which
 memory mode is on screen, and never present mock as real Hindsight.
 
-## Environment
+## Environment Variables
 
-Copy `.env.example` to `.env` locally (never commit it; placeholders only).
-`ATHRIX_DB_PATH` (default `athrix.db` in the repo root),
-`MEMORY_MODE` (`mock`|`hindsight`), `HINDSIGHT_BASE_URL`,
-`HINDSIGHT_API_KEY`, `HINDSIGHT_BANK_PREFIX`, `HINDSIGHT_TIMEOUT_SECONDS`,
-`HINDSIGHT_MAX_RETRIES`, laptop-only `SEED_EMAIL`/`SEED_PASSWORD` if the
-seed script is used, and optional `LLM_MODE` (`disabled`|`groq`),
-`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL`, `LLM_TIMEOUT_SECONDS`,
-`LLM_MAX_RETRIES`. Secrets are server-side only. No database account or
-URL is needed.
+Copy `.env.example` to `.env` locally and fill in your own values.
+**Never commit `.env`** — it is gitignored, and every value below is a
+placeholder. Secrets are server-side only and never belong in `dist/`.
+
+| Variable | Purpose | Example / default |
+|---|---|---|
+| `MEMORY_MODE` | `mock` (bannered TF-IDF, NOT Hindsight) or `hindsight` | `mock` |
+| `HINDSIGHT_BASE_URL` | Hindsight API endpoint | `https://api.hindsight.ai` |
+| `HINDSIGHT_API_KEY` | Your Hindsight key (live mode only) | *(empty)* |
+| `HINDSIGHT_BANK_PREFIX` | Per-organisation bank prefix | `recallops` |
+| `ATHRIX_DB_PATH` | SQLite file location | `athrix.db` |
+| `LLM_MODE` | Optional Groq layer: `disabled` or `groq` | `disabled` |
+| `GROQ_API_KEY` | Your Groq key (only if LLM enabled) | *(empty)* |
+| `GROQ_MODEL` | Groq model name | `openai/gpt-oss-120b` |
+| `SEED_EMAIL` / `SEED_PASSWORD` | Laptop seeding only; read from the terminal environment by `scripts/seed.py`, not from `.env` | *(empty)* |
+
+Full list with security, MFA and SSO options: `.env.example` and
+`docs/setup-keys.md`. No database account or URL is needed.
 
 ## Go real (manual, in order)
 
@@ -306,10 +371,54 @@ Router are limited integration; ATHRIX Connect and One-Click Demo
 are demonstration-only; cross-company sharing is
 disabled/not implemented.
 
-Release commit: `<final-release-commit>` (placeholder at
-packaging time; the confirmed SHA is recorded in
-`ATHRIX-final-test-report.md` delivered with the release zips).
+Release proof recorded at commit `2ab6db62` on `main`.
 Binary icon files (`desktop/athrix.ico`, `desktop/athrix.png`) and
 `.github/workflows/build-desktop.yml` are included in the release
 zips; the GitHub snapshot push carries text files only, so those
 three files are zip-only in this release process.
+
+## Folder Structure
+
+```text
+ATHRIX/
+├── recallops/     FastAPI backend: analysis, memory adapter, stores,
+│                  SHIELD, platform/enterprise modules, MFA, SSO
+├── dist/          Frontend (hash SPA, no build step, no secrets)
+├── desktop/       Windows desktop launcher and installer scripts
+├── docs/          Architecture, Hindsight use, API contract, demo
+│                  scripts, deployment and submission documents
+│                  (docs/assets/ holds the diagrams above)
+├── evidence/      Redacted verification records and test evidence
+├── fixtures/      Labelled synthetic demo data
+├── scripts/       Seed, Hindsight verification, backup/restore tools
+├── tests/         pytest suite (463 tests)
+├── app.py         Application entry point
+├── run.bat        Windows local run
+├── run.sh         Linux/macOS local run
+└── .env.example   Environment template (placeholders only)
+```
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep the project's honesty
+rules: mock/simulated behaviour stays visibly labelled, no feature is
+claimed beyond its evidence, tests accompany behaviour changes
+(`python -m pytest -q`), and no secret, `.env`, database file or real
+user data is ever committed. Coding agents were used in building ATHRIX;
+contributors should review and be able to explain their changes.
+
+## License
+
+No license has been selected yet, so default copyright applies and the
+code is shared for hackathon review. The team will add a license file
+once they agree on terms — please ask before reusing the code beyond
+review.
+
+## Author
+
+Built by **Team PROJECT K** for HackwithHyderabad 4.0:
+
+- Dasari Sumith — Team Leader
+- Mohammad Rehan Ali — [GitHub](https://github.com/alimohammedrehan06-wq) ·
+  [Dev.to](https://dev.to/mohammed_rehan_ali/why-hindsight-needs-outcomes-not-just-incident-reports-2129)
+- G. Sree Satvik Reddy

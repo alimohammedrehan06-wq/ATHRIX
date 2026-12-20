@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+<rect width="1920" height="1080" fill="#F7F4EE"/>
+<rect width="1920" height="132" fill="#1B2A4A"/>
+<rect y="132" width="1920" height="6" fill="#7A1F2B"/>
+<text x="70" y="58" font-family="'Liberation Sans', Arial, sans-serif" font-size="26" fill="#C9A86A" font-weight="bold" letter-spacing="6" text-anchor="start">ATHRIX</text>
+<text x="70" y="106" font-family="Georgia, 'Liberation Serif', serif" font-size="44" fill="#FFFFFF" font-weight="bold" text-anchor="start">System architecture</text>
+<text x="1370" y="104" font-family="'Liberation Sans', Arial, sans-serif" font-size="24" fill="#C7CEDD" text-anchor="start">Persistent incident memory, honestly labelled</text>
+<line x1="70" y1="1016" x2="1850" y2="1016" stroke="#B9BDC7" stroke-width="2"/>
+<text x="70" y="1051" font-family="'Liberation Sans', Arial, sans-serif" font-size="21" fill="#5A6270" font-style="italic" text-anchor="start">Keys stay server-side. Mock mode is a local stand-in and is never presented as Hindsight.</text>
+<rect x="70" y="300" width="300" height="190" rx="10" fill="#ECE7DC" stroke="#1B2A4A" stroke-width="3"/>
+<text x="94" y="338" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Engineer</text>
+<line x1="94" y1="354" x2="346" y2="354" stroke="#B9BDC7" stroke-width="2"/>
+<text x="94" y="388" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Reports symptoms,</text>
+<text x="94" y="419" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">confirms outcomes,</text>
+<text x="94" y="450" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">approves every fix.</text>
+<rect x="470" y="300" width="340" height="190" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="494" y="338" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Web interface</text>
+<line x1="494" y1="354" x2="786" y2="354" stroke="#B9BDC7" stroke-width="2"/>
+<text x="494" y="388" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Guided symptom intake</text>
+<text x="494" y="419" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Overview · Memory Centre</text>
+<text x="494" y="450" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#7A1F2B" font-weight="bold" text-anchor="start">No secrets in the browser</text>
+<rect x="910" y="270" width="380" height="250" rx="10" fill="#E3E8F0" stroke="#1B2A4A" stroke-width="3"/>
+<text x="934" y="308" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">FastAPI API</text>
+<line x1="934" y1="324" x2="1266" y2="324" stroke="#B9BDC7" stroke-width="2"/>
+<text x="934" y="358" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Validation &amp; guardrails</text>
+<text x="934" y="389" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Redaction before retain</text>
+<text x="934" y="420" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Organisation-scoped access</text>
+<text x="934" y="451" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Outcome state machine</text>
+<rect x="1390" y="180" width="460" height="170" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="1414" y="218" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Deterministic analysis</text>
+<line x1="1414" y1="234" x2="1826" y2="234" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1414" y="268" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Evidence thresholds, hypothesis</text>
+<text x="1414" y="299" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">scoring, dangerous-fix guardrails.</text>
+<rect x="1390" y="385" width="460" height="170" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="1414" y="423" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">SQLite structured records</text>
+<line x1="1414" y1="439" x2="1826" y2="439" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1414" y="473" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Incidents, actions, outcomes,</text>
+<text x="1414" y="504" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">audit — organisation-scoped.</text>
+<rect x="910" y="600" width="380" height="190" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="934" y="638" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Memory provider</text>
+<line x1="934" y1="654" x2="1266" y2="654" stroke="#B9BDC7" stroke-width="2"/>
+<text x="934" y="688" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">One adapter, two modes.</text>
+<text x="934" y="719" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Server-side calls only.</text>
+<rect x="1390" y="590" width="460" height="165" rx="10" fill="#F3E4E6" stroke="#7A1F2B" stroke-width="3"/>
+<text x="1414" y="628" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#7A1F2B" font-weight="bold" text-anchor="start">Hindsight memory bank</text>
+<rect x="1664" y="602" width="158" height="30" rx="8" fill="#7A1F2B"/>
+<text x="1676" y="623" font-family="'Liberation Sans', Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="bold" text-anchor="start">REAL MEMORY</text>
+<line x1="1414" y1="644" x2="1826" y2="644" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1414" y="678" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">One bank per organisation.</text>
+<text x="1414" y="709" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" font-weight="bold" text-anchor="start">Retain · Recall · Reflect</text>
+<rect x="1390" y="785" width="460" height="165" rx="10" fill="#F5EBD7" stroke="#8A5A12" stroke-width="3"/>
+<text x="1414" y="823" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#8A5A12" font-weight="bold" text-anchor="start">Mock TF-IDF (local)</text>
+<rect x="1743" y="797" width="79" height="30" rx="8" fill="#7A1F2B"/>
+<text x="1755" y="818" font-family="'Liberation Sans', Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="bold" text-anchor="start">MOCK</text>
+<line x1="1414" y1="839" x2="1826" y2="839" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1414" y="873" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Lexical ranking for offline use.</text>
+<text x="1414" y="904" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#7A1F2B" font-weight="bold" text-anchor="start">NOT Hindsight — bannered in UI</text>
+<rect x="440" y="640" width="370" height="170" rx="10" fill="#FFFFFF" stroke="#5A6270" stroke-width="3" stroke-dasharray="10 7"/>
+<text x="464" y="678" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#5A6270" font-weight="bold" text-anchor="start">Optional LLM</text>
+<rect x="665" y="652" width="117" height="30" rx="8" fill="#5A6270"/>
+<text x="677" y="673" font-family="'Liberation Sans', Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="bold" text-anchor="start">OPTIONAL</text>
+<line x1="464" y1="694" x2="786" y2="694" stroke="#B9BDC7" stroke-width="2"/>
+<text x="464" y="728" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Evidence-only leads.</text>
+<text x="464" y="759" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#5A6270" font-style="italic" text-anchor="start">Disabled by default.</text>
+<line x1="370" y1="395" x2="470" y2="395" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="470,395 454,402 454,388" fill="#1B2A4A"/>
+<line x1="810" y1="395" x2="910" y2="395" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="910,395 894,402 894,388" fill="#1B2A4A"/>
+<rect x="795" y="327" width="129" height="32" rx="6" fill="#F7F4EE"/>
+<text x="803" y="349" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#1B2A4A" font-weight="bold" text-anchor="start">same-origin</text>
+<rect x="835" y="353" width="50" height="32" rx="6" fill="#F7F4EE"/>
+<text x="843" y="375" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#1B2A4A" font-weight="bold" text-anchor="start">/api</text>
+<line x1="1290" y1="340" x2="1390" y2="265" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="1390,265 1381,281 1372,269" fill="#1B2A4A"/>
+<line x1="1290" y1="450" x2="1390" y2="470" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="1390,470 1372,474 1375,460" fill="#1B2A4A"/>
+<line x1="1100" y1="520" x2="1100" y2="600" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="1100,600 1093,584 1107,584" fill="#1B2A4A"/>
+<line x1="1290" y1="640" x2="1390" y2="640" stroke="#7A1F2B" stroke-width="4"/>
+<polygon points="1390,640 1374,647 1374,633" fill="#7A1F2B"/>
+<rect x="1287" y="574" width="106" height="32" rx="6" fill="#F7F4EE"/>
+<text x="1295" y="596" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#7A1F2B" font-weight="bold" text-anchor="start">hindsight</text>
+<rect x="1305" y="600" width="69" height="32" rx="6" fill="#F7F4EE"/>
+<text x="1313" y="622" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#7A1F2B" font-weight="bold" text-anchor="start">mode</text>
+<line x1="1290" y1="745" x2="1390" y2="855" stroke="#8A5A12" stroke-width="4"/>
+<polygon points="1390,855 1374,848 1384,838" fill="#8A5A12"/>
+<rect x="1278" y="766" width="68" height="32" rx="6" fill="#F7F4EE"/>
+<text x="1286" y="788" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#8A5A12" font-weight="bold" text-anchor="start">mock</text>
+<rect x="1277" y="792" width="69" height="32" rx="6" fill="#F7F4EE"/>
+<text x="1285" y="814" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#8A5A12" font-weight="bold" text-anchor="start">mode</text>
+<line x1="810" y1="725" x2="910" y2="700" stroke="#5A6270" stroke-width="4" stroke-dasharray="12 8"/>
+<polygon points="910,700 896,711 892,697" fill="#5A6270"/>
+<rect x="823" y="642" width="75" height="32" rx="6" fill="#F7F4EE"/>
+<text x="831" y="665" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#5A6270" font-weight="bold" text-anchor="start">only if</text>
+<rect x="814" y="668" width="92" height="32" rx="6" fill="#F7F4EE"/>
+<text x="822" y="691" font-family="'Liberation Sans', Arial, sans-serif" font-size="20" fill="#5A6270" font-weight="bold" text-anchor="start">enabled</text>
+<text x="70" y="1075" font-family="Arial, sans-serif" font-size="22" fill="#7A1F2B" font-weight="bold">Final: Sentinel · Autopilot · Trust · Uncertainty · Memory Governance · 463 tests</text></svg>

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+<rect width="1920" height="1080" fill="#F7F4EE"/>
+<rect width="1920" height="132" fill="#1B2A4A"/>
+<rect y="132" width="1920" height="6" fill="#7A1F2B"/>
+<text x="70" y="58" font-family="'Liberation Sans', Arial, sans-serif" font-size="26" fill="#C9A86A" font-weight="bold" letter-spacing="6" text-anchor="start">ATHRIX</text>
+<text x="70" y="106" font-family="Georgia, 'Liberation Serif', serif" font-size="44" fill="#FFFFFF" font-weight="bold" text-anchor="start">How ATHRIX uses Hindsight</text>
+<text x="1227" y="104" font-family="'Liberation Sans', Arial, sans-serif" font-size="24" fill="#C7CEDD" text-anchor="start">Retain consequences · Recall leads · Reflect with citations</text>
+<line x1="70" y1="1016" x2="1850" y2="1016" stroke="#B9BDC7" stroke-width="2"/>
+<text x="70" y="1051" font-family="'Liberation Sans', Arial, sans-serif" font-size="21" fill="#5A6270" font-style="italic" text-anchor="start">If memory is unavailable, ATHRIX says so — memory_unavailable, never a fake fallback.</text>
+<text x="70" y="190" font-family="'Liberation Sans', Arial, sans-serif" font-size="24" fill="#7A1F2B" font-weight="bold" text-anchor="start">RETAIN — only what an engineer confirmed</text>
+<rect x="70" y="210" width="400" height="200" rx="10" fill="#F3E4E6" stroke="#7A1F2B" stroke-width="3"/>
+<text x="94" y="248" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#7A1F2B" font-weight="bold" text-anchor="start">Outcome confirmation gate</text>
+<line x1="94" y1="264" x2="446" y2="264" stroke="#B9BDC7" stroke-width="2"/>
+<text x="94" y="298" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Suggested / Attempted:</text>
+<text x="94" y="329" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#7A1F2B" font-weight="bold" text-anchor="start">never retained</text>
+<text x="94" y="360" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Verified · Failed · Inconclusive:</text>
+<text x="94" y="391" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">engineer-confirmed only.</text>
+<rect x="580" y="210" width="400" height="200" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="604" y="248" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Redact &amp; enrich</text>
+<line x1="604" y1="264" x2="956" y2="264" stroke="#B9BDC7" stroke-width="2"/>
+<text x="604" y="298" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Secrets stripped first.</text>
+<text x="604" y="329" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Full story: symptoms, fix,</text>
+<text x="604" y="360" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">outcome, root cause,</text>
+<text x="604" y="391" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">“do not repeat”.</text>
+<rect x="1090" y="210" width="400" height="200" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="1114" y="248" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Retain</text>
+<line x1="1114" y1="264" x2="1466" y2="264" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1114" y="298" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Stable document_id per</text>
+<text x="1114" y="329" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">memory — re-retaining is an</text>
+<text x="1114" y="360" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">upsert, never a duplicate.</text>
+<text x="1114" y="391" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Metadata + tags attached.</text>
+<rect x="1580" y="210" width="270" height="200" rx="10" fill="#E3E8F0" stroke="#1B2A4A" stroke-width="3"/>
+<text x="1604" y="246" font-family="'Liberation Sans', Arial, sans-serif" font-size="25" fill="#1B2A4A" font-weight="bold" text-anchor="start">Per-org bank</text>
+<line x1="1604" y1="264" x2="1826" y2="264" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1604" y="298" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">One Hindsight bank</text>
+<text x="1604" y="329" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">per organisation.</text>
+<text x="1604" y="360" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Cross-service</text>
+<text x="1604" y="391" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">memory.</text>
+<line x1="470" y1="310" x2="580" y2="310" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="580,310 564,317 564,303" fill="#1B2A4A"/>
+<line x1="980" y1="310" x2="1090" y2="310" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="1090,310 1074,317 1074,303" fill="#1B2A4A"/>
+<line x1="1490" y1="310" x2="1580" y2="310" stroke="#7A1F2B" stroke-width="4"/>
+<polygon points="1580,310 1564,317 1564,303" fill="#7A1F2B"/>
+<text x="70" y="500" font-family="'Liberation Sans', Arial, sans-serif" font-size="24" fill="#1B2A4A" font-weight="bold" text-anchor="start">RECALL &amp; REFLECT — when the next incident arrives</text>
+<rect x="70" y="520" width="400" height="210" rx="10" fill="#ECE7DC" stroke="#1B2A4A" stroke-width="3"/>
+<text x="94" y="558" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">New incident</text>
+<line x1="94" y1="574" x2="446" y2="574" stroke="#B9BDC7" stroke-width="2"/>
+<text x="94" y="608" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Service, symptoms, recent</text>
+<text x="94" y="639" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">change, error signatures —</text>
+<text x="94" y="670" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">not raw log dumps.</text>
+<rect x="580" y="520" width="400" height="210" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="604" y="558" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Recall</text>
+<line x1="604" y1="574" x2="956" y2="574" stroke="#B9BDC7" stroke-width="2"/>
+<text x="604" y="608" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Hindsight ranking trusted</text>
+<text x="604" y="639" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">as returned — no keyword</text>
+<text x="604" y="670" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">gate discards matches.</text>
+<text x="604" y="701" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" font-weight="bold" text-anchor="start">Ranked leads, with scores.</text>
+<rect x="1090" y="520" width="400" height="210" rx="10" fill="#FFFFFF" stroke="#1B2A4A" stroke-width="3"/>
+<text x="1114" y="558" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#1B2A4A" font-weight="bold" text-anchor="start">Evidence mapping</text>
+<line x1="1114" y1="574" x2="1466" y2="574" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1114" y="608" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Facts mapped back to</text>
+<text x="1114" y="639" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">structured records before</text>
+<text x="1114" y="670" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">they are cited. Unmapped</text>
+<text x="1114" y="701" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">facts are not evidence.</text>
+<rect x="1580" y="520" width="270" height="210" rx="10" fill="#E2EDE5" stroke="#2E5E43" stroke-width="3"/>
+<text x="1604" y="556" font-family="'Liberation Sans', Arial, sans-serif" font-size="25" fill="#2E5E43" font-weight="bold" text-anchor="start">Reflect</text>
+<line x1="1604" y1="574" x2="1826" y2="574" stroke="#B9BDC7" stroke-width="2"/>
+<text x="1604" y="608" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Answer shown with</text>
+<text x="1604" y="639" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">its citations</text>
+<text x="1604" y="670" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">(based_on facts).</text>
+<text x="1604" y="701" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" font-weight="bold" text-anchor="start">Possible lead, not proof.</text>
+<line x1="470" y1="625" x2="580" y2="625" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="580,625 564,632 564,618" fill="#1B2A4A"/>
+<line x1="980" y1="625" x2="1090" y2="625" stroke="#1B2A4A" stroke-width="4"/>
+<polygon points="1090,625 1074,632 1074,618" fill="#1B2A4A"/>
+<line x1="1490" y1="625" x2="1580" y2="625" stroke="#2E5E43" stroke-width="4"/>
+<polygon points="1580,625 1564,632 1564,618" fill="#2E5E43"/>
+<rect x="580" y="790" width="760" height="150" rx="10" fill="#F5EBD7" stroke="#8A5A12" stroke-width="3"/>
+<text x="604" y="828" font-family="'Liberation Sans', Arial, sans-serif" font-size="27" fill="#8A5A12" font-weight="bold" text-anchor="start">When memory cannot be reached</text>
+<line x1="604" y1="844" x2="1316" y2="844" stroke="#B9BDC7" stroke-width="2"/>
+<text x="604" y="878" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">Explicit memory_unavailable error. No silent switch to mock,</text>
+<text x="604" y="909" font-family="'Liberation Sans', Arial, sans-serif" font-size="22" fill="#23272F" text-anchor="start">no invented reflection, no fabricated history.</text>
+<line x1="780" y1="730" x2="860" y2="790" stroke="#8A5A12" stroke-width="4" stroke-dasharray="12 8"/>
+<polygon points="860,790 842,786 851,774" fill="#8A5A12"/>
+<text x="70" y="1075" font-family="Arial, sans-serif" font-size="22" fill="#7A1F2B" font-weight="bold">Final: Sentinel · Autopilot · Trust · Uncertainty · Memory Governance · 463 tests</text></svg>
