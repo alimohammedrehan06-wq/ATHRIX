@@ -20,7 +20,15 @@ primary_region = "sin"
   PORT = "8000"
   ATHRIX_ENV = "production"
   ATHRIX_DB_PATH = "/data/athrix.db"
-  ATHRIX_ALLOW_SIGNUP = "1"
+  # Fail-closed (SEC-07): sign-up closed. Temporarily
+  # `fly secrets set ATHRIX_ALLOW_SIGNUP=1` to create the first
+  # account, then unset it / set back to "0".
+  ATHRIX_ALLOW_SIGNUP = "0"
+  ATHRIX_COOKIE_SECURE = "1"
+  # Trusted proxy (SEC-10): forwarded headers honoured only from
+  # this exact IP/CIDR (default loopback = ignore, fail-closed).
+  # Set to Fly's proxy address only if verified — never "*".
+  ATHRIX_FORWARDED_ALLOW_IPS = "127.0.0.1"
   MEMORY_MODE = "mock"
   HINDSIGHT_BASE_URL = "https://api.hindsight.ai"
   HINDSIGHT_BANK_PREFIX = "recallops"

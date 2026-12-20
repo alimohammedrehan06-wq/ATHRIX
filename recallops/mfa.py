@@ -89,6 +89,14 @@ def _key(db_path):
             return hashlib.sha256(b"project-k-mfa-v1\x00" + raw).digest()
     except OSError:
         pass
+    if os.getenv("ATHRIX_ENV", "").strip().lower() in (
+            "production", "hosted", "prod"):
+        # SEC-12 fail closed: hosted MFA key must come from a
+        # secrets manager, never a new file beside the database.
+        raise RuntimeError(
+            "ATHRIX_MFA_ENCRYPTION_KEY must be set in production "
+            "(secrets manager); refusing to create a key file "
+            "beside the database")
     raw = secrets.token_bytes(32)
     fd = os.open(key_file, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     try:

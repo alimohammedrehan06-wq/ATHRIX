@@ -1,4 +1,7 @@
-# Pinned direct dependencies (Python 3.12). hindsight-client is included
+# Pinned direct dependencies (Python 3.12) — SOURCE pins only.
+# Hosted/Docker installs use requirements.lock (full transitive
+# closure, --require-hashes; SEC-12). After changing any pin here,
+# regenerate requirements.lock and re-run pip-audit before deploy. hindsight-client is included
 # so MEMORY_MODE=hindsight works without a rebuild surprise; its
 # signatures were verified against 1.3.2, but NO live call has been made
 # from this repo yet (no keys). No database driver: SQLite is stdlib.

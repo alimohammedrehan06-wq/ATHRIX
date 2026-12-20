@@ -6,16 +6,15 @@
 > Formal classic UI, human-in-the-loop (`auto_execute: false`),
 > Hindsight is the mandatory experience-memory core, and
 > `MEMORY_MODE=mock` is bannered TF-IDF — **NOT Hindsight**. Simulated
-> seed/demo data is labelled simulated. Test count for this build:
-> **387 tests** (do not
-> quote an older count as current). Pattern ML remains advisory only:
+> seed/demo data is labelled simulated. Test count: see `../IMPLEMENTATION_REPORT.md` for the final count
+> (do not quote an older count as current). Pattern ML remains advisory only:
 > 98.19% synthetic held-out accuracy across 32 categories, caveated in
 > `ml-pattern-model.md` — not real-world accuracy, and not a
 > substitute for Hindsight memory.
 
 This document is the feature contract for the advanced build. The
 endpoint list here is mirrored, with auth/scopes, in
-`API_CONTRACT.md`; the storage contract (schema v5, 25 tables) is in
+`API_CONTRACT.md`; the storage contract (schema v8, 49 tables) is in
 `database.md`; the memory contract is in `hindsight-use.md`; the
 security contract is in `../SECURITY.md`. If the shipped code and this
 document disagree, the code wins and this document must be corrected
@@ -419,7 +418,7 @@ Pre-seeded simulated org, labels visible, memory mode stated.
    recalled as a warning/lead.
 6. (2:45–3:00) Close on honesty: simulated data, human-in-the-loop,
    pattern ML advisory at 98.19% synthetic held-out across 32
-   categories (caveated), 387 tests, mock is never
+   categories (caveated), test count (see `../IMPLEMENTATION_REPORT.md` for the final count), mock is never
    Hindsight. "We don't remember incidents. We remember which
    fixes failed — and which runbooks worked."
 
@@ -452,9 +451,8 @@ SLA/command beats, are in `demo-scripts.md`.
 
 ## Implementation report — SHIELD / SELF-HEAL / FUTUREGUARD naming layer
 
-Test count for this build: **387 tests** (327 was the
-pre-naming-layer count; replace 387 with the coordinator's
-final full-suite count before quoting it anywhere).
+Test count: see `../IMPLEMENTATION_REPORT.md` for the final count (327 was the pre-naming-layer count and 387
+the advanced-build count; both historical, neither current).
 
 **Completed (frontend + docs naming layer):**
 

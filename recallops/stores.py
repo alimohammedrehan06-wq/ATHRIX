@@ -1087,8 +1087,8 @@ class SQLiteStore:
             "(SELECT id FROM sessions WHERE user_id=? "
             "ORDER BY id DESC LIMIT 4)", (user["id"], user["id"]))
         org = self._org(conn, user["organisation_id"])
-        # Org MFA policy: login still succeeds (no harsh lockout of an
-        # existing demo), but the client is told enrolment is required.
+        # Org MFA policy (SEC-01): session is enrolment-restricted by
+        # the API middleware until MFA is enabled; see session_access.
         return {"token": self._new_session(conn, user["id"], user_agent),
                 "user": self._public_user(user),
                 "organisation": org,
@@ -1396,6 +1396,77 @@ class SQLiteStore:
                         "challenge_token": self._new_mfa_challenge(
                             conn, user["id"])}
             return self._session_result(conn, user)
+
+    def session_access(self, token):
+        """Role + MFA-policy state for a session, or None if invalid.
+        Used by the API middleware to enforce MFA-required enrolment
+        restriction and RBAC centrally (SEC-01/SEC-02)."""
+        if not token:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT u.role, u.mfa_enabled, o.mfa_required AS org_mfa, "
+                "s.id AS sid, s.last_seen_at, s.created_at "
+                "FROM sessions s JOIN users u ON u.id=s.user_id "
+                "JOIN organisations o ON o.id=u.organisation_id "
+                "WHERE s.token_hash=? AND s.expires_at>?",
+                (_token_hash(token), now_iso())).fetchone()
+            if row is None:
+                return None
+            # SEC-14 idle timeout (hosted: ATHRIX_SESSION_IDLE_MINUTES)
+            try:
+                idle_min = int(os.getenv(
+                    "ATHRIX_SESSION_IDLE_MINUTES", "0") or 0)
+            except ValueError:
+                idle_min = 0
+            last = row["last_seen_at"] or row["created_at"]
+            if idle_min > 0 and last:
+                from datetime import datetime as _dt
+                try:
+                    seen = _dt.fromisoformat(
+                        last.replace("Z", "+00:00"))
+                    age = (datetime.now(timezone.utc)
+                           - seen).total_seconds()
+                except ValueError:
+                    age = 0
+                if age > idle_min * 60:
+                    with self._connect(write=True) as w:
+                        w.execute("DELETE FROM sessions WHERE id=?",
+                                  (row["sid"],))
+                    return None
+            # touch last_seen at most once a minute
+            try:
+                from datetime import datetime as _dt2
+                seen2 = _dt2.fromisoformat(
+                    (last or "").replace("Z", "+00:00"))
+                stale = (datetime.now(timezone.utc)
+                         - seen2).total_seconds() > 60
+            except Exception:
+                stale = True
+            if stale:
+                try:
+                    with self._connect(write=True) as w:
+                        w.execute(
+                            "UPDATE sessions SET last_seen_at=? "
+                            "WHERE id=?", (now_iso(), row["sid"]))
+                except Exception:
+                    pass
+            return {"role": row["role"] or "member",
+                    "mfa_enabled": bool(row["mfa_enabled"]),
+                    "org_mfa_required": bool(row["org_mfa"])}
+
+    def audit_event(self, token, action, detail=""):
+        """SEC-09: audit row for mutations the core timeline does
+        not cover (enterprise/platform/demo). Best-effort caller."""
+        with self._connect(write=True) as conn:
+            u = self._user(conn, token)
+            conn.execute(
+                "INSERT INTO audit (organisation_id, user_id, "
+                "actor_name, actor_email, action, detail, event_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (u["organisation_id"], u["id"], u["name"],
+                 u["email"], action[:100], detail[:300], now_iso()))
+            return {"ok": True}
 
     @staticmethod
     def _user(conn, token):
@@ -2366,9 +2437,9 @@ class SQLiteStore:
                 f"mfa_required={new_mfa} retention_days={new_ret}")
             return {"organisation_id": u["organisation_id"],
                     "mfa_required": new_mfa, "retention_days": new_ret,
-                    "note": ("Members without MFA will be flagged "
-                             "mfa_enrollment_required at login; they are "
-                             "not locked out." if new_mfa else None)}
+                    "note": ("Members without MFA are restricted to "
+                             "MFA enrolment (and logout) until they "
+                             "enrol." if new_mfa else None)}
 
     def retention_purge(self, token, dry_run=True, confirm=False):
         with self._connect(write=True) as conn:
@@ -2449,10 +2520,10 @@ class SQLiteStore:
                 self._require_role(u, ("owner", "admin"))
                 return [dict(r) for r in conn.execute(
                     "SELECT * FROM audit WHERE organisation_id=? "
-                    "ORDER BY id", (oid,))]
+                    "ORDER BY id LIMIT 5001", (oid,))]
             return [normalise_incident(r) for r in conn.execute(
                 "SELECT * FROM incidents WHERE organisation_id=? "
-                "ORDER BY id", (oid,))]
+                "ORDER BY id LIMIT 5001", (oid,))]
 
     # ---- API keys + webhook ingest ----
 

@@ -1,17 +1,23 @@
-ATHRIX desktop for Windows
-=============================
-1. Double-click "Install-ATHRIX.bat" (one time; downloads Python runtime
-   and components, needs internet once). No VS Code needed.
-2. Double-click the ATHRIX shortcut created on your Desktop.
-3. Your browser opens the app. Sign up and start.
-   Keep the small console window open; close it to stop the app.
+ATHRIX 2.0.0 desktop for Windows
+==================================
+1. Extract this zip fully first (right-click > Extract All).
+   Do not run the installer from inside the zip.
+2. Double-click Install-ATHRIX.bat. It gracefully closes the old ATHRIX,
+   backs up your database/settings, installs 2.0.0, creates the
+   'ATHRIX 2.0.0' Desktop shortcut, and starts the new version.
+   First install downloads a checksum-verified Python runtime and
+   components (internet needed once; upgrades need it for components).
+3. If the browser still shows the old screen, press Ctrl+F5 once.
+4. Keep the small console window open; close it (or Ctrl+C) to stop.
 
-API keys / live Hindsight: edit %LOCALAPPDATA%\ATHRIX\settings.env
-(set MEMORY_MODE=hindsight and HINDSIGHT_API_KEY=your-key), save, restart.
-Never share that file. No keys are included in this download.
+Your data and API-key settings stay in %LOCALAPPDATA%\ATHRIX
+(settings.env). No keys are included in this download. Never share
+settings.env or the backups folder - both may contain API keys.
 
-Prefer a real installer? Download ATHRIX-Setup.exe from
-https://github.com/alimohammedrehan06-wq/ATHRIX/releases
-(Unsigned: SmartScreen -> More info -> Run anyway.)
-Uninstall: delete %LOCALAPPDATA%\Programs\ATHRIX and the shortcut.
-Your data stays in %LOCALAPPDATA%\ATHRIX until you delete it.
+Backup/rollback: before upgrading, the installer saves
+%LOCALAPPDATA%\ATHRIX\backups\pre-upgrade-<date-time>. If 2.0.0 does not
+work, run Rollback-ATHRIX.bat (in app\desktop) to restore the previous
+app and that backup. Note: an older app refuses a newer database, so
+rollback restores the backed-up database together with the old app.
+
+Unsigned build: Windows SmartScreen may warn - More info > Run anyway.

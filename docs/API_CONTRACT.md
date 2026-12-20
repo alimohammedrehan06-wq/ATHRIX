@@ -5,6 +5,22 @@ Team Leader, Mohammad Rehan Ali, G. Sree Satvik Reddy. Codename RecallOps;
 the Python package is still `recallops` (renaming would break Hindsight
 bank/document ids and docs for no benefit).
 
+**Current state:** schema v8, 49 tables; **142 routes** (66 GET,
+72 POST, 4 DELETE) in `recallops/main.py`. Sections below that say
+"still 24 backend routes" or "(schema v5/v6/v7)" describe the phase
+that introduced those endpoints and are historical, not current
+totals. Version identity: user-facing desktop release **ATHRIX 2.0
+(2.0.0)**; internal API `VERSION` is `2.0.0`;
+pattern-ML model `pattern-ml-2.0.0` — distinct identifiers, do not
+conflate them. Browser sessions are **cookie-only** (HttpOnly session
+cookie; the token is not returned to or stored by browser JavaScript);
+non-browser API clients use their own credential as documented.
+Viewer role is read-only; members cannot export, run Self-Heal
+recovery, or seed demo data (admin/owner gates); Autopilot runs
+require owner/admin approval before steps complete; redaction
+endpoints are typed/validated like every other endpoint. Bootstrap
+and export responses are capped (bounded rows, truncation reported).
+
 Examples below were captured from the actual code and trimmed; the
 structured store is persistent local SQLite (`data_mode: "sqlite"`,
 `ATHRIX_DB_PATH`, default `athrix.db`) and memory examples are
@@ -16,9 +32,11 @@ Groq verification is claimed. Mock is never Hindsight. Check `banner`,
 
 ## Rules for the frontend (Roles A/B)
 
-- One central API client. Auth: `Authorization: Bearer <token>` from
-  signup/login; passwords are pbkdf2 hashes and session tokens are stored
-  hashed in SQLite. No Hindsight/Groq secret ever reaches the browser.
+- One central API client. Browser auth is the HttpOnly session cookie
+  only (cookie-only for the browser; JavaScript never holds the token),
+  with CSRF double-submit on mutations. Passwords are pbkdf2 hashes and
+  session tokens are stored hashed in SQLite. No Hindsight/Groq secret
+  ever reaches the browser.
 - **Never poll.** Load `GET /api/config` + `GET /api/bootstrap` and reuse
   bootstrap for dashboard, history, analytics, Memory Centre lists and
   incident detail basics. Call `/analysis`, `/memory/recall` or
@@ -117,7 +135,7 @@ Hindsight calls happen only in `MEMORY_MODE=hindsight`.
 | POST `/api/memory/reflect` | ✓ | recall+reflect | Memory Centre reflect |
 | POST `/api/deploys/risk-check` | ✓ | recall | proactive risk |
 | GET `/api/benchmark` | ✓ | 26× recall/reflect in Hindsight mode | simulated benchmark |
-| POST `/api/seed-demo` | ✓ | – | idempotent bulk seed |
+| POST `/api/seed-demo` | admin/owner | – | idempotent bulk seed; members/viewers cannot seed |
 | GET `/api/ml/model` | ✓ | – | pattern-model metadata + synthetic metrics |
 | POST `/api/ml/predict` | ✓ | – | advisory pattern prediction |
 | GET `/api/incidents?limit&offset&status` | ✓ | – | paginated, newest first |
@@ -133,7 +151,7 @@ the verification.
 
 ```json
 {"ok": true, "product": "ATHRIX", "codename": "RecallOps",
- "version": "1.3.0-athrix-formal", "data_mode": "sqlite", "memory_mode": "mock",
+ "version": "2.0.0", "data_mode": "sqlite", "memory_mode": "mock",
  "backend": {"status": "up", "verified": true, "note": "This response itself is the check."},
  "data": {"mode": "sqlite", "configured": true, "verified": true,
           "note": "Real persistent local SQLite database, checked by this request. Structured records survive a backend restart; it is not a substitute for Hindsight memory."},
@@ -396,7 +414,8 @@ live memories); scenario incidents are simulated.
 This section is authoritative where it extends the examples above. All
 shapes were checked against `recallops/main.py`, `recallops/llm.py`,
 `recallops/memory.py`, `recallops/stores.py` and the new tests. No new
-routes were added (still 24 backend routes).
+routes were added (still 24 backend routes at that phase — historical;
+current total is 142, see the current-state note at the top).
 
 - **Correlation IDs:** every response carries `X-Request-ID` (an incoming
   safe value is echoed, otherwise one is generated); every error body
@@ -482,7 +501,7 @@ routes were added (still 24 backend routes).
   rejected. Signup email shape is validated; passwords are never
   whitespace-stripped.
 
-## Advanced build endpoints (schema v5)
+## Advanced build endpoints (introduced at schema v5; current schema v8)
 
 Contract summary in `advanced-features.md`; this section is
 authoritative for auth/scopes and error semantics. General rules
@@ -527,14 +546,14 @@ minimal response.
 | POST `/api/api-keys` | session (admin+) | – | `{name, scopes[], expires_at?}`; secret returned **once** in this response only |
 | POST `/api/api-keys/{id}/rotate` | session (admin+) | – | new secret shown once; old secret revoked immediately (or after a short stated overlap if implemented — response says which) |
 | DELETE `/api/api-keys/{id}` | session (admin+) | – | revoke; immediate; audited |
-| POST `/api/redaction/preview` | session (member+) | – | `{text}` → `{redacted_text, masked:[{kind,count}]}`; stores/retains nothing; secret values never returned |
+| POST `/api/redaction/preview` | session (member+) | – | typed/validated body; `{text}` → `{redacted_text, masked:[{kind,count}]}`; stores/retains nothing; secret values never returned |
 | GET `/api/notifications` | session | – | own notifications, paginated, unread count |
 | POST `/api/notifications/{id}/read` | session | – | mark own notification read (other user's = 404) |
 | POST `/api/notifications/read-all` | session | – | mark all own read |
 | GET `/api/search?q=&type=` | session (viewer+) | – | org-scoped search over incidents/memories/runbooks/post-mortems; labels preserved; paginated |
 | GET/POST `/api/saved-views` | session | – | own saved filter sets |
 | PATCH/DELETE `/api/saved-views/{id}` | session | – | own views only |
-| GET `/api/exports/incidents.csv` · `/api/exports/incidents.json` | session (member+) | – | org-scoped export; audited; simulated labels included |
+| GET `/api/exports/incidents.csv` · `/api/exports/incidents.json` | session (admin+) | – | org-scoped export, row-capped; members cannot export; CSV cells formula-sanitised; audited; simulated labels included |
 | GET `/api/exports/memories.json` | session (admin+) | – | memories with provenance/simulated labels; audited |
 | GET `/api/audit?limit&offset&action&actor` | session (owner/admin) | – | read-only audit viewer; paginated; no mutation route exists |
 | GET `/api/auth/sessions` | session | – | own live sessions (created, last-seen, IP/device label, current flag); token hashes never returned |
@@ -553,7 +572,7 @@ webhook `event_id` payload conflict; 429 webhook/expensive-endpoint
 rate limit with `retryable: true`. A queued retain is not an error
 and not a success claim: responses carry `retain.queued` explicitly.
 
-## Master platform endpoints (schema v6)
+## Master platform endpoints (introduced at schema v6)
 
 See `docs/master-platform.md` for the full module map. All endpoints
 are authenticated and organisation-scoped; mutations require CSRF
@@ -577,7 +596,7 @@ are authenticated and organisation-scoped; mutations require CSRF
   `POST /api/autopilot/runs/{id}/approve` (owner/admin),
   `POST /api/autopilot/runs/{id}/steps/complete`
 
-## Enterprise expansion endpoints (schema v7)
+## Enterprise expansion endpoints (introduced at schema v7)
 
 See `docs/enterprise-expansion.md`. Authenticated, org-scoped:
 `/api/trust` (+decisions/challenge/outcome), `/api/governance`

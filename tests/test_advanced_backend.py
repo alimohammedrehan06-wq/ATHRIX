@@ -78,7 +78,7 @@ def test_schema_v7_forty_six_tables_and_ready():
     assert body["checks"]["database"]["table_count"] == 49
     assert body["checks"]["memory_config"]["is_hindsight"] is False
     assert "NOT Hindsight" in body["checks"]["memory_config"]["note"]
-    assert body["version"] == "4.0.0-athrix-enterprise"
+    assert body["version"] == "2.0.0"
     status = client.get("/api/service-status").json()
     assert status["ok"] is True
     assert status["database"]["table_count"] == 49
@@ -567,8 +567,20 @@ def test_org_settings_mfa_flag_and_retention_dry_run_purge():
     assert r.json()["mfa_required"] is True
     login = client.post("/api/auth/login", json={
         "email": email, "password": "password-1234"}).json()
-    # Flagged, not locked out.
+    # SEC-01: restricted enrolment-only session until MFA enrolled.
     assert login["token"] and login["mfa_enrollment_required"] is True
+    h2 = {"Authorization": f"Bearer {login['token']}"}
+    assert client.get("/api/bootstrap", headers=h2).status_code == 403
+    from recallops import mfa as _mfa
+    import time as _time
+    enr = client.post("/api/auth/mfa/enroll", headers=h2,
+                      json={"password": "password-1234"})
+    assert enr.status_code == 200, enr.text
+    code = _mfa.totp_at(enr.json()["secret"],
+                        int(_time.time() // 30))
+    assert client.post("/api/auth/mfa/confirm", headers=h2,
+                       json={"code": code}).status_code == 200
+    h = h2  # enrolled: full access restored
     # Backdate the resolved incident + its memory beyond retention.
     conn = db()
     conn.execute("UPDATE incidents SET created_at_text="

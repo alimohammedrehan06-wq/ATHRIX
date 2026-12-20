@@ -1,4 +1,4 @@
-# PyInstaller spec: pyinstaller desktop/ATHRIX.spec  (run on Windows for .exe)
+# ATHRIX 2.0.0 PyInstaller spec: pyinstaller desktop/ATHRIX.spec  (run on Windows for .exe)
 import os
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 a = Analysis(

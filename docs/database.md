@@ -6,16 +6,17 @@ only. Xano was dropped because it is not mandatory in the hackathon PDF.
 SQLite holds structured records only; it is **not** a substitute for
 Hindsight semantic memory.
 
-Schema version **5** (`PRAGMA user_version`, recorded in
-`schema_migrations`). Foreign keys on, WAL journal, busy timeout,
-`BEGIN IMMEDIATE` writes, transactions per operation, partial unique
-indexes backing idempotency keys. Migrations from schema v4 (16
-tables, the formal edition) are additive: new tables plus new
-columns on `incidents` (command/SLA state) and `organisations`
-(settings), so an existing `athrix.db` upgrades in place. A database
-newer than the build supports is refused, never silently downgraded.
+Schema version **8** (`PRAGMA user_version`, recorded in
+`schema_migrations`; `SCHEMA_VERSION = 8` in `recallops/stores.py`).
+Foreign keys on, WAL journal, busy timeout, `BEGIN IMMEDIATE` writes,
+transactions per operation, partial unique indexes backing
+idempotency keys. Migrations are additive (v4 formal edition, 16
+tables → v5 advanced build, 25 tables → v6 master platform → v7
+enterprise expansion → v8 final trust, **49 tables**), so an existing
+`athrix.db` upgrades in place. A database newer than the build
+supports is refused, never silently downgraded.
 
-## Tables (25)
+## Tables (49)
 
 Core identity and records (v4):
 
@@ -52,6 +53,18 @@ Advanced build (v5, +9):
 | `service_dependencies` | Team-declared dependency edges for blast radius |
 | `outbox` | Queued Hindsight retains (outcome/post-mortem lessons): payload reference, stable `document_id`, attempts, next-retry, last error, delivered reference |
 
+Master / enterprise / final-trust builds (v6–v8, +24): `autopilot_runs`,
+`autopilot_steps`, `backup_records`, `business_profiles`,
+`cost_observations`, `demo_runs`, `deployment_assessments`,
+`drift_observations`, `gameday_sessions`, `governance_policies`,
+`graph_edges`, `integrations`, `knowledge_imports`,
+`memory_corrections`, `predictions`, `quality_checks`,
+`restore_tests`, `router_decisions`, `security_events`,
+`shadow_observations`, `team_notes`, `team_tasks`, `trust_decisions`,
+`twin_scenarios`. (25 + 24 = 49; verify against `CREATE TABLE`
+statements in `recallops/stores.py` if this list and the code ever
+disagree — the code wins.)
+
 Tenant isolation is enforced server-side on every query; another
 organisation's record is a 404, never a 403. That includes the new
 tables: API keys, webhook events, runbooks, post-mortems,
@@ -75,7 +88,7 @@ notifications/saved views are additionally user-scoped.
 ```bash
 python scripts/backup_db.py            # backups/athrix-<timestamp>.db, verified
 python scripts/backup_db.py my.db      # explicit destination (refuses overwrite)
-python scripts/verify_backup.py backups/athrix-<timestamp>.db --expected-schema 5
+python scripts/verify_backup.py backups/athrix-<timestamp>.db --expected-schema 8
 ```
 
 `backup_db.py` uses SQLite's online backup API (consistent while the
@@ -95,4 +108,6 @@ violations; `GET /api/ready` is the coarse monitor-facing check.
 `{items, total, limit, offset, has_more}` (limit capped at 200).
 Audit, notifications, search and runbook lists follow the same
 shape. `/api/bootstrap` remains the one consolidated read the UI
-reuses.
+reuses, but it is **capped** (bounded collections with truncation
+reported, not an unbounded full-org dump); exports are likewise
+row-capped and admin-gated (see `../SECURITY.md`).

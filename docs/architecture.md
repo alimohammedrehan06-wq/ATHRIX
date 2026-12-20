@@ -90,7 +90,13 @@ Hash-routed SPA (`dist/api.js` central client, `dist/app.js`,
 incident detail, Memory Centre and memory item, history, analytics,
 tools (deploy risk/benchmark), settings, help, not-found. Backend
 endpoints and the Hindsight retain/recall/reflect mapping are in
-`API_CONTRACT.md` (24 routes). Visual layout NOT screenshot-verified (no
+`API_CONTRACT.md` (142 routes in the current build — 66 GET, 72 POST,
+4 DELETE in `recallops/main.py`; the original 24-route core is
+historical). Version identity: the user-facing desktop release is
+named **ATHRIX 2.0 (2.0.0)**; the internal API `VERSION` string is
+`2.0.0` and the pattern-ML model is
+`pattern-ml-2.0.0` — three different identifiers, not interchangeable
+in claims (coordinator to align if a single version is intended). Visual layout NOT screenshot-verified (no
 browser available).
 
 ```mermaid

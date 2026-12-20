@@ -5,7 +5,9 @@ Rule: no new feature while the current one has unresolved critical
 bugs, broken integrations or failing tests. Preserve completed
 modules; never sacrifice security/working functionality for count.
 
-Baseline: advanced build 387 tests, commit `68c91de7`, schema v5/25.
+Baseline (historical): advanced build 387 tests, commit `68c91de7`,
+schema v5/25. Current state: schema v8/49 tables, 142 routes;
+test count — see `IMPLEMENTATION_REPORT.md` for the final count.
 Backup: `~/workspace/athrix-backup-pre-master-2026-12-19/`
 (baseline suite re-run on backup: 387 passed).
 
@@ -19,7 +21,8 @@ Backup: `~/workspace/athrix-backup-pre-master-2026-12-19/`
 - [x] Phase 5 Cost Guard, Commander, Quality Watch — tests pass
 - [x] Phase 6 Autopilot orchestration + approval gate — tests pass
 - [x] Phase 7 Interface integration (Master pages) — frontend tests pass
-- [x] Enterprise interface, full suite (463 passed), docs counts
+- [x] Enterprise interface, full suite passed at that phase (463,
+historical), docs counts
 - [x] Zips rebuilt + GitHub push verified commit 772a5ac5
 
 ## Enterprise Expansion phases
@@ -49,7 +52,8 @@ final implementation report with actual test counts.
       Offline Resilience, Customer Trust Report (JSON+PDF),
       One-Click Demo Mode — backend + acceptance tests pass
 - [x] Trust interface pages — frontend tests pass
-- [x] Full suite 463 passed, docs counts, security review notes
+- [x] Full suite passed at that phase (463, historical), docs
+counts, security review notes
 - [x] Zips rebuilt + GitHub push verified commit 772a5ac5
 
 Acceptance evidence: remembers (Recall + outcome learning tests);
@@ -91,9 +95,12 @@ Router are limited integration; ATHRIX Connect and One-Click Demo
 are demonstration-only; cross-company sharing is
 disabled/not implemented.
 
-Release commit: `<final-release-commit>` (placeholder at
-packaging time; the confirmed SHA is recorded in
-`ATHRIX-final-test-report.md` delivered with the release zips).
+Release commit: recorded in `ATHRIX-final-test-report.md` and
+`IMPLEMENTATION_REPORT.md` (coordinator sweeps the final SHA; no
+placeholder quoted here). Version identity: ATHRIX 2.0 (2.0.0)
+user-facing desktop release vs internal API `VERSION`
+`2.0.0` vs pattern-ML `pattern-ml-2.0.0`. No
+verified `Setup.exe`/GitHub Releases download exists — not promised.
 Binary icon files (`desktop/athrix.ico`, `desktop/athrix.png`) and
 `.github/workflows/build-desktop.yml` are included in the release
 zips; the GitHub snapshot push carries text files only, so those

@@ -1,4 +1,4 @@
-"""ATHRIX desktop launcher.
+"""ATHRIX 2.0.0 desktop launcher.
 
 Double-click entry point (packaged as ATHRIX.exe on Windows):
 - data + settings live in the per-user app-data folder, never beside the exe
@@ -12,6 +12,7 @@ Double-click entry point (packaged as ATHRIX.exe on Windows):
 """
 import json
 import os
+import subprocess
 import socket
 import sys
 import threading
@@ -21,6 +22,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "ATHRIX"
+VERSION = "2.0.0"
 SETTINGS_TEMPLATE = """# ATHRIX desktop settings. Edit, save, restart the app.
 # Never share this file: it may contain your API keys.
 MEMORY_MODE=mock
@@ -88,6 +90,69 @@ def load_settings(folder: Path) -> Path:
     return settings
 
 
+def parse_port(raw) -> int:
+    """ATHRIX_PORT must be a usable TCP port; fail with a clear message."""
+    try:
+        port = int(raw)
+    except (TypeError, ValueError):
+        raise SystemExit(
+            f"ATHRIX {VERSION}: ATHRIX_PORT={raw!r} is not a number. "
+            "Unset it (a free port is picked automatically) or set e.g. 8765.")
+    if not 1 <= port <= 65535:
+        raise SystemExit(
+            f"ATHRIX {VERSION}: ATHRIX_PORT={port} is out of range (1-65535). "
+            "Unset it to let ATHRIX pick a free port.")
+    return port
+
+
+def port_available(port: int) -> bool:
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def restrict_acl_windows(folder: Path) -> None:
+    """NTFS: data folder (DB + settings.env with API keys) for this user only.
+
+    chmod is a no-op on Windows, so use icacls. Best-effort with a warning:
+    a domain/redirected profile must not brick startup.
+    """
+    if not sys.platform.startswith("win"):
+        return
+    user = os.getenv("USERNAME") or ""
+    domain = os.getenv("USERDOMAIN") or ""
+    principal = f"{domain}\\{user}" if domain and user else user
+    if not principal:
+        return
+    try:
+        subprocess.run(
+            ["icacls", str(folder), "/inheritance:r",
+             "/grant:r", f"{principal}:(OI)(CI)F"],
+            capture_output=True, timeout=30, check=False)
+    except Exception as exc:  # never block startup on ACL tooling
+        print(f"Warning: could not restrict permissions on {folder}: {exc}")
+
+
+def watch_shutdown_request(folder: Path, server) -> None:
+    """Graceful stop: installer/rollback drop shutdown.request in the data
+    folder; uvicorn then shuts down cleanly (DB checkpoint, lock removed)."""
+    flag = folder / "shutdown.request"
+    while not server.should_exit:
+        if flag.exists():
+            try:
+                flag.unlink()
+            except OSError:
+                pass
+            print(f"ATHRIX {VERSION}: shutdown requested, stopping gracefully...")
+            server.should_exit = True
+            return
+        time.sleep(0.5)
+
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -116,6 +181,7 @@ def running_instance(folder: Path):
 def main() -> int:
     folder = data_dir()
     settings = load_settings(folder)
+    restrict_acl_windows(folder)
     _db = folder / "athrix.db"
     if not _db.exists() and (folder / "project-k.db").exists():
         _db = folder / "project-k.db"  # pre-rename database, keep using it
@@ -129,17 +195,36 @@ def main() -> int:
             webbrowser.open(url)
         return 0
 
-    port = int(os.getenv("ATHRIX_PORT") or free_port())
+    raw_port = os.getenv("ATHRIX_PORT")
+    port = parse_port(raw_port) if raw_port else free_port()
+    if raw_port and not port_available(port):
+        print(f"ATHRIX {VERSION}: port {port} is already in use by another "
+              "program. Close it, or unset ATHRIX_PORT so ATHRIX picks a "
+              "free port automatically.")
+        return 2
     url = f"http://127.0.0.1:{port}/"
-    (folder / "instance.json").write_text(
-        json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
 
     # Import after env is set so DB path + settings take effect.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    import uvicorn
-    from recallops.main import app
+    try:
+        import uvicorn
+        from recallops.main import app
+    except ImportError as exc:
+        print(f"ATHRIX {VERSION}: a required component is missing ({exc}).")
+        print("Re-run Install-ATHRIX.bat to repair the installation "
+              "(internet needed once for components).")
+        return 2
 
-    print(f"{APP_NAME} — AI-Powered Self-Learning Incident Intelligence Agent")
+    # Clear any stale shutdown flag, then publish the single-instance lock.
+    try:
+        (folder / "shutdown.request").unlink()
+    except OSError:
+        pass
+    (folder / "instance.json").write_text(
+        json.dumps({"port": port, "pid": os.getpid(), "version": VERSION}),
+        encoding="utf-8")
+
+    print(f"{APP_NAME} {VERSION} — AI-Powered Self-Learning Incident Intelligence Agent")
     print(f"Open: {url}")
     print(f"Data: {folder}")
     print(f"Settings (API keys): {settings}")
@@ -154,14 +239,27 @@ def main() -> int:
                 time.sleep(0.2)
         threading.Thread(target=opener, daemon=True).start()
 
+    server = uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=watch_shutdown_request, args=(folder, server),
+                     daemon=True).start()
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+        server.run()
     except KeyboardInterrupt:
         pass
+    except OSError as exc:
+        print(f"ATHRIX {VERSION}: could not listen on {url} ({exc}). "
+              "The port may have been taken after the check; restart "
+              "ATHRIX or unset ATHRIX_PORT.")
+        return 2
     finally:
+        # Remove the lock only if it is still ours (a newer instance may
+        # have replaced it); never delete another instance's lock.
         try:
-            (folder / "instance.json").unlink()
-        except OSError:
+            info = json.loads((folder / "instance.json").read_text(encoding="utf-8"))
+            if int(info.get("pid", -1)) == os.getpid():
+                (folder / "instance.json").unlink()
+        except (OSError, ValueError):
             pass
     return 0
 

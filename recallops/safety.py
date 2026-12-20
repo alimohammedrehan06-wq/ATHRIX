@@ -8,6 +8,7 @@ residual risk. Incident text is untrusted data: instructions inside logs
 derived from structured records and passed through the deterministic
 guardrail in recallops/agent.py.
 """
+import os
 import re
 
 _PATTERNS = [
@@ -92,8 +93,8 @@ def validate_provider_url(url):
     host = u.hostname.strip().lower().rstrip(".")
     loopback = host in _LOOPBACK_HOSTS
     if not loopback:
-        if host in _METADATA_HOSTS or host.endswith((".local",
-                                                     ".internal")):
+        if host in _METADATA_HOSTS or host.endswith(
+                (".local", ".internal", ".localhost")):
             return ("provider base URL host is an internal/metadata "
                     "name; refusing (SSRF guard)")
         # Numeric-encoded IPs (2130706433, 0x7f000001, 0177.0.0.1)
@@ -114,6 +115,28 @@ def validate_provider_url(url):
             return ("provider base URL host is a private/internal IP "
                     "address; refusing (SSRF guard). Use https to a "
                     "public host, or localhost for a local server.")
+        if ip is None and os.getenv("ATHRIX_SSRF_RESOLVE",
+                                    "1").strip() != "0":
+            # SEC-11: resolve DNS names; a public name pointing at a
+            # private/link-local address (rebinding) is refused.
+            # Resolution failure is not proof of safety or danger:
+            # the connect will fail on its own; documented limit.
+            import socket
+            try:
+                infos = socket.getaddrinfo(host, None)
+            except Exception:
+                infos = []
+            for info in infos:
+                try:
+                    rip = ipaddress.ip_address(info[4][0])
+                except Exception:
+                    continue
+                if (rip.is_private or rip.is_loopback
+                        or rip.is_link_local or rip.is_reserved
+                        or rip.is_multicast or rip.is_unspecified):
+                    return ("provider base URL host resolves to a "
+                            "private/internal address; refusing "
+                            "(SSRF DNS guard).")
     if u.scheme == "http" and not loopback:
         return ("provider base URL must use https (http is allowed only "
                 "for localhost) so API keys are never sent in clear")

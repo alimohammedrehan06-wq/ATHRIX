@@ -24,8 +24,19 @@ services:
         value: production
       - key: ATHRIX_DB_PATH
         value: /data/athrix.db
+      # Fail-closed (SEC-07): sign-up closed by default. To create
+      # the first account, temporarily set "1" in the dashboard,
+      # sign up, then set it back to "0" and redeploy.
       - key: ATHRIX_ALLOW_SIGNUP
-        value: "1" # set to "0" once your accounts exist
+        value: "0"
+      - key: ATHRIX_COOKIE_SECURE
+        value: "1" # Secure cookies (Render serves HTTPS)
+      # Trusted proxy (SEC-10): forwarded headers honoured only
+      # from this exact IP/CIDR. Default loopback = ignore them
+      # (fail-closed). Set to Render's proxy range only if you have
+      # verified it from Render's docs — never "*".
+      - key: ATHRIX_FORWARDED_ALLOW_IPS
+        value: "127.0.0.1"
       - key: MEMORY_MODE
         value: mock # "hindsight" only with a real key below
       - key: HINDSIGHT_BASE_URL

@@ -1,3 +1,4 @@
+# ATHRIX 2.0.0 icon generator
 from PIL import Image, ImageDraw, ImageFont
 import os
 out=os.path.dirname(os.path.abspath(__file__))

@@ -1,6 +1,39 @@
-# ATHRIX local/self-hosted deployment.
+# ATHRIX self-hosted deployment — FAIL-CLOSED defaults (SEC-07/10/13).
 #   docker compose up --build -d
 #   open http://127.0.0.1:8000   (put HTTPS in front for anything public)
+#
+# Defaults below are production even on this loopback-only bind:
+# ATHRIX_ENV=production (Secure cookies + HSTS, /docs disabled) and
+# ATHRIX_ALLOW_SIGNUP=0. Browsers treat http://127.0.0.1 as a secure
+# context, so Secure cookies still work locally; anything beyond
+# loopback MUST sit behind HTTPS. For a throwaway local demo with
+# open sign-up use ./run.sh instead — do not weaken these defaults.
+# To create the first account on a fresh deployment, temporarily run
+# with ATHRIX_ALLOW_SIGNUP=1, sign up, then restart without it.
+#
+# TRUSTED PROXY (SEC-10): uvicorn runs with --proxy-headers but
+# --forwarded-allow-ips restricted to ATHRIX_FORWARDED_ALLOW_IPS
+# (default 127.0.0.1 only). X-Forwarded-For/Proto from any other
+# source are ignored, so clients cannot spoof their IP (rate limits,
+# audit logs) or scheme. If a reverse proxy on another host/container
+# fronts this service, set ATHRIX_FORWARDED_ALLOW_IPS to that proxy's
+# exact IP/CIDR only — NEVER "*" and never a whole LAN/cloud range.
+# The proxy must also strip/overwrite inbound X-Forwarded-* headers.
+#
+# DB / BACKUP ENCRYPTION GATE (SEC-13, deployment gate — read before
+# any public/hosted use): SQLite at /data/athrix.db is PLAINTEXT at
+# rest in this image; there is no in-app DB encryption. Before
+# hosting real company data you must verify, and record, that:
+#   1. the volume/host disk is encrypted at rest (provider volume
+#      encryption or LUKS/FileVault/BitLocker on self-hosted), with
+#      keys managed outside the volume itself;
+#   2. every backup/snapshot of the volume or .db file is encrypted
+#      before it leaves the host, with a tested restore;
+#   3. ATHRIX_MFA_ENCRYPTION_KEY is set from a secrets manager (not
+#      the fallback key file beside the DB, which a volume snapshot
+#      would capture together with the data it protects).
+# Until all three are verified this compose file is for local /
+# evaluation use only. `docker compose down -v` DELETES the volume.
 #
 # SQLite lives on the named volume `athrix-data` (/data/athrix.db).
 # `docker compose down` keeps it; `docker compose down -v` DELETES it.
@@ -17,11 +50,15 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       PORT: "8000"
-      # Set to "production" only behind HTTPS (Secure cookies + HSTS,
-      # /docs disabled). For plain-http localhost leave it unset.
-      ATHRIX_ENV: "${ATHRIX_ENV:-}"
+      # Fail-closed: production + closed sign-up + Secure cookies
+      # unless the operator explicitly overrides (see header).
+      ATHRIX_ENV: "${ATHRIX_ENV:-production}"
       ATHRIX_DB_PATH: /data/athrix.db
-      ATHRIX_ALLOW_SIGNUP: "${ATHRIX_ALLOW_SIGNUP:-1}"
+      ATHRIX_ALLOW_SIGNUP: "${ATHRIX_ALLOW_SIGNUP:-0}"
+      ATHRIX_COOKIE_SECURE: "${ATHRIX_COOKIE_SECURE:-1}"
+      # Trusted-proxy allowlist for uvicorn forwarded headers
+      # (exact proxy IP/CIDR only, never "*"; see header).
+      ATHRIX_FORWARDED_ALLOW_IPS: "${ATHRIX_FORWARDED_ALLOW_IPS:-127.0.0.1}"
       ATHRIX_MFA_ENCRYPTION_KEY: "${ATHRIX_MFA_ENCRYPTION_KEY:-}"
       # Memory: mock = bannered local TF-IDF, NOT Hindsight.
       MEMORY_MODE: "${MEMORY_MODE:-mock}"

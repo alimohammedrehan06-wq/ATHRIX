@@ -1,3 +1,5 @@
+# Dev/test only — never install in a hosted image. Not hash-locked;
+# audit with: pip-audit -r requirements-dev.txt
 -r requirements.txt
 pytest==9.2.0
 httpx==0.29.0

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from .safety import redact
 from .stores import now_iso
 
 
@@ -21,7 +22,21 @@ class EnterpriseStore:
         with self.store._connect() as conn:
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
+    @staticmethod
+    def _clean(value):
+        """SEC-04: redact secrets from every stored string, recursively
+        (evidence/evaluation JSON included), before persistence."""
+        if isinstance(value, str):
+            return redact(value)
+        if isinstance(value, dict):
+            return {k: EnterpriseStore._clean(v)
+                    for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [EnterpriseStore._clean(v) for v in value]
+        return value
+
     def _insert(self, sql, params):
+        params = tuple(self._clean(v) for v in params)
         with self.store._connect() as conn:
             cur = conn.execute(sql, params)
             conn.commit()
@@ -30,6 +45,7 @@ class EnterpriseStore:
     # Trust
     def create_decision(self, user_id, recommendation, service, evidence):
         org, now = self._org(user_id), now_iso()
+        recommendation, service = redact(recommendation or ''), redact(service or ''); evidence = self._clean(evidence)
         uid = self._user(user_id)["id"]
         did = self._insert(
             "INSERT INTO trust_decisions (organisation_id, recommendation,"
@@ -58,6 +74,7 @@ class EnterpriseStore:
         return rows
 
     def challenge_decision(self, user_id, decision_id, note, revised):
+        note, revised = redact(note or ''), redact(revised or '')
         self.get_decision(user_id, decision_id)
         status = "revised" if revised else "challenged"
         with self.store._connect() as conn:
@@ -69,6 +86,7 @@ class EnterpriseStore:
         return self.get_decision(user_id, decision_id)
 
     def decide_outcome(self, user_id, decision_id, outcome):
+        outcome = redact(outcome or '')
         self.get_decision(user_id, decision_id)
         with self.store._connect() as conn:
             conn.execute(
@@ -80,6 +98,7 @@ class EnterpriseStore:
 
     # Disaster Shield
     def record_backup(self, user_id, location, size, integrity, encrypted):
+        location, integrity = redact(location or ''), redact(integrity or '')
         bid = self._insert(
             "INSERT INTO backup_records (organisation_id, location,"
             " size_bytes, integrity, encrypted, created_at)"
@@ -95,6 +114,7 @@ class EnterpriseStore:
 
     def record_restore_test(self, user_id, result, integrity, duration_ms,
                             detail):
+        detail = redact(detail or '')
         rid = self._insert(
             "INSERT INTO restore_tests (organisation_id, result, integrity,"
             " duration_ms, detail, created_at) VALUES (?,?,?,?,?,?)",
@@ -111,6 +131,7 @@ class EnterpriseStore:
     # Game Day
     def create_gameday(self, user_id, scenario, service):
         now = now_iso()
+        scenario, service = redact(scenario or ''), redact(service or '')
         gid = self._insert(
             "INSERT INTO gameday_sessions (organisation_id, scenario,"
             " service, created_by, created_at, updated_at)"
@@ -120,6 +141,7 @@ class EnterpriseStore:
                 "status": "active"}
 
     def complete_gameday(self, user_id, session_id, evaluation):
+        evaluation = self._clean(evaluation)
         rows = self._rows(
             "SELECT id FROM gameday_sessions WHERE id=? AND organisation_id=?",
             (session_id, self._org(user_id)))
@@ -146,6 +168,9 @@ class EnterpriseStore:
     # Business / Drift / Governance / Router / Connect / Shadow
     def upsert_business_profile(self, user_id, service, function, hourly,
                                 currency):
+        service, function, currency = (redact(service or ''),
+                                       redact(function or ''),
+                                       redact(currency or ''))
         with self.store._connect() as conn:
             conn.execute(
                 "INSERT INTO business_profiles (organisation_id, service,"
@@ -165,6 +190,7 @@ class EnterpriseStore:
             (self._org(user_id),))
 
     def record_drift(self, user_id, component, expected, observed):
+        component, expected, observed = redact(component or ''), redact(expected or ''), redact(observed or '')
         did = self._insert(
             "INSERT INTO drift_observations (organisation_id, component,"
             " expected, observed, created_at) VALUES (?,?,?,?,?)",
@@ -178,6 +204,7 @@ class EnterpriseStore:
             " ORDER BY id DESC LIMIT 100", (self._org(user_id),))
 
     def upsert_policy(self, user_id, action, required_role, approvals):
+        action, required_role = redact(action or ''), redact(required_role or '')
         self.store._require_role(self._user(user_id), ("owner", "admin"))
         with self.store._connect() as conn:
             conn.execute(
@@ -198,6 +225,7 @@ class EnterpriseStore:
 
     def record_router_decision(self, user_id, task_type, decision,
                                sensitivity):
+        task_type, sensitivity = redact(task_type or ''), redact(sensitivity or ''); decision = self._clean(decision)
         rid = self._insert(
             "INSERT INTO router_decisions (organisation_id, task_type,"
             " provider, model, reason, fallback_used, sensitivity,"
@@ -214,6 +242,7 @@ class EnterpriseStore:
 
     def register_integration(self, user_id, provider, kind):
         now = now_iso()
+        provider, kind = redact(provider or ''), redact(kind or '')
         iid = self._insert(
             "INSERT INTO integrations (organisation_id, provider, kind,"
             " status, detail, created_at, updated_at) VALUES (?,?,?,"
@@ -244,6 +273,7 @@ class EnterpriseStore:
 
     def create_shadow(self, user_id, service, recommendation, risk):
         now = now_iso()
+        service, recommendation, risk = redact(service or ''), redact(recommendation or ''), redact(risk or '')
         sid = self._insert(
             "INSERT INTO shadow_observations (organisation_id, service,"
             " recommendation, risk_level, created_at, updated_at)"
@@ -254,6 +284,7 @@ class EnterpriseStore:
                 "production_execution": "disabled in Shadow Mode"}
 
     def evaluate_shadow(self, user_id, shadow_id, evaluation, note):
+        note = redact(note or '')
         rows = self._rows(
             "SELECT id FROM shadow_observations WHERE id=?"
             " AND organisation_id=?", (shadow_id, self._org(user_id)))

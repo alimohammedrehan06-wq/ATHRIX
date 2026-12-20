@@ -25,7 +25,7 @@ what-changed, API-key webhook ingestion with deduplication, log
 redaction preview, notifications, saved views/search, exports,
 audit viewer, session management, organisation MFA-required +
 retention/purge, memory outbox retry when Hindsight is down, and
-`GET /api/ready`. Schema **v5, 49 tables** (`docs/database.md`);
+`GET /api/ready`. Schema **v8, 49 tables** (`docs/database.md`);
 contract in `docs/advanced-features.md` and `docs/API_CONTRACT.md`;
 security in `SECURITY.md`; backup/restore drill in
 `docs/deployment.md` (`scripts/backup_db.py` +
@@ -34,8 +34,7 @@ security in `SECURITY.md`; backup/restore drill in
 runbooks worked and failed/temporary; learns from post-mortems;
 suggests faster fixes for similar issues; production-down
 speed/value — every minute counts): `PDF_COMPLIANCE_AUDIT.md`.
-Test count for this build: **463 tests** — final count recorded before
-submission; older counts below are historical. Pattern ML
+Test count: see `IMPLEMENTATION_REPORT.md` for the final count; older counts below are historical. Pattern ML
 unchanged: advisory, 98.19% synthetic held-out, 32 categories,
 caveated. Mock memory remains bannered TF-IDF, NOT Hindsight;
 simulated data labelled; human-in-the-loop, nothing auto-executes.
@@ -43,9 +42,7 @@ simulated data labelled; human-in-the-loop, nothing auto-executes.
 
 ## Implementation report — SHIELD / SELF-HEAL / FUTUREGUARD naming layer
 
-Test count for this build: **463 tests** (327 was the
-pre-naming-layer count; replace 387 with the coordinator's
-final full-suite count before quoting it anywhere).
+Test count: see `IMPLEMENTATION_REPORT.md` for the final count (327/387/463 are historical counts).
 
 **Completed (frontend + docs naming layer):**
 
@@ -110,7 +107,7 @@ as history and must not be quoted as current status. Still pending:
 re-running the demo flow on the final build/demo bank and recording it,
 genuine Band AI use, browser screenshot QA in this workspace, demo
 video, per-member content, organiser answers and submission. Tests:
-**463 tests** (advanced build; 289 was the pre-advanced count). Security hardening 2026-12-17: HttpOnly cookie sessions
+Test count: see `IMPLEMENTATION_REPORT.md` for the final count (289/387/463 historical). Security hardening 2026-12-17: HttpOnly cookie sessions
 + CSRF, strict CSP/headers, body cap, rate limits, 12+ password policy,
 change-password/revoke-sessions, expanded secret redaction, provider
 URL https guard, owner-only DB files, TOTP MFA with recovery codes,
@@ -269,7 +266,9 @@ pagination, simulated-environment outcomes labelled simulated,
 ATHRIX run scripts, complete `.env.example`, `.gitignore`.
 
 ## Endpoints and Hindsight operations
-24 backend routes (details/shapes/errors in `docs/API_CONTRACT.md`):
+24 backend routes at that historical phase (current build: 142
+routes — 66 GET, 72 POST, 4 DELETE; details/shapes/errors in
+`docs/API_CONTRACT.md`):
 GET health/service-status/config/bootstrap/incidents/{id}/benchmark;
 POST auth signup/login, incidents, incidents/inject, incidents/{id}/analysis,
 notes, actions, actions/{id}/attempted, outcome, memory/recall,
@@ -376,9 +375,17 @@ Router are limited integration; ATHRIX Connect and One-Click Demo
 are demonstration-only; cross-company sharing is
 disabled/not implemented.
 
-Release commit: `<final-release-commit>` (placeholder at
-packaging time; the confirmed SHA is recorded in
-`ATHRIX-final-test-report.md` delivered with the release zips).
+Release commit: recorded in `ATHRIX-final-test-report.md` delivered
+with the release zips and in `IMPLEMENTATION_REPORT.md` (coordinator
+sweeps the final SHA at packaging; no placeholder is quoted here).
+Version identity: user-facing desktop release **ATHRIX 2.0 (2.0.0)**;
+internal API `VERSION` `2.0.0`; pattern-ML model
+`pattern-ml-2.0.0` — distinct identifiers. There is **no verified
+`Setup.exe` and no GitHub Releases download** for this build; do not
+promise either until an installer is built and confirmed to open on a
+clean Windows machine. Live-proof package for the final build/demo
+bank: `docs/hindsight-live-proof.md` (BLOCKED in the build workspace,
+pending on Rehan's laptop; mock never relabelled).
 Binary icon files (`desktop/athrix.ico`, `desktop/athrix.png`) and
 `.github/workflows/build-desktop.yml` are included in the release
 zips; the GitHub snapshot push carries text files only, so those

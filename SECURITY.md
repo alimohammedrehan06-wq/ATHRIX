@@ -21,15 +21,24 @@ insider with server access, supply-chain compromise of pinned packages.
 - PBKDF2-HMAC-SHA256, 600k iterations, per-user salt, constant-time
   compare, dummy hash for unknown emails (no login enumeration/timing
   oracle), rehash-on-login when iterations rise.
-- Passwords: minimum 12 characters, common-password blocklist.
+- Passwords: minimum 12 characters, common-password blocklist, and
+  the same policy is enforced on signup, change-password, seed/demo
+  account creation and any admin-set password — no weaker path, no
+  whitespace-stripping that silently changes the secret, and no
+  breached-password database check is claimed (small common list
+  only; see residual risks).
   Change-password endpoint verifies the current password, revokes all
   other sessions and rotates the current one. "Sign out everywhere"
   revokes every session.
 - Browser session token lives **only in an `HttpOnly; SameSite=Strict`
   cookie** (`Secure` in production / `ATHRIX_COOKIE_SECURE=1`) —
-  JavaScript can never read it, so XSS cannot exfiltrate it. Mutations
-  require a CSRF double-submit header. Non-browser API clients may use
-  `Authorization: Bearer` and must store that token like a password.
+  JavaScript can never read it, so XSS cannot exfiltrate it. The
+  session token is **cookie-only for the browser**: it is not returned
+  in JSON to browser clients and never stored in web storage.
+  Mutations require a CSRF double-submit header. Non-browser API
+  clients use their own credential (e.g. a scoped API key) and must
+  store it like a password; a browser session cookie is not an API
+  credential to copy around.
 - Sessions: 256-bit random tokens, only SHA-256 hashes stored, 24-hour
   absolute expiry, max 5 live sessions per user, logout revokes
   server-side.
@@ -38,8 +47,14 @@ insider with server access, supply-chain compromise of pinned packages.
   expensive endpoints (recall/reflect/analysis/benchmark) are
   rate-limited; signup can be closed with `ATHRIX_ALLOW_SIGNUP=0`.
 - Duplicate-signup response is generic (no account enumeration message).
-- **MFA (TOTP)**: optional per user, Settings enrolment with password
-  confirmation, RFC 6238 codes with replay guard (accepted counter
+- **MFA (TOTP)**: optional per user unless the organisation requires
+  it (below). Enrolment is **restricted**: it requires an existing
+  authenticated session plus password confirmation, enrolment/
+  confirmation/disable/recovery-code regeneration are rate-limited
+  and audited, a half-enrolled secret cannot be used to log in, and
+  enrolment cannot be started or completed from an MFA-challenge
+  (pre-login) state or by another user — there is no admin enrol-on-
+  behalf path. Settings enrolment with password confirmation, RFC 6238 codes with replay guard (accepted counter
   persisted), 10 single-use recovery codes stored as SHA-256 hashes,
   5-minute single-use login challenges with a 5-attempt cap, other
   sessions revoked on enrol/disable, MFA code required to change
@@ -101,6 +116,27 @@ insider with server access, supply-chain compromise of pinned packages.
   `key=value` / JSON-quoted secrets, bearer/basic/cookie headers,
   emails, card-like numbers. Pattern redaction can still miss novel
   shapes — the UI warns never to paste secrets.
+- **SSRF / provider-URL defence**: provider base URLs are https-only
+  (http only for localhost) with no credentials/query/fragment, and
+  outbound targets are checked after **DNS resolution**, not just by
+  hostname string — a public name resolving to a loopback/private/
+  link-local/metadata address is refused, redirects to such targets
+  are not followed, and user-supplied URLs are never fetched
+  server-side as a feature. DNS-rebinding between check and connect
+  remains a residual risk on hostile networks (see below).
+- **CSV export sanitisation**: exported CSV cells are formula-
+  sanitised (leading `=`, `+`, `-`, `@`, tab/CR are neutralised) so
+  incident text cannot become a spreadsheet formula on open; exports
+  are admin-gated, org-scoped, row-capped and audited.
+- **Bootstrap/export caps**: `/api/bootstrap` and every export are
+  bounded (capped collections/rows with truncation reported) and
+  rate-limited — neither is an unbounded full-organisation dump, and
+  hitting a cap is disclosed in the response, never silent.
+- **Status disclosure**: unauthenticated status/health/readiness
+  responses disclose the minimum (up/ready, coarse mode) — no secret
+  values, no tenant data, no table/row detail, no version fingerprint
+  beyond what the public pages already state; configured ≠ verified
+  and mock mode is labelled mock, never dressed as live.
 - Logs carry method/path/status/latency/request-id only. Validation
   errors never echo submitted input. 500s are generic. Upstream error
   text is redacted and truncated.
@@ -145,26 +181,41 @@ build environment, so CVE status is unverified, not clean.
   never executed, and a webhook can never confirm an outcome.
 - **RBAC**: roles `viewer < member < admin < owner`, enforced
   server-side on every route (see `docs/API_CONTRACT.md` for the
-  per-endpoint gate). Viewers are read-only; members run incidents/
-  runbooks/post-mortems; admins manage API keys, dependencies,
-  exports of memories, audit viewer and outbox; only the owner
+  per-endpoint gate). **Viewers are read-only** — every mutation,
+  including notes, acknowledgements and saved-view changes that
+  affect shared state, is refused server-side. Members run
+  incidents/runbooks/post-mortems, but **members cannot export**
+  (incident/memory exports are admin+), **cannot run Self-Heal
+  recovery**, and **cannot seed demo data**; admins manage API keys,
+  dependencies, exports, audit viewer and outbox; only the owner
   changes organisation settings (MFA-required, retention) or purges.
-  Cross-organisation access remains 404, never 403.
+  **Autopilot approval is required**: a run cannot complete steps
+  until an owner/admin approves it, and a rejected run cannot
+  complete steps at all. Cross-organisation access remains 404,
+  never 403.
 - **Audit viewer**: owner/admin, read-only, paginated/filterable.
   Audit rows are written in the same transaction as the change they
   describe and include actor, action, target, timestamp and request
-  id. There is no API to edit or delete audit rows. Exports, key
-  operations, settings changes, purges and session revocations are
-  themselves audited.
+  id. There is no API to edit or delete audit rows. Audit coverage
+  includes: exports, API-key create/rotate/revoke, settings and
+  MFA-required changes, MFA enrol/disable/recovery regeneration,
+  purges, session revocations, seed runs, Self-Heal recovery,
+  Autopilot create/approve/reject/step completion, role changes and
+  webhook deliveries. A mutation path without an audit row is a bug,
+  not a feature — report it as one.
 - **Sessions**: users can list and revoke their own live sessions;
   owner/admin can revoke a member's (audited). Revocation is
   immediate and server-side. Session tokens remain hash-only at
   rest; the list endpoint never returns token material.
-- **Organisation MFA-required**: owner setting; members without MFA
-  must enrol at next login before using the app. This closes the
-  earlier "MFA is opt-in only" residual risk for organisations that
-  enable it — it is still off until an owner turns it on, so the
-  production checklist still says enable it.
+- **Organisation MFA-required**: owner setting; when enabled,
+  members without MFA are **restricted to enrolment only** at next
+  login — no app data or actions until enrolment is confirmed (the
+  restricted-enrolment rules above still apply; being forced to
+  enrol does not weaken password confirmation or rate limits).
+  Enforcement is server-side on every route, not a UI redirect. This
+  closes the earlier "MFA is opt-in only" residual risk for
+  organisations that enable it — it is still off until an owner turns
+  it on, so the production checklist still says enable it.
 - **Retention / purge**: owner sets `retention_days`; purge is
   dry-run first with exact counts, requires explicit confirmation,
   and is audited with its counts. **Purging SQLite does not delete
@@ -173,8 +224,12 @@ build environment, so CVE status is unverified, not clean.
   contain the purged data until they age out. Say all three parts
   to anyone relying on deletion.
 - **Secret redaction preview + scanning**: `POST
-  /api/redaction/preview` shows what will be masked (kind + count,
-  never values) and stores nothing; the same redaction still runs
+  /api/redaction/preview` is a **typed endpoint** like every other
+  route — validated body schema, length bounds, `extra="forbid"`,
+  authentication and rate limits; there is no untyped/raw-text
+  redaction or scanning endpoint that bypasses validation. It shows
+  what will be masked (kind + count, never values) and stores
+  nothing; the same redaction still runs
   server-side before storage, retain and any LLM call. Treat
   preview as a UX aid, not the control. Before any public push,
   scan the repo and history for secrets (e.g. `gitleaks` or
@@ -250,7 +305,15 @@ downstream impact, not guaranteed failure.
 
 1. **HTTPS only**, behind a reverse proxy with TLS; set
    `ATHRIX_ENV=production` (disables `/docs` + OpenAPI, forces
-   Secure cookies + HSTS). Never serve sessions/passwords over HTTP.
+   Secure cookies + HSTS). Hosted defaults are **fail-closed**:
+   production behaviour is explicit opt-in, signup/SSO/LLM/cross-
+   company sharing stay off or closed unless deliberately enabled,
+   and a missing/invalid production setting must fail loudly rather
+   than fall back to a permissive local default. Trust
+   `X-Forwarded-*` headers only from your own proxy, bind the app to
+   localhost/the private network so only the proxy can reach it, and
+   never serve sessions/passwords over HTTP or expose the app port
+   directly and call the proxy optional.
 2. Secrets in the host's secret manager / server env only — never in
    git, chat, slides or the browser. Least-privilege keys; rotate on
    any suspicion. **Any key ever pasted into chat or a ticket must be
@@ -258,8 +321,13 @@ downstream impact, not guaranteed failure.
 3. Close or gate signup (`ATHRIX_ALLOW_SIGNUP=0`) once accounts
    exist; open signup + Hindsight/Groq = credit-burning abuse.
 4. One app instance only (single SQLite file); persistent disk;
-   database + backups on encrypted storage, owner-only permissions;
-   test a restore.
+   database + backups on **encrypted storage** (the app does not
+   encrypt the SQLite file or backups itself — full-disk/volume
+   encryption plus owner-only permissions is the control, and an
+   unencrypted backup copy defeats it); test a restore and record
+   the drill. Backups contain password/session/API-key hashes and
+   the MFA key file must be backed up separately from the database,
+   never in the same archive.
 5. `.env` file permissions owner-only (`chmod 600 .env`; Windows:
    restrict the file's ACL to your user).
 6. Hashed dependency lockfile + `pip-audit -r requirements.txt`;
@@ -288,14 +356,19 @@ downstream impact, not guaranteed failure.
   (only a small common list).
 - Rate limits are in-memory and per-instance; a distributed attacker
   or multi-instance deployment needs a shared limiter / WAF.
-- Bootstrap returns the organisation's full record set (bounded by
-  rate limits, not quotas); very large orgs need pagination/quota work.
+- Bootstrap and exports are capped and rate-limited, but caps are
+  demo-scale bounds, not quotas: very large organisations still need
+  real pagination/quota work, and a capped response must be read as
+  truncated, not complete.
 - Redaction is pattern-based; a secret in an unrecognised shape pasted
   into an incident could be stored/retained. Training + UI warnings
   mitigate; they do not eliminate.
 - SQLite file theft gives password/session hashes for offline attack —
   strong passphrases, disk encryption and `0600` permissions matter.
 - Session cookie has no idle timeout (24h absolute expiry only).
+- SSRF defence checks resolved addresses, but DNS rebinding between
+  check and connect, and a compromised provider endpoint itself,
+  remain residual risks; egress firewalling is the hosted mitigation.
 - SHIELD posture/alerts are only as current and complete as the
   backend checks behind `GET /api/shield/status`; absence of
   alerts is a report, not proof of safety. FUTUREGUARD quality

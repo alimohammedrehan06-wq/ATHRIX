@@ -61,6 +61,22 @@ team; treat these as generic steps, not a proven recipe:
    full demo, restart the service, and confirm the records are still
    there. Only after that does a live URL exist to put in the docs.
 
+**Windows installer / GitHub Releases: not available.** There is no
+verified `Setup.exe` and no GitHub Releases download for this build;
+do not promise either. The supported paths are the local zip/repo run
+above and the optional hosted path. If an installer is ever produced,
+it must be built, installed on a clean Windows machine, and confirmed
+to open the new version (closing/replacing any old running copy)
+before any doc claims it exists.
+
+Hosted defaults are **fail-closed**: production mode must be opted
+into explicitly (`ATHRIX_ENV=production`) behind an HTTPS reverse
+proxy; signup, SSO, the optional LLM and cross-company sharing are
+off/closed unless deliberately enabled, and status endpoints disclose
+configured/not-configured only — never secret values or tenant data.
+Trust forwarded proxy headers only from your own proxy; never expose
+the app port directly to the internet and call the proxy optional.
+
 Limits to say plainly: one SQLite file means one app instance — do not
 scale to multiple instances/replicas sharing it, and expect demo-scale
 concurrency, not production load. Back up the database file before the
@@ -90,10 +106,10 @@ deployment; record date, backup file, SHA-256, and result.
 #    to overwrite an existing destination; verifies afterwards)
 python scripts/backup_db.py
 #    -> backups/athrix-<timestamp>.db
-#    Verified: integrity ok, schema v5, 25 tables, N rows, sha256 …
+#    Verified: integrity ok, schema v8, 49 tables, N rows, sha256 …
 
 # 2. Verify independently (read-only, stdlib only, never writes)
-python scripts/verify_backup.py backups/athrix-<timestamp>.db --expected-schema 5
+python scripts/verify_backup.py backups/athrix-<timestamp>.db --expected-schema 8
 ```
 
 Restore drill (do this on a copy, not over your only database):
@@ -106,8 +122,8 @@ Restore drill (do this on a copy, not over your only database):
 3. Copy the backup into place: `cp backups/athrix-<timestamp>.db
    athrix.db`, then owner-only permissions (`chmod 600 athrix.db`;
    Windows: restrict the ACL to your user).
-4. Start the app. Check `GET /api/ready` (ready, schema v5)
-   and `GET /api/service-status` (integrity ok, 25 tables), sign
+4. Start the app. Check `GET /api/ready` (ready, schema v8)
+   and `GET /api/service-status` (integrity ok, 49 tables), sign
    in, and spot-check: organisation, a known incident, Memory
    Centre, audit viewer, outbox depth. Compare counts with step 1.
 5. If anything is wrong, stop the app and put the pre-restore file

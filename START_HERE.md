@@ -25,7 +25,7 @@ what-changed, API-key webhook ingestion with deduplication, log
 redaction preview, notifications, saved views/search, exports,
 audit viewer, session management, organisation MFA-required +
 retention/purge, memory outbox retry when Hindsight is down, and
-`GET /api/ready`. Schema **v5, 49 tables** (`docs/database.md`);
+`GET /api/ready`. Schema **v8, 49 tables** (`docs/database.md`);
 contract in `docs/advanced-features.md` and `docs/API_CONTRACT.md`;
 security in `SECURITY.md`; backup/restore drill in
 `docs/deployment.md` (`scripts/backup_db.py` +
@@ -34,8 +34,7 @@ security in `SECURITY.md`; backup/restore drill in
 runbooks worked and failed/temporary; learns from post-mortems;
 suggests faster fixes for similar issues; production-down
 speed/value — every minute counts): `PDF_COMPLIANCE_AUDIT.md`.
-Test count for this build: **463 tests** — final count recorded before
-submission; older counts below are historical. Pattern ML
+Test count: see `IMPLEMENTATION_REPORT.md` for the final count; older counts below are historical. Pattern ML
 unchanged: advisory, 98.19% synthetic held-out, 32 categories,
 caveated. Mock memory remains bannered TF-IDF, NOT Hindsight;
 simulated data labelled; human-in-the-loop, nothing auto-executes.
@@ -46,7 +45,14 @@ AI-Powered Self-Learning Incident Intelligence Agent. Team: Dasari Sumith
 Python package `recallops`. This `athrix-formal` repo is the complete
 current version: all SPA pages (login/signup, overview, new incident,
 incident detail, Memory Centre/item, history, analytics, tools, settings,
-help), backend, tests and submission docs. Read `HANDOFF_REPORT.md` next.
+help), backend, tests and submission docs. Read `HANDOFF_REPORT.md` next. Version identity: user-facing desktop
+release **ATHRIX 2.0 (2.0.0)**; internal API `VERSION`
+`2.0.0`; pattern-ML model `pattern-ml-2.0.0` —
+distinct identifiers, not interchangeable. There is **no verified
+`Setup.exe` and no GitHub Releases download**; run from the zip/repo
+(`run.bat`/`run.sh`) and do not promise an installer. Final-build
+Hindsight live proof: `docs/hindsight-live-proof.md` (BLOCKED in the
+build workspace — no app key there — pending on Rehan's laptop).
 
 **Stack truth:** FastAPI + static UI, **persistent local SQLite** for
 structured records (`ATHRIX_DB_PATH`, default `athrix.db` in the
@@ -70,7 +76,7 @@ labelled; configured ≠ verified. Outcomes: Suggested → Attempted →
 engineer-confirmed Verified successful/Failed/Inconclusive;
 suggested/attempted are never retained.
 
-**Verified locally:** 463 tests , including SQLite restart persistence, tenant
+**Verified locally:** test suite (see `IMPLEMENTATION_REPORT.md` for the final count), including SQLite restart persistence, tenant
 isolation and idempotency; clean-org demo and full lifecycle in
 mock-labelled memory mode. See `PDF_COMPLIANCE_AUDIT.md`. NOT
 screenshot-verified (no browser); do a real desktop/tablet/mobile and
@@ -97,7 +103,7 @@ skip ahead: each step unblocks the next.
 
 ### Already done (in this repo)
 
-- [x] All pages, agent/backend, persistent local SQLite (schema v8, 49 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (463 tests), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
+- [x] All pages, agent/backend, persistent local SQLite (schema v8, 49 tables; pbkdf2 passwords, hashed session tokens, tenant isolation, idempotency, five outcome states), seed data (78 simulated stories, labelled), 26-case caveated benchmark, pattern ML (98.19% synthetic held-out, caveated), local test suite (see `IMPLEMENTATION_REPORT.md` for the final count), HANDOFF_REPORT.md, PDF_COMPLIANCE_AUDIT.md, evidence record `evidence/hindsight-live-2026-12-17.md`
 - [x] Hindsight Retain/Recall/Reflect server-side adapter + `scripts/verify_hindsight.py`; live verification reported PASSED 2026-12-17 on Rehan's laptop (see above; re-run on final build/demo bank before recording), bannered mock TF-IDF fallback, optional Groq disabled by default
 - [x] Architecture, API contract, local-first run/hosting guide (`docs/deployment.md`), stack comparison (`docs/comparison.md`)
 - [x] All submission docs adapted to SQLite + Hindsight

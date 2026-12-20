@@ -20,3 +20,8 @@ os.environ.setdefault("ATHRIX_RATE_MEMORY_PER_MIN", "100000")
 os.environ.setdefault("ATHRIX_RATE_BENCHMARK_PER_MIN", "100000")
 os.environ.setdefault("ATHRIX_RATE_MFA_PER_5MIN", "100000")
 os.environ.setdefault("ATHRIX_RATE_SSO_PER_5MIN", "100000")
+# SEC-11 DNS resolution in tests: fake IdP/provider hosts use reserved
+# names that sandbox wildcard DNS may map to benchmarking ranges.
+# Production default remains resolve-and-reject; SEC-11 regression
+# tests cover *.localhost/literal-IP blocking without live DNS.
+os.environ.setdefault("ATHRIX_SSRF_RESOLVE", "0")

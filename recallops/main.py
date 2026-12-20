@@ -69,7 +69,7 @@ from .seed_data import (BENCHMARK_CASES, DEPLOY_EXAMPLES, SCENARIOS,
                         SEED_MEMORIES, SERVICES)  # noqa: E402
 from .stores import SQLiteStore, StoreError, now_iso, payload_hash  # noqa: E402
 
-VERSION = "4.0.0-athrix-enterprise"
+VERSION = "2.0.0"
 TEAM = [{"name": "Dasari Sumith", "role": "Team Leader"},
         {"name": "Mohammad Rehan Ali", "role": "Team member"},
         {"name": "G. Sree Satvik Reddy", "role": "Team member"}]
@@ -252,7 +252,16 @@ def _ml_for_incident(token, incident):
 # No hard-coded account: users sign up fresh; seed_demo on signup
 # (or POST /api/seed-demo) loads the simulated stories into their org.
 
-_PRODUCTION = os.getenv("ATHRIX_ENV", "").strip().lower() == "production"
+_PRODUCTION = (os.getenv("ATHRIX_ENV", "").strip().lower()
+               in ("production", "hosted", "prod")
+               # Fail closed (SEC-07): hosted platforms inject
+               # RAILWAY_*/RENDER/FLY_APP_NAME/DYNO; treat as
+               # production unless explicitly development.
+               or (os.getenv("ATHRIX_ENV", "").strip().lower()
+                   not in ("development", "dev", "local", "test")
+                   and any(os.getenv(k) for k in
+                           ("RAILWAY_ENVIRONMENT", "RENDER",
+                            "FLY_APP_NAME", "DYNO"))))
 app = FastAPI(title="ATHRIX — AI-Powered Self-Learning Incident "
                     "Intelligence Agent (codename RecallOps)", version=VERSION,
               docs_url=None if _PRODUCTION else "/docs",
@@ -392,12 +401,82 @@ def _limit_env(name, default):
         return default
 
 
+def _client_ip(request):
+    """SEC-10: X-Forwarded-For is honoured ONLY when the operator
+    declares a trusted proxy (ATHRIX_TRUSTED_PROXY=1, set only when
+    the app is reachable exclusively through that proxy, which must
+    overwrite the header). Otherwise the socket peer is used, so
+    clients cannot spoof rate-limit identity."""
+    if request is not None and os.getenv(
+            "ATHRIX_TRUSTED_PROXY", "0").strip() == "1":
+        xff = request.headers.get("x-forwarded-for", "")
+        if xff:
+            return xff.split(",")[0].strip()[:64]
+    return (request.client.host
+            if request is not None and request.client else "?")
+
+
 def _check_rate(request, bucket, limit, window=60):
-    ip = (request.client.host if request is not None and request.client
-          else "?")
+    ip = _client_ip(request)
     if not _rate_limit(f"{bucket}:{ip}", limit, window):
         raise HTTPException(429, "Too many requests. Wait a little "
                                  "and try again.")
+
+
+
+# --- SEC-01/SEC-02 central enforcement (P0 audit repairs) ---
+_MFA_ENROLMENT_ONLY = {"/api/auth/mfa/status", "/api/auth/mfa/enroll",
+                       "/api/auth/mfa/confirm", "/api/auth/logout",
+                       "/api/health", "/api/service-status", "/api/config"}
+_VIEWER_OWN_MUTATIONS = {"/api/notifications/read", "/api/saved-views",
+                         "/api/auth/logout", "/api/auth/change-password",
+                         "/api/auth/mfa/enroll", "/api/auth/mfa/confirm",
+                         "/api/auth/mfa/disable",
+                         "/api/auth/mfa/recovery-codes",
+                         "/api/auth/revoke-sessions"}
+_PRIVILEGED_ROLES = {"owner", "admin", "lead", "engineering_lead"}
+_KNOWN_ROLES = _PRIVILEGED_ROLES | {"member", "viewer"}
+
+
+def _enforce_session_policy(request):
+    """Backend enforcement, not UI hints:
+    SEC-01 org MFA-required + not enrolled -> enrolment-only session.
+    SEC-02 viewer/unknown role -> read-only (own session/prefs aside);
+    member -> no export, Self-Heal recovery, or demo seeding."""
+    path = request.url.path
+    if not path.startswith("/api/") or path in (
+            "/api/auth/signup", "/api/auth/login",
+            "/api/auth/mfa/verify", "/api/auth/sso/login",
+            "/api/auth/sso/callback", "/api/ingest/alerts"):
+        return  # credential-issuing / API-key routes enforce themselves
+    auth = request.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") \
+        else request.cookies.get("projectk_session", "")
+    if not token:
+        return  # unauthenticated/API-key routes enforce themselves
+    try:
+        access = store.session_access(token)
+    except Exception:
+        return  # route will surface the real auth/store error
+    if not access:
+        return
+    if access["org_mfa_required"] and not access["mfa_enabled"] \
+            and path not in _MFA_ENROLMENT_ONLY:
+        raise HTTPException(
+            403, "Your organisation requires MFA. Enrol in MFA "
+                 "(Settings) before using ATHRIX.")
+    role = access["role"] if access["role"] in _KNOWN_ROLES else "viewer"
+    if role == "viewer" and request.method not in ("GET", "HEAD",
+                                                    "OPTIONS") \
+            and path not in _VIEWER_OWN_MUTATIONS \
+            and not path.startswith("/api/sessions/"):
+        raise HTTPException(403, "Viewer role is read-only.")
+    if role not in _PRIVILEGED_ROLES and (
+            path.startswith("/api/export/")
+            or path.startswith("/api/customer-trust-report")
+            or path in ("/api/selfheal/recover", "/api/seed-demo")):
+        raise HTTPException(
+            403, "This action requires the owner, admin or lead role.")
 
 
 @app.middleware("http")
@@ -407,10 +486,36 @@ async def correlation_and_logging(request: Request, call_next):
     status = 500
     try:
         if request.url.path.startswith("/api/"):
+            _enforce_session_policy(request)
             _check_rate(request, "api",
                         _limit_env("ATHRIX_RATE_API_PER_MIN", 600))
         response = await call_next(request)
         status = response.status_code
+        # SEC-09: audit enterprise/platform/demo mutations that the
+        # core timeline does not already record.
+        if (request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and status < 400
+                and request.url.path.startswith((
+                    "/api/trust", "/api/shadow", "/api/connect",
+                    "/api/demo", "/api/governance", "/api/disaster",
+                    "/api/game-day", "/api/business-impact",
+                    "/api/drift", "/api/router", "/api/global",
+                    "/api/memory-governance", "/api/autopilot",
+                    "/api/sentinel", "/api/deployment",
+                    "/api/quality", "/api/export"))):
+            try:
+                _auth = request.headers.get("authorization", "")
+                _tok = (_auth[7:].strip()
+                        if _auth.lower().startswith("bearer ")
+                        else request.cookies.get("projectk_session",
+                                                 ""))
+                if _tok:
+                    store.audit_event(
+                        _tok, "mutation:" + request.url.path[:80],
+                        f"{request.method} {request.url.path} "
+                        f"-> {status} request_id={rid}")
+            except Exception:
+                pass  # audit failure must not break the mutation
         response.headers["X-Request-ID"] = rid
         if status == 401:
             response.headers.setdefault("WWW-Authenticate", "Bearer")
@@ -467,6 +572,21 @@ class Body(BaseModel):
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _check_password_strength(v):
+    if v.lower() in _COMMON_PASSWORDS:
+        raise ValueError("password is too common; choose a longer, "
+                         "unique passphrase (12+ characters)")
+    if len(set(v)) <= 2:
+        raise ValueError("password is too repetitive; choose a "
+                         "unique passphrase")
+    classes = sum(bool(re.search(pat, v)) for pat in
+                  (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]"))
+    if classes < 3:
+        raise ValueError("password needs at least three of: "
+                         "lowercase, uppercase, digits, symbols")
+    return v
+
+
 _COMMON_PASSWORDS = {"password1234", "123456789012", "qwerty123456",
                      "letmein12345", "admin1234567", "projectk1234",
                      "password12345", "1234567890ab"}
@@ -487,10 +607,7 @@ class Signup(Body):
     @field_validator("password")
     @classmethod
     def _password_strength(cls, v):
-        if v.lower() in _COMMON_PASSWORDS:
-            raise ValueError("password is too common; choose a longer, "
-                             "unique passphrase (12+ characters)")
-        return v
+        return _check_password_strength(v)
     org_name: str = Field(min_length=1, max_length=160)
     seed_demo: bool = True  # 78 simulated stories, one bulk seed
 
@@ -688,13 +805,32 @@ SESSION_COOKIE = "projectk_session"
 CSRF_COOKIE = "projectk_csrf"
 
 
+def _browser_client(request):
+    if request is None:
+        return False
+    if request.headers.get("x-athrix-client", "").lower() == "api":
+        return False
+    return "Mozilla/" in request.headers.get("user-agent", "")
+
+
+def _strip_token_for_browser(result, request):
+    """SEC-08: browser sessions are cookie-only (HttpOnly); JSON must
+    not carry a usable bearer token. Explicit API clients
+    (X-ATHRIX-Client: api or non-browser UA) keep the bearer flow."""
+    if _browser_client(request) and isinstance(result, dict) \
+            and "token" in result:
+        result = {k: v for k, v in result.items() if k != "token"}
+        result["token_delivery"] = "http_only_cookie"
+    return result
+
+
 def _set_session_cookies(response, token):
     """Browser sessions live in an HttpOnly cookie (JS can never read
     the token, so XSS cannot exfiltrate it) + a readable CSRF cookie
     for double-submit checks. SameSite=Strict; Secure in production /
     ATHRIX_COOKIE_SECURE=1 (local http://127.0.0.1 demo still works).
-    The token is also returned in JSON for non-browser API clients,
-    which must store it like a password; the web UI ignores it."""
+    JSON token is returned only to non-browser API clients
+    (SEC-08); browsers get the cookie only."""
     response.set_cookie(SESSION_COOKIE, token, httponly=True,
                         samesite="strict", secure=_secure_cookies(),
                         path="/", max_age=24 * 60 * 60)
@@ -800,13 +936,20 @@ def health():
 
 
 @app.get("/api/service-status")
-def service_status():
-    """Settings page: same honest status as /api/health."""
+def service_status(authorization: str = Header(default=""),
+                   request: Request = None):
+    """Settings page status. SEC-15: in production the detail
+    requires auth; locally (demo) it stays open for the settings
+    page. Health remains minimal liveness."""
+    if _PRODUCTION:
+        _token(authorization, request)  # 401 unauthenticated
+        store.session_access(_token(authorization, request))
     return _service_status()
 
 
 @app.get("/api/config")
-def config():
+def config(authorization: str = Header(default=""),
+           request: Request = None):
     """Static demo constants ride along so the UI needs no
     scenarios/services round-trips. Data needs no banner: it is real,
     persistent local SQLite. Mock MEMORY still does."""
@@ -824,7 +967,11 @@ def config():
             "team": TEAM, "version": VERSION, "data_mode": store.mode,
             "memory_mode": _memory_mode(),
             "is_hindsight": _memory_mode() == "hindsight" and not _mode_error,
-            "service_status": _service_status(), "llm": llm_status(),
+            "service_status": (_service_status() if not _PRODUCTION
+                               or authorization
+                               or (request is not None and request.cookies.get(SESSION_COOKIE))
+                               else {"detail": "auth required in production"}),
+            "llm": llm_status(),
             "outcome_states": OUTCOME_STATES,
             "environments": ENVIRONMENTS, "severities": SEVERITIES,
             "field_limits": LIMITS,
@@ -841,7 +988,8 @@ def config():
 @app.post("/api/auth/signup")
 def signup(body: Signup, request: Request, response: Response):
     """Create the organisation (+ bulk seed if seed_demo)."""
-    if os.getenv("ATHRIX_ALLOW_SIGNUP", "1").strip() == "0":
+    if os.getenv("ATHRIX_ALLOW_SIGNUP",
+                     "0" if _PRODUCTION else "1").strip() == "0":
         raise HTTPException(403, "Sign-up is closed on this deployment. "
                                  "Ask your administrator for an account.")
     _check_rate(request, "signup",
@@ -849,7 +997,8 @@ def signup(body: Signup, request: Request, response: Response):
     result = store.signup(redact(body.name), body.email, body.password,
                           redact(body.org_name),
                           user_agent=request.headers.get("user-agent"))
-    if body.seed_demo:
+    if body.seed_demo and not (_PRODUCTION and os.getenv(
+            "ATHRIX_ALLOW_SEED", "0").strip() != "1"):
         try:
             result["seed"] = store.bulk_seed(result["token"], SEED_MEMORIES)
             result["seed_note"] = ("78 simulated stories seeded into local SQLite. "
@@ -859,7 +1008,7 @@ def signup(body: Signup, request: Request, response: Response):
             result["seed"] = None
             result["seed_note"] = f"Account created but demo seed failed: {e}"
     _set_session_cookies(response, result["token"])
-    return result
+    return _strip_token_for_browser(result, request)
 
 
 _LOGIN_FAILURES = {}
@@ -871,8 +1020,7 @@ def login(body: Login, request: Request, response: Response):
     """Throttled with reserved attempts (parallel guesses count too):
     per email+IP, per-email-global and per-IP-global buckets."""
     email = body.email.strip().lower()
-    ip = (request.client.host if request is not None and request.client
-          else "?")
+    ip = _client_ip(request)
     buckets = [(f"login:{email}:{ip}",
                 _limit_env("ATHRIX_RATE_LOGIN_PER_5MIN", 10)),
                (f"login-email:{email}",
@@ -915,7 +1063,7 @@ def login(body: Login, request: Request, response: Response):
             _LOGIN_FAILURES.pop(key, None)
     if result.get("token"):  # absent when MFA challenge is required
         _set_session_cookies(response, result["token"])
-    return result
+    return _strip_token_for_browser(result, request)
 
 
 @app.post("/api/auth/logout")
@@ -936,10 +1084,7 @@ class ChangePassword(Body):
     @field_validator("new_password")
     @classmethod
     def _strength(cls, v):
-        if v.lower() in _COMMON_PASSWORDS:
-            raise ValueError("password is too common; choose a longer, "
-                             "unique passphrase (12+ characters)")
-        return v
+        return _check_password_strength(v)
 
 
 @app.post("/api/auth/change-password")
@@ -951,8 +1096,8 @@ def change_password(body: ChangePassword, response: Response,
                                    body.current_password,
                                    body.new_password,
                                    mfa_code=body.mfa_code)
-    _set_session_cookies(response, result["token"])  # rotated session
-    return result
+    _set_session_cookies(response, result["token"])  # rotated
+    return _strip_token_for_browser(result, request)
 
 
 @app.post("/api/auth/revoke-sessions")
@@ -998,7 +1143,7 @@ def mfa_verify(body: MfaVerify, request: Request, response: Response):
     _set_session_cookies(response, result["token"])
     response.delete_cookie("projectk_mfa_challenge", path="/",
                            samesite="strict", secure=_secure_cookies())
-    return result
+    return _strip_token_for_browser(result, request)
 
 
 @app.get("/api/auth/mfa/status")
@@ -1124,6 +1269,16 @@ def bootstrap(authorization: str = Header(default=""), request: Request = None):
                                          for m in data["memories"])),
         "simulated": sum(1 for m in data["memories"] if m.get("simulated"))}
     data["memory_activity"] = _memory_activity(data, org_id)
+    # SEC-16: bound bootstrap lists; full data via paginated APIs.
+    _cap = _limit_env("ATHRIX_BOOTSTRAP_CAP", 1000)
+    truncated = {}
+    for _k in ("memories", "incidents", "timeline", "notes",
+               "actions"):
+        if isinstance(data.get(_k), list) and len(data[_k]) > _cap:
+            truncated[_k] = len(data[_k])
+            data[_k] = data[_k][:_cap]
+    data["bootstrap_truncated"] = truncated
+    data["bootstrap_cap"] = _cap
     return data
 
 
@@ -1911,6 +2066,11 @@ def memories_page(limit: int = Query(default=50, ge=1, le=200),
 @app.post("/api/seed-demo")
 def seed_demo(authorization: str = Header(default=""), request: Request = None):
     """Idempotent bulk seed into local SQLite: simulated stories."""
+    if _PRODUCTION and os.getenv("ATHRIX_ALLOW_SEED",
+                                 "0").strip() != "1":
+        raise HTTPException(
+            403, "Demo seeding is disabled in production "
+                 "(ATHRIX_ALLOW_SEED=1 to allow).")
     return store.bulk_seed(_token(authorization, request), SEED_MEMORIES)
 
 
@@ -2467,20 +2627,36 @@ def delete_saved_view(view_id: str,
 
 # ---- exports / audit ----
 
+_EXPORT_CAP = 5000  # SEC-16: bounded bulk export
+
+
+def _csv_safe(value):
+    """SEC-06 OWASP CSV formula-injection guard."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@",
+                                                 "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def _export_payload(rows, fmt, filename, fields):
+    truncated = len(rows) > _EXPORT_CAP
+    rows = rows[:_EXPORT_CAP]
     if fmt == "json":
         return {"format": "json", "filename": filename + ".json",
-                "items": rows}
+                "items": rows, "truncated": truncated,
+                "cap": _EXPORT_CAP}
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=fields,
                             extrasaction="ignore")
     writer.writeheader()
     for row in rows:
-        writer.writerow({k: (json.dumps(row.get(k))
-                             if isinstance(row.get(k), (dict, list))
-                             else row.get(k)) for k in fields})
+        writer.writerow({k: _csv_safe(
+            json.dumps(row.get(k))
+            if isinstance(row.get(k), (dict, list))
+            else row.get(k)) for k in fields})
     return {"format": "csv", "filename": filename + ".csv",
-            "content": buffer.getvalue()}
+            "content": buffer.getvalue(), "truncated": truncated,
+            "cap": _EXPORT_CAP}
 
 
 @app.get("/api/export/incidents")
@@ -3232,9 +3408,29 @@ def sentinel_event(body: SentinelEventBody,
                    authorization: str = Header(default=""),
                    request: Request = None):
     token = _token(authorization, request)
-    return platform_store.record_security_event(
+    event = platform_store.record_security_event(
         token, redact(body.kind), body.severity, redact(body.title),
         redact(body.detail))
+    # Phase 4: Sentinel intake connects to Incident + Recall.
+    if body.severity in ("High", "Critical"):
+        try:
+            created = _create_and_diagnose(token, {
+                "service": redact(body.kind)[:100] or "sentinel",
+                "title": redact(body.title)[:200],
+                "symptoms": redact(body.detail)[:2000]
+                or redact(body.title),
+                "description": "Created from Sentinel intake "
+                               f"event {event.get('id')}",
+                "severity": body.severity.lower(),
+                "environment": "production",
+                "source": "sentinel"})
+            event = {**event,
+                     "incident_id": created["incident"]["id"],
+                     "diagnosis_available":
+                         created.get("diagnosis") is not None}
+        except Exception as e:
+            event = {**event, "incident_error": type(e).__name__}
+    return event
 
 
 @app.post("/api/sentinel/events/{event_id}/ack")
@@ -3304,7 +3500,19 @@ def deployment_guard_assess(body: DeploymentGuardBody,
     saved = platform_store.save_deployment_assessment(
         token, result["service"] or "", result["risk_level"],
         result["warnings"], clean)
-    return {**result, "assessment_id": saved["id"]}
+    # Phase 4: link assessment to FutureGuard risks + Drift Watch.
+    fg = _futureguard_payload(token)["predictions"]
+    linked = [x for x in fg
+              if not result["service"]
+              or x.get("service") == result["service"]]
+    drift = []
+    try:
+        drift = enterprise_store.list_drift(token)
+    except Exception:
+        drift = []
+    return {**result, "assessment_id": saved["id"],
+            "futureguard_linked_risks": linked[:5],
+            "drift_records": len(drift)}
 
 
 @app.get("/api/deployment-guard")
@@ -3546,8 +3754,51 @@ class AutopilotApproveBody(Body):
 def autopilot_run_approve(run_id: int, body: AutopilotApproveBody,
                           authorization: str = Header(default=""),
                           request: Request = None):
+    token = _token(authorization, request)
+    if body.approved:
+        # Phase 4 governance: policy may raise required role /
+        # approvals count; enforced here, not advisory.
+        try:
+            policies = enterprise_store.list_policies(token)
+        except Exception:
+            policies = []
+        policy = next((x for x in policies
+                       if x.get("action") == "autopilot_approve"),
+                      None)
+        if policy:
+            rank = {"viewer": 0, "member": 1, "lead": 2,
+                    "engineering_lead": 2, "admin": 3, "owner": 4}
+            access = store.session_access(token) or {}
+            need = rank.get(policy.get("required_role") or "admin", 3)
+            if rank.get(access.get("role"), 0) < need:
+                raise HTTPException(
+                    403, "Governance policy requires role "
+                         f"{policy.get('required_role')} to approve")
+            required = int(policy.get("approvals_required") or 1)
+            if required > 1:
+                me = store.me(token)["user"]["email"]
+                votes = set()
+                try:
+                    for a in store.list_audit(
+                            token, limit=500)["items"]:
+                        if (a.get("action")
+                                == "autopilot_approval_vote"
+                                and f"run={run_id} " in
+                                (a.get("detail") or "")):
+                            votes.add(a.get("actor_email"))
+                except Exception:
+                    pass
+                votes.add(me)
+                store.audit_event(
+                    token, "autopilot_approval_vote",
+                    f"run={run_id} approvals={len(votes)}/{required}")
+                if len(votes) < required:
+                    return {"status": "pending_approvals",
+                            "approvals": len(votes),
+                            "approvals_required": required,
+                            "run_id": run_id}
     return platform_store.approve_autopilot_run(
-        _token(authorization, request), run_id, body.approved)
+        token, run_id, body.approved)
 
 
 class AutopilotStepBody(Body):
@@ -3556,13 +3807,180 @@ class AutopilotStepBody(Body):
     verification: str = Field(default="", max_length=2000)
 
 
+
+def _execute_autopilot_stage(token, run, module):
+    """Phase 3: stages perform actual operations; evidence is
+    generated server-side from real module outputs, never caller
+    text. Raises on failure (step recorded failed, not completed).
+    Chain: Sentinel->Incident->Recall->Rootcause->FutureGuard->KG->
+    Trust->Twin->Approval(commander)->Self-Heal->Quality(verify)->
+    Retain. Retain requires verify passed first."""
+    data, deps = _platform_data(token)
+    service = run.get("service") or ""
+    incidents, memories = data["incidents"], data["memories"]
+    open_inc = [i for i in incidents
+                if i.get("status") not in ("resolved", "closed")]
+    if module == "sentinel":
+        events = platform_store.list_security_events(token)
+        return (f"Sentinel scan: {len(events)} recorded security "
+                f"event(s), {len(open_inc)} open incident(s)",
+                "Sentinel overview computed from audit/sessions/alerts")
+    if module == "recall":
+        org_id = (data.get("organisation") or {}).get("id")
+        provider = get_provider(memories, org_id)
+        try:
+            _provider_guard(provider)
+            hits = provider.recall(
+                f"{service} incident fix outcome".strip(),
+                service=service or None, limit=5)
+            _record_provider(provider, True)
+        finally:
+            _close_provider(provider)
+        label = ("Hindsight" if provider.is_hindsight
+                 else "MOCK memory (not Hindsight)")
+        return (f"Recall via {label}: {len(hits)} hit(s) from "
+                f"{len(memories)} stored memor(ies)",
+                "Provider recall executed server-side")
+    if module == "rootcause_dna":
+        rc = _platform.rootcause_dna(incidents, memories, deps)
+        return (f"Rootcause DNA: {len(rc['clusters'])} cluster(s) "
+                f"over {len(incidents)} incident(s)",
+                "Cluster analysis executed")
+    if module == "knowledge_graph":
+        fg = _futureguard_payload(token)["predictions"]
+        kg = _platform.knowledge_graph(incidents, memories, deps,
+                                       predictions=fg)
+        nodes = len(kg.get("nodes", []))
+        return (f"Knowledge Graph: {nodes} node(s), {len(deps)} "
+                "dependency edge(s)", "Graph built from live records")
+    if module == "futureguard":
+        fg = _futureguard_payload(token)["predictions"]
+        return (f"FutureGuard: {len(fg)} predicted risk(s); top="
+                f"{fg[0]['risk_level'] if fg else 'none'}",
+                "Predictions computed from current records")
+    if module == "chaos_predictor":
+        cs = _platform.chaos_scenarios(deps, incidents, memories)
+        return (f"Chaos Predictor: {len(cs['scenarios'])} scenario(s)",
+                "Scenarios derived from dependency graph")
+    if module == "digital_twin":
+        twin = _platform.twin_model(deps, incidents, memories)
+        return (f"Digital Twin model: {len(twin.get('services', []))} "
+                "service(s) modelled; no production system touched",
+                "Isolated model computed")
+    if module == "deployment_guard":
+        rows = platform_store.list_deployment_assessments(token)
+        fg = _futureguard_payload(token)["predictions"]
+        return (f"Deployment Guard: {len(rows)} assessment(s); "
+                f"FutureGuard risks linked: {len(fg)}",
+                "Recent-change assessments reviewed")
+    if module == "quality_watch":
+        checks = platform_store.list_quality_checks(token)
+        qa = _platform.quality_analysis(checks, incidents, memories)
+        return (f"Quality Watch: {len(checks)} check(s) recorded; "
+                f"analysis keys={sorted(qa)[:4]}",
+                "Quality analysis executed")
+    if module == "commander":
+        if run["status"] != "approved":
+            raise HTTPException(409, "Commander gate: run is not "
+                                     "approved")
+        return ("Commander: human approval recorded for this run",
+                "Approval verified in backend state")
+    if module == "self_heal":
+        # Approved workflow only; allowlisted reversible recheck.
+        status = _selfheal_status(token)
+        detail = f"recheck_health: state={status['state']}"
+        store.audit_and_notify(
+            token, "autopilot_selfheal", detail,
+            kind="selfheal_recovery",
+            title=f"Autopilot Self-Heal (approved run "
+                  f"{run['id']}): {detail}")
+        return (f"Self-Heal allowlisted recheck executed: "
+                f"state={status['state']}, "
+                f"reasons={status.get('reasons', [])}",
+                "Recovery action audited; reversible/bounded")
+    if module == "cost_guard":
+        rows = platform_store.list_costs(token)
+        ca = _platform.cost_analysis(rows)
+        return (f"Cost Guard: {len(rows)} recorded observation(s); "
+                "simulated billing labelled, not real spend",
+                "Cost analysis executed")
+    if module == "verify":
+        # Quality Watch verification gate before retain.
+        status = _selfheal_status(token)
+        ok = status["state"] in ("Healthy", "Degraded")
+        platform_store.record_quality_check(
+            token, f"autopilot-run-{run['id']}-verify",
+            "pass" if ok else "fail",
+            f"selfheal state={status['state']} reasons="
+            f"{status.get('reasons', [])}", service)
+        if not ok:
+            raise HTTPException(
+                409, f"Verification failed: system state is "
+                     f"{status['state']}; recovery not verified, "
+                     "retain blocked")
+        return (f"Verify: Quality Watch check recorded pass; "
+                f"system state={status['state']}",
+                "Recovery verified before retain")
+    if module == "retain":
+        steps = {st["module"]: st for st in run["steps"]}
+        if steps.get("verify", {}).get("status") != "verified":
+            raise HTTPException(
+                409, "Retain blocked: verify stage has not passed")
+        org_id = (data.get("organisation") or {}).get("id")
+        memory = {
+            "id": f"autopilot-run-{run['id']}",
+            "arc": f"autopilot-{run['id']}",
+            "service": service or "platform",
+            "title": f"Autopilot run {run['id']} outcome",
+            "symptoms": "Approved orchestration run completed",
+            "fix_attempted": "Allowlisted Self-Heal recheck",
+            "outcome": "verified",
+            "outcome_state": "verified_successful",
+            "evidence": steps["verify"].get("evidence", ""),
+            "confirmed_at": now_iso(),
+            "source": "autopilot", "simulated": False,
+            "occurred_at": now_iso()}
+        retained, queued, retain = _retain_learning(token, memory,
+                                                   org_id)
+        label = ("Hindsight" if retain.get("is_hindsight")
+                 else "MOCK memory (not Hindsight)")
+        return (f"Retain via {label}: retained={retained} "
+                f"queued={queued}",
+                "Outcome retained only after verification")
+    raise HTTPException(404, f"Unknown autopilot stage: {module}")
+
+
 @app.post("/api/autopilot/runs/{run_id}/steps/complete")
 def autopilot_step_complete(run_id: int, body: AutopilotStepBody,
                             authorization: str = Header(default=""),
                             request: Request = None):
+    token = _token(authorization, request)
+    run = platform_store.get_autopilot_run(token, run_id)
+    if run["status"] != "approved":
+        # SEC-03 (store also enforces): no execution pre-approval.
+        raise HTTPException(
+            409, "Autopilot run must be approved before steps can "
+                 "complete.")
+    try:
+        evidence, verification = _execute_autopilot_stage(
+            token, run, body.module)
+    except HTTPException as e:
+        if e.status_code >= 409:
+            platform_store.fail_autopilot_step(
+                token, run_id, body.module, str(e.detail))
+        raise
+    except Exception as e:
+        platform_store.fail_autopilot_step(
+            token, run_id, body.module,
+            f"{type(e).__name__}: stage execution failed")
+        raise HTTPException(
+            502, f"Autopilot stage {body.module} failed and was "
+                 "recorded failed (not completed).")
+    if body.evidence:
+        evidence += (" | operator note (not proof): "
+                     + redact(body.evidence)[:300])
     return platform_store.complete_autopilot_step(
-        _token(authorization, request), run_id, body.module,
-        redact(body.evidence), redact(body.verification))
+        token, run_id, body.module, evidence, verification)
 
 
 
@@ -3586,6 +4004,92 @@ class TrustDecisionIn(Body):
     service: str = Field(default="", max_length=200)
 
 
+
+# SEC-04: typed bodies (extra=forbid via Body) for every enterprise /
+# final-trust endpoint; free text is redacted before storage in
+# enterprise_store and at these routes.
+class TrustOutcomeIn(Body):
+    outcome: str = Field(default="", max_length=500)
+
+
+class GovernancePolicyIn(Body):
+    action: str = Field(default="autopilot_approve", max_length=100)
+    required_role: str = Field(default="admin", max_length=50)
+    approvals_required: int = Field(default=1, ge=1, le=10)
+
+
+class ShadowIn(Body):
+    service: str = Field(default="", max_length=200)
+    recommendation: str = Field(default="", max_length=2000)
+    risk_level: str = Field(default="Medium", max_length=50)
+
+
+class ShadowEvaluateIn(Body):
+    evaluation: Literal["correct", "incorrect", "missed",
+                        "false_alarm", "unsafe"] = "correct"
+    outcome_note: str = Field(default="", max_length=1000)
+
+
+class DisasterBackupIn(Body):
+    location: str = Field(default="", max_length=500)
+    size_bytes: int | None = Field(default=None, ge=0)
+    integrity: str = Field(default="unknown", max_length=50)
+    encrypted: bool = False
+
+
+class GameDayIn(Body):
+    kind: str = Field(default="database", max_length=50)
+    service: str = Field(default="", max_length=200)
+
+
+class GameDayCompleteIn(Body):
+    answers: dict[str, bool] = Field(default={})
+
+
+class BusinessProfileIn(Body):
+    service: str = Field(default="", max_length=200)
+    business_function: str = Field(default="", max_length=500)
+    hourly_value_estimate: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="USD", max_length=10)
+
+
+class DriftIn(Body):
+    component: str = Field(default="", max_length=200)
+    expected: str = Field(default="", max_length=500)
+    observed: str = Field(default="", max_length=500)
+
+
+class RouterIn(Body):
+    task_type: str = Field(default="assist", max_length=50)
+    sensitivity: str = Field(default="internal", max_length=50)
+
+
+class ConnectIn(Body):
+    provider: str = Field(default="", max_length=100)
+    kind: str = Field(default="webhook", max_length=50)
+
+
+class MemoryCorrectionIn(Body):
+    incident_id: int | None = None
+    original_belief: str = Field(default="", max_length=1000)
+    corrected_belief: str = Field(default="", max_length=1000)
+    reason: str = Field(default="", max_length=1000)
+
+
+class GlobalImportIn(Body):
+    kind: Literal["incident", "postmortem", "runbook", "deployment",
+                  "recovery", "lesson", "service_doc"] = "postmortem"
+    title: str = Field(default="", max_length=200)
+    content: str = Field(default="", max_length=4000)
+
+
+class DemoStartIn(Body):
+    pass
+
+
+class DemoControlIn(Body):
+    action: Literal["pause", "resume", "reset", "replay", "advance"]
+
 class TrustChallengeIn(Body):
     note: str = Field(default="", max_length=2000)
     revised_recommendation: str = Field(default="", max_length=2000)
@@ -3606,10 +4110,10 @@ def trust_dashboard(authorization: str = Header(default=""), request: Request = 
 @app.post("/api/trust/decisions", status_code=201)
 def trust_create(body: TrustDecisionIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    evidence = _ent.trust_evidence(body.recommendation, body.service,
+    evidence = _ent.trust_evidence(redact(body.recommendation), redact(body.service),
                                    _bootstrap(token)["memories"])
     return enterprise_store.create_decision(
-        token, body.recommendation, body.service, evidence)
+        token, redact(body.recommendation), redact(body.service), evidence)
 
 
 @app.post("/api/trust/decisions/{decision_id}/challenge")
@@ -3618,17 +4122,17 @@ def trust_challenge(decision_id: int,
     token = _token(authorization, request)
     try:
         return enterprise_store.challenge_decision(
-            token, decision_id, body.note, body.revised_recommendation)
+            token, decision_id, redact(body.note), redact(body.revised_recommendation))
     except LookupError:
         raise HTTPException(404, "decision not found")
 
 
 @app.post("/api/trust/decisions/{decision_id}/outcome")
-def trust_outcome(decision_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+def trust_outcome(decision_id: int, body: TrustOutcomeIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     try:
         return enterprise_store.decide_outcome(
-            token, decision_id, str(body.get("outcome", ""))[:500])
+            token, decision_id, redact(body.outcome))
     except LookupError:
         raise HTTPException(404, "decision not found")
 
@@ -3648,13 +4152,11 @@ def governance_overview(authorization: str = Header(default=""), request: Reques
 
 
 @app.post("/api/governance/policies")
-def governance_policy(body: dict, authorization: str = Header(default=""), request: Request = None):
+def governance_policy(body: GovernancePolicyIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    if True:
-        return enterprise_store.upsert_policy(
-            token, str(body.get("action", ""))[:100] or "autopilot_approve",
-            str(body.get("required_role", "admin"))[:50],
-            int(body.get("approvals_required", 1)))
+    return enterprise_store.upsert_policy(
+        token, redact(body.action) or "autopilot_approve",
+        redact(body.required_role), body.approvals_required)
 
 
 @app.get("/api/shadow")
@@ -3673,25 +4175,19 @@ def shadow_overview(authorization: str = Header(default=""), request: Request = 
 
 
 @app.post("/api/shadow/observations", status_code=201)
-def shadow_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+def shadow_create(body: ShadowIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     return enterprise_store.create_shadow(
-        token, str(body.get("service", ""))[:200],
-        str(body.get("recommendation", ""))[:2000],
-        str(body.get("risk_level", "Medium"))[:50])
+        token, redact(body.service), redact(body.recommendation),
+        redact(body.risk_level))
 
 
 @app.post("/api/shadow/observations/{shadow_id}/evaluate")
-def shadow_evaluate(shadow_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+def shadow_evaluate(shadow_id: int, body: ShadowEvaluateIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    evaluation = str(body.get("evaluation", "pending"))
-    if evaluation not in ("correct", "incorrect", "missed",
-                          "false_alarm", "unsafe"):
-        raise HTTPException(422, "invalid evaluation")
     try:
         return enterprise_store.evaluate_shadow(
-            token, shadow_id, evaluation,
-            str(body.get("outcome_note", ""))[:1000])
+            token, shadow_id, body.evaluation, redact(body.outcome_note))
     except LookupError:
         raise HTTPException(404, "observation not found")
 
@@ -3710,12 +4206,11 @@ def disaster_overview(authorization: str = Header(default=""), request: Request 
 
 
 @app.post("/api/disaster-shield/backups", status_code=201)
-def disaster_backup(body: dict, authorization: str = Header(default=""), request: Request = None):
+def disaster_backup(body: DisasterBackupIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     return enterprise_store.record_backup(
-        token, str(body.get("location", ""))[:500],
-        body.get("size_bytes"), str(body.get("integrity", "unknown"))[:50],
-        bool(body.get("encrypted")))
+        token, redact(body.location), body.size_bytes,
+        redact(body.integrity), body.encrypted)
 
 
 @app.post("/api/disaster-shield/restore-tests")
@@ -3764,10 +4259,10 @@ def gameday_overview(authorization: str = Header(default=""), request: Request =
 
 
 @app.post("/api/game-day/sessions", status_code=201)
-def gameday_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+def gameday_create(body: GameDayIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    kind = str(body.get("kind", "database"))[:50]
-    service = str(body.get("service", ""))[:200]
+    kind = redact(body.kind)
+    service = redact(body.service)
     scenario = _ent.gameday_scenario(kind, service, _bootstrap(token)["memories"])
     session = enterprise_store.create_gameday(
         token, scenario["scenario"], service)
@@ -3775,9 +4270,9 @@ def gameday_create(body: dict, authorization: str = Header(default=""), request:
 
 
 @app.post("/api/game-day/sessions/{session_id}/complete")
-def gameday_complete(session_id: int, body: dict, authorization: str = Header(default=""), request: Request = None):
+def gameday_complete(session_id: int, body: GameDayCompleteIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    evaluation = _ent.evaluate_gameday(body.get("answers") or {})
+    evaluation = _ent.evaluate_gameday(body.answers or {})
     try:
         return enterprise_store.complete_gameday(
             token, session_id, evaluation)
@@ -3795,13 +4290,11 @@ def business_impact_view(authorization: str = Header(default=""), request: Reque
 
 
 @app.post("/api/business-impact/profiles")
-def business_profile(body: dict, authorization: str = Header(default=""), request: Request = None):
+def business_profile(body: BusinessProfileIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     return enterprise_store.upsert_business_profile(
-        token, str(body.get("service", ""))[:200],
-        str(body.get("business_function", ""))[:500],
-        body.get("hourly_value_estimate"),
-        str(body.get("currency", "USD"))[:10])
+        token, redact(body.service), redact(body.business_function),
+        body.hourly_value_estimate, redact(body.currency))
 
 
 @app.get("/api/drift-watch")
@@ -3815,12 +4308,11 @@ def drift_overview(authorization: str = Header(default=""), request: Request = N
 
 
 @app.post("/api/drift-watch/observations", status_code=201)
-def drift_create(body: dict, authorization: str = Header(default=""), request: Request = None):
+def drift_create(body: DriftIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     obs = enterprise_store.record_drift(
-        token, str(body.get("component", ""))[:200],
-        str(body.get("expected", ""))[:500],
-        str(body.get("observed", ""))[:500])
+        token, redact(body.component), redact(body.expected),
+        redact(body.observed))
     return _ent.drift_assessment(obs, _bootstrap(token)["memories"])
 
 
@@ -3835,10 +4327,10 @@ def router_overview(authorization: str = Header(default=""), request: Request = 
 
 
 @app.post("/api/router/route")
-def router_route(body: dict, authorization: str = Header(default=""), request: Request = None):
+def router_route(body: RouterIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
-    task = str(body.get("task_type", "assist"))[:50]
-    sensitivity = str(body.get("sensitivity", "internal"))[:50]
+    task = redact(body.task_type)
+    sensitivity = redact(body.sensitivity)
     decision = _ent.route_task(task, sensitivity,
                                bool(os.environ.get("GROQ_API_KEY")))
     return enterprise_store.record_router_decision(
@@ -3858,11 +4350,10 @@ def connect_overview(authorization: str = Header(default=""), request: Request =
 
 
 @app.post("/api/connect/integrations", status_code=201)
-def connect_register(body: dict, authorization: str = Header(default=""), request: Request = None):
+def connect_register(body: ConnectIn, authorization: str = Header(default=""), request: Request = None):
     token = _token(authorization, request)
     return enterprise_store.register_integration(
-        token, str(body.get("provider", ""))[:100],
-        str(body.get("kind", "webhook"))[:50])
+        token, redact(body.provider), redact(body.kind))
 
 
 @app.post("/api/connect/integrations/{integration_id}/disconnect")
@@ -4090,7 +4581,7 @@ def memory_governance(authorization: str = Header(default=""),
 
 
 @app.post("/api/memory-governance/corrections", status_code=201)
-def memory_correction(body: dict,
+def memory_correction(body: MemoryCorrectionIn,
                       authorization: str = Header(default=""),
                       request: Request = None):
     token = _token(authorization, request)
@@ -4101,10 +4592,10 @@ def memory_correction(body: dict,
             "INSERT INTO memory_corrections (organisation_id, incident_id,"
             " original_belief, corrected_belief, reason, created_by,"
             " created_at) VALUES (?,?,?,?,?,?,?)",
-            (user["organisation_id"], body.get("incident_id"),
-             redact(str(body.get("original_belief", "")))[:1000],
-             redact(str(body.get("corrected_belief", "")))[:1000],
-             redact(str(body.get("reason", "")))[:1000],
+            (user["organisation_id"], body.incident_id,
+             redact(body.original_belief),
+             redact(body.corrected_belief),
+             redact(body.reason),
              user["id"], _now()))
         return {"id": cur.lastrowid, "status": "correction_recorded",
                 "original_preserved": True}
@@ -4187,16 +4678,13 @@ def global_intelligence(authorization: str = Header(default=""),
 
 
 @app.post("/api/global-intelligence/imports", status_code=201)
-def global_import(body: dict, authorization: str = Header(default=""),
+def global_import(body: GlobalImportIn, authorization: str = Header(default=""),
                   request: Request = None):
     token = _token(authorization, request)
     _require_admin(token)
     from .stores import now_iso as _now
-    kind = str(body.get("kind", "postmortem"))[:50]
-    if kind not in ("incident", "postmortem", "runbook", "deployment",
-                    "recovery", "lesson", "service_doc"):
-        raise HTTPException(422, "invalid import kind")
-    content = redact(str(body.get("content", "")))[:4000]
+    kind = body.kind
+    content = redact(body.content)
     classification = ("contains_failed_fix" if "failed" in content.lower()
                       else "general_knowledge")
     with store._connect(write=True) as conn:
@@ -4205,7 +4693,7 @@ def global_import(body: dict, authorization: str = Header(default=""),
             " classification, redacted_excerpt, created_at)"
             " VALUES (?,?,?,?,?,?)",
             (_org_id(token), kind,
-             redact(str(body.get("title", "")))[:200], classification,
+             redact(body.title), classification,
              content[:500], _now()))
         return {"id": cur.lastrowid, "classification": classification,
                 "status": "validated_local_only",
@@ -4319,7 +4807,7 @@ def customer_trust_report_pdf(authorization: str = Header(default=""),
 
 
 @app.post("/api/demo/start", status_code=201)
-def demo_start(body: dict = None,
+def demo_start(body: DemoStartIn = None,
                authorization: str = Header(default=""),
                request: Request = None):
     token = _token(authorization, request)
@@ -4357,13 +4845,11 @@ def demo_get(demo_id: int, authorization: str = Header(default=""),
 
 
 @app.post("/api/demo/{demo_id}/control")
-def demo_control(demo_id: int, body: dict,
+def demo_control(demo_id: int, body: DemoControlIn,
                  authorization: str = Header(default=""),
                  request: Request = None):
     token = _token(authorization, request)
-    action = str(body.get("action", ""))
-    if action not in ("pause", "resume", "reset", "replay", "advance"):
-        raise HTTPException(422, "invalid demo action")
+    action = body.action
     from .stores import now_iso as _now
     with store._connect(write=True) as conn:
         row = conn.execute(
@@ -4401,7 +4887,8 @@ def demo_control(demo_id: int, body: dict,
 # ---- readiness ----
 
 @app.get("/api/ready")
-def ready():
+def ready(authorization: str = Header(default=""),
+          request: Request = None):
     """Readiness: database + memory config + ML presence. No writes,
     no training, no remote calls."""
     checks = {}

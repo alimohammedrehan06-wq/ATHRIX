@@ -5,6 +5,7 @@ organisation-scoped; another organisation's row is simply absent.
 """
 import json
 
+from .safety import redact
 from .stores import StoreError, now_iso
 
 
@@ -297,19 +298,44 @@ class PlatformStore:
             if run["status"] == "rejected":
                 raise StoreError("Run was rejected; steps cannot "
                                  "complete.", status=409)
+            if run["status"] != "approved":
+                # SEC-03: no step (analysis or execution) may be marked
+                # complete before owner/admin/lead approval, so a
+                # completed run always implies an approved run.
+                raise StoreError(
+                    "Autopilot run must be approved before steps can "
+                    "complete.", status=409)
             cur = conn.execute(
                 "UPDATE autopilot_steps SET status='verified', "
                 "evidence=?, verification=? WHERE run_id=? AND "
                 "module=? AND organisation_id=?",
-                (evidence, verification, run_id, module,
+                (redact(evidence or ""), redact(verification or ""), run_id, module,
                  user["organisation_id"]))
             if not cur.rowcount:
                 raise StoreError("Step not found.", status=404)
             remaining = conn.execute(
                 "SELECT COUNT(*) FROM autopilot_steps WHERE run_id=? "
-                "AND status='pending'", (run_id,)).fetchone()[0]
+                "AND status!='verified'", (run_id,)).fetchone()[0]
             if not remaining:
                 conn.execute(
                     "UPDATE autopilot_runs SET status='completed', "
                     "updated_at=? WHERE id=?", (now_iso(), run_id))
+            return self._run(conn, user, run_id)
+
+    def fail_autopilot_step(self, token, run_id, module, error):
+        """A stage that fails is recorded failed, never silently
+        completed; the run is marked failed until re-approved."""
+        with self.store._connect(write=True) as conn:
+            user = self._user(conn, token)
+            run = self._run(conn, user, run_id)
+            conn.execute(
+                "UPDATE autopilot_steps SET status='failed', "
+                "evidence=?, verification=? WHERE run_id=? AND "
+                "module=? AND organisation_id=?",
+                (redact(str(error))[:2000],
+                 "Stage execution failed; not verified.", run_id,
+                 module, user["organisation_id"]))
+            conn.execute(
+                "UPDATE autopilot_runs SET status='failed', "
+                "updated_at=? WHERE id=?", (now_iso(), run_id))
             return self._run(conn, user, run_id)

@@ -1,4 +1,4 @@
-name: Build ATHRIX desktop (Windows)
+name: Build ATHRIX 2.0.0 desktop (Windows)
 on:
   workflow_dispatch:
   push:
@@ -45,6 +45,9 @@ jobs:
           New-Item -ItemType Directory -Force release | Out-Null
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" desktop\installer.iss
           Compress-Archive -Path dist-desktop\ATHRIX -DestinationPath release\ATHRIX-portable.zip -Force
+          Set-Content -Path release\version.txt -Value "2.0.0" -Encoding ASCII
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop\Write-Sha256Sums.ps1 -Root release -OutFile release\SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw "SHA256SUMS generation failed" }
           Get-ChildItem release
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -55,12 +58,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-build-${{ github.run_number }}
-          name: ATHRIX desktop build ${{ github.run_number }}
+          name: ATHRIX 2.0.0 desktop build ${{ github.run_number }}
           prerelease: true
           body: |
-            ATHRIX desktop for Windows. Download ATHRIX-Setup.exe, double-click, install, then launch ATHRIX from the Desktop shortcut.
+            ATHRIX 2.0.0 desktop for Windows. Download ATHRIX-Setup.exe, double-click, install, then launch ATHRIX from the Desktop shortcut.
             Unsigned build: Windows SmartScreen may warn - click More info, then Run anyway.
             Data/settings: %LOCALAPPDATA%\ATHRIX (settings.env holds your API keys; never share it).
           files: |
             release/ATHRIX-Setup.exe
             release/ATHRIX-portable.zip
+            release/SHA256SUMS.txt
+            release/version.txt

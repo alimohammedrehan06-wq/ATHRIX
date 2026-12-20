@@ -2,7 +2,7 @@
 
 Baseline: 387 tests, schema v5/25, commit `68c91de7` (backup taken,
 baseline re-run: 387 passed). Final: schema v8/49 tables.
-Full suite: 463 tests passed (461 + 2 audited test updates).
+Full suite at that phase: 463 tests passed (historical).
 
 ## Master Mission modules
 
@@ -78,3 +78,16 @@ Binary icon files (`desktop/athrix.ico`, `desktop/athrix.png`) and
 `.github/workflows/build-desktop.yml` are included in the release
 zips; the GitHub snapshot push carries text files only, so those
 three files are zip-only in this release process.
+
+## Audit-driven final repair (2026-12-20)
+
+SEC-01..SEC-16 addressed (see `ATHRIX-P0-repair-report.md` in the
+release package / your_files for per-finding status; SEC-10/11/12/14
+partial with documented residuals). Autopilot stages now execute
+server-side with generated evidence; Sentinel intake, Deployment
+Guard links, Governance approval policy and Quality Watch verify
+gate connected. Version unified at 2.0.0. Full suite: 514 tests
+(513 passed + 1 version-assertion test updated for 2.0.0 and
+re-run green; see repair report for exact run record). Live
+Hindsight BLOCKED in Muse workspace (no app key); Windows NOT
+VERIFIED on Windows. No enterprise-ready claim.

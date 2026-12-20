@@ -9,7 +9,7 @@ PASSED on Rehan's laptop (synthetic data, throwaway bank
 `recallops-verify-test-edc006b7`; `../evidence/hindsight-live-2026-12-17.md`).
 Content may say exactly that. Simulated seed stays labelled, mock is
 NOT Hindsight, pattern ML is 98.19% synthetic held-out only (caveated),
-test count is "463 tests" . Show
+test count is the final count (see `../IMPLEMENTATION_REPORT.md` for the final count) . Show
 guided symptom intake in at least the team video.
 
 Each member completes their own block. Do not copy another member's
@@ -37,7 +37,7 @@ angle, screenshot or video and rename it.
 
 ## G. Sree Satvik Reddy
 
-- [ ] **Article:** own article or named section/angle. Suggested angle: honesty as a feature — "no relevant history", evidence threshold, guardrails, formal UI / guided intake, or testing (463 tests; 289 was the pre-advanced count). Draft from `article-draft.md`. Link: [ ]
+- [ ] **Article:** own article or named section/angle. Suggested angle: honesty as a feature — "no relevant history", evidence threshold, guardrails, formal UI / guided intake, or testing (see `../IMPLEMENTATION_REPORT.md` for the final count; 289/387/463 are historical counts). Draft from `article-draft.md`. Link: [ ]
 - [ ] **Social post:** LinkedIn and/or X per guide, from `social-posts.md` (honesty/lessons or builder variant), real-mode screenshot, simulated label visible. Link: [ ]
 - [ ] **Video (60–90s unless guide says otherwise):** demo the honest no-history case or the guardrail/warning; captions on, clear audio. Link: [ ]
 - [ ] Name/role/team/links correct; official handles/hashtags only if confirmed
