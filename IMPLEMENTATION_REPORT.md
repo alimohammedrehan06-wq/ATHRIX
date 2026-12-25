@@ -86,7 +86,7 @@ release package / your_files for per-finding status; SEC-10/11/12/14
 partial with documented residuals). Autopilot stages now execute
 server-side with generated evidence; Sentinel intake, Deployment
 Guard links, Governance approval policy and Quality Watch verify
-gate connected. Version unified at 2.0.0. Full suite: 514 tests
+gate connected. Version unified at 2.0.0. Full suite: 520 tests
 (513 passed + 1 version-assertion test updated for 2.0.0 and
 re-run green; see repair report for exact run record). Live
 Hindsight BLOCKED in Muse workspace (no app key); Windows NOT

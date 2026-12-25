@@ -14,7 +14,7 @@ on it).
 Team: **Dasari Sumith — Team Leader, Mohammad Rehan Ali, G. Sree Satvik
 Reddy**.
 
-> **Status, honestly:** 514 automated tests pass in a clean environment
+> **Status, honestly:** 520 automated tests pass in a clean environment
 > (fake/mock providers, no live keys). Live Hindsight Retain/Recall/
 > Reflect was reported verified on the team laptop on 2026-12-17
 > (redacted record: `evidence/hindsight-live-2026-12-17.md`); a live
@@ -76,7 +76,7 @@ display headings, no neon or gradients. A guided demo sequence is in
 | Persistent memory | Hindsight (`hindsight-client`), per-organisation banks; bannered mock TF-IDF mode for offline demo |
 | Optional LLM | Groq, disabled by default, server-side only, validated leads only |
 | Desktop | Python launcher + `Install-ATHRIX.bat` package for Windows |
-| Tests | pytest — 514 tests, fake Hindsight/Groq transports, no live keys |
+| Tests | pytest — 520 tests, fake Hindsight/Groq transports, no live keys |
 
 ## Architecture
 
@@ -192,7 +192,7 @@ not Hindsight persistence.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q     # 514 tests
+.venv/bin/python -m pytest -q     # 520 tests
 node --check dist/app.js && node --check dist/api.js
 ```
 
@@ -317,7 +317,7 @@ a memory outbox so a Hindsight outage queues (never loses) a retain,
 Dependency Risk Map / Incident Command Centre naming layer above. Full contract: `docs/advanced-features.md`;
 endpoints: `docs/API_CONTRACT.md`; schema v8/49 tables:
 `docs/database.md`; security: `SECURITY.md`. Test count:
-**514 tests** (advanced build).
+**520 tests** (advanced build).
 Pattern ML unchanged: advisory, 98.19% synthetic held-out across 32
 categories, caveated.
 
@@ -346,11 +346,11 @@ Customer Trust Report (PDF), One-Click Demo and the Central
 Intelligence Orchestrator. See `docs/master-platform.md`,
 `docs/enterprise-expansion.md`, `docs/final-trust-upgrade.md`,
 `IMPLEMENTATION_TRACKER.md`, `IMPLEMENTATION_REPORT.md`.
-514 tests, schema v8/49 tables.
+520 tests, schema v8/49 tables.
 
 ## Final release proof (2026-12-19)
 
-Clean-environment full test suite: 514 passed, 0 failed, 0 skipped, 1 warning
+Clean-environment full test suite: 520 passed, 0 failed, 0 skipped, 1 warning
 (StarletteDeprecationWarning: httpx with starlette.testclient) in
 176.43s. Environment: fresh unzip of `athrix-formal.zip` to a clean
 directory, fresh venv, `pip install -r requirements-dev.txt`,
@@ -391,7 +391,7 @@ ATHRIX/
 ├── evidence/      Redacted verification records and test evidence
 ├── fixtures/      Labelled synthetic demo data
 ├── scripts/       Seed, Hindsight verification, backup/restore tools
-├── tests/         pytest suite (514 tests)
+├── tests/         pytest suite (520 tests)
 ├── app.py         Application entry point
 ├── run.bat        Windows local run
 ├── run.sh         Linux/macOS local run

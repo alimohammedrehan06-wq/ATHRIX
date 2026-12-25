@@ -935,15 +935,25 @@ def health():
             "note": "Liveness only; /api/service-status has detail."}
 
 
+def _has_valid_session(authorization, request=None):
+    """RT-01: True only for a credential that resolves to a real
+    session. Mere presence of a Bearer header / session cookie is
+    not auth — a forged credential must behave like none."""
+    try:
+        token = _token(authorization, request)
+    except HTTPException:
+        return False
+    return store.session_access(token) is not None
+
+
 @app.get("/api/service-status")
 def service_status(authorization: str = Header(default=""),
                    request: Request = None):
     """Settings page status. SEC-15: in production the detail
     requires auth; locally (demo) it stays open for the settings
     page. Health remains minimal liveness."""
-    if _PRODUCTION:
-        _token(authorization, request)  # 401 unauthenticated
-        store.session_access(_token(authorization, request))
+    if _PRODUCTION and not _has_valid_session(authorization, request):
+        raise HTTPException(401, "Sign in first.")
     return _service_status()
 
 
@@ -968,8 +978,7 @@ def config(authorization: str = Header(default=""),
             "memory_mode": _memory_mode(),
             "is_hindsight": _memory_mode() == "hindsight" and not _mode_error,
             "service_status": (_service_status() if not _PRODUCTION
-                               or authorization
-                               or (request is not None and request.cookies.get(SESSION_COOKIE))
+                               or _has_valid_session(authorization, request)
                                else {"detail": "auth required in production"}),
             "llm": llm_status(),
             "outcome_states": OUTCOME_STATES,
